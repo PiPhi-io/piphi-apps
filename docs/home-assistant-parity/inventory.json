@@ -3198,15 +3198,17 @@
       "type": "integration",
       "source": {
         "folder": "apps/integrations/piphi-network-tesla-ev",
-        "source_version": "0.2.3",
+        "source_version": "0.3.0",
         "manifest_path": "src/manifest.json",
-        "manifest_image": "piphinetwork/tesla-ev:0.2.3",
+        "manifest_image": "ghcr.io/piphi-io/tesla-ev:0.3.0",
         "imported_from": "https://github.com/PiPhi-io/piphi_network_tesla_ev",
-        "ci_enforcement": "legacy-static",
-        "ci_build_container": false,
+        "ci_enforcement": "full",
+        "ci_build_container": true,
         "ci_commands": [
           "pdm install --check",
-          "pdm run pytest"
+          "pdm run pytest",
+          "pdm run python scripts/validate.py",
+          "pdm run python scripts/check_release.py v0.3.0"
         ]
       },
       "release": {
@@ -3220,23 +3222,25 @@
           "registry": "ghcr.io",
           "repository": "piphi-io/tesla-ev"
         },
-        "expected_tag": "apps/piphi-network-tesla-ev/v0.2.3",
-        "tag_present_locally": false,
-        "registry_ref": "v0.2.3",
-        "registry_image": "piphinetwork/tesla-ev:0.2.3",
-        "image_digest": null,
-        "immutable_image": null,
-        "platforms_verified": false,
-        "oci_labels_verified": false,
-        "sbom_verified": false,
-        "provenance_verified": false,
-        "attestations_verified": false,
-        "non_root_verified": false
+        "expected_tag": "apps/piphi-network-tesla-ev/v0.3.0",
+        "tag_present_locally": true,
+        "registry_ref": "apps/piphi-network-tesla-ev/v0.3.0",
+        "registry_image": "ghcr.io/piphi-io/tesla-ev:0.3.0",
+        "image_digest": "sha256:a16270678f359d52ab35964f2a4c8379d08fe01cd3eb3e77dd824aee897e148e",
+        "immutable_image": "ghcr.io/piphi-io/tesla-ev@sha256:a16270678f359d52ab35964f2a4c8379d08fe01cd3eb3e77dd824aee897e148e",
+        "platforms_verified": true,
+        "oci_labels_verified": true,
+        "sbom_verified": true,
+        "provenance_verified": true,
+        "attestations_verified": true,
+        "non_root_verified": true,
+        "verified_at": "2026-11-28",
+        "verification_note": "Release workflow 46190927718 qualified the exact published digest with a deterministic HTTP-level Fleet/OAuth simulator and networking disabled. The multi-architecture index, OCI labels, SBOM, SLSA provenance, GitHub attestation, non-root read-only execution, fail-closed routes, and restart persistence were verified; no live Tesla account or vehicle qualification is claimed."
       },
       "registry": {
-        "version": "0.2.3",
-        "repo_url": "https://github.com/PiPhi-io/piphi_network_tesla_ev",
-        "manifest_path": "src/manifest.json",
+        "version": "0.3.0",
+        "repo_url": "https://github.com/PiPhi-io/piphi-apps",
+        "manifest_path": "apps/integrations/piphi-network-tesla-ev/src/manifest.json",
         "owner": "PiPhi-io",
         "trust_level": "official",
         "risk_level": "moderate",
@@ -3252,7 +3256,7 @@
       "consistency": {
         "source_registry_version_match": true,
         "source_registry_image_match": true,
-        "immutable_registry_image": false
+        "immutable_registry_image": true
       },
       "home_assistant": {
         "kind": "direct",

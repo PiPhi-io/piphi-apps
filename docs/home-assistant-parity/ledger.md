@@ -52,7 +52,7 @@ required for a defensible supported product; **P2** is demand-driven breadth.
 | `piphi-network-spi` | Deliberately mock-only runtime | P0 | Add runtime auth and truthful mock-only catalog UX; physical support requires one exact spidev grant, chip identity, bus policy, hotplug and qualification. |
 | `piphi-network-steam` | Real account/library summary | P0 | Add runtime auth, prevent plaintext key retention, minimize diagnostics/persona activity, and add rate-limit/backoff/reauth behavior before release migration. |
 | `piphi-network-tapo-cameras` | Nonfunctional scaffold | P0 | Remove fake discovery/entity/connectivity/refresh and premature camera/media claims; implement local auth/discovery/model state before a separately secured brokered-media lifecycle. |
-| `piphi-network-tesla-ev` | Real conservative Fleet API proof of concept | P0 | Implement authorization-code OAuth, rotating refresh/account binding and durable request budgets; keep location off and wake bounded before any broader account/product support. |
+| `piphi-network-tesla-ev` | Hardened released Fleet account adapter; deterministic qualification only | P1 live qualification | Immutable multi-arch `0.3.0` is published and the stable registry points to its exact digest with rollout, lifecycle, Bronze tier, and unverified qualification unchanged. OAuth/PKCE, rotating refresh, account/vehicle identity, privacy, durable budgets, stale recovery, restart safety, cached reads, and confirmed bounded wake are covered. Qualification used a network-disabled Fleet/OAuth simulator; a provider-authorized live-account/vehicle matrix remains outstanding. |
 | `lg-thinq-connect-api` | Real official SDK/profile-driven adapter | P1 | Add formal quality/release evidence, privacy/retention docs, account-level modeling and model/region appliance qualification—especially for high-impact writes. |
 | `tp-link-kasa-local-api` | Real broad local Kasa adapter | P0 | Secret-type credentials, uniform runtime auth, transactional connect-before-replace, and profile/model-qualified actions; remove generic unsafe/reboot surfaces from ordinary use. |
 | `piphi-network-tuya` | Real LAN adapter with unsafe inferred writes removed | P1 | Populate model-certified mappings, complete local-key recovery, constrain raw DPS diagnostics/overrides, add runtime auth, and migrate from legacy release discipline. |
@@ -74,13 +74,13 @@ required for a defensible supported product; **P2** is demand-driven breadth.
 
 ## Portfolio release/governance ledger
 
-- **26 packages** use full CI; their baseline registry digests had both-platform
-  SBOMs and cryptographically verified provenance at the audit cutoff (25 from
+- **28 packages** use full CI; their baseline registry digests had both-platform
+  SBOMs and cryptographically verified provenance at the audit cutoff (27 from
   `PiPhi-io/piphi-apps`, Reolink from its PiPhi-owned external repository).
-- **28 packages** remain `legacy-static`; central monorepo publication refuses
-  them. Twenty-seven legacy OCI packages declare future GHCR targets while the
+- **26 packages** remain `legacy-static`; central monorepo publication refuses
+  them. Twenty-five legacy OCI packages declare future GHCR targets while the
   live registry still references Docker Hub.
-- **26 in-scope packages** have no registry image digest. Ten of those are
+- **24 in-scope packages** have no registry image digest. Nine of those are
   stable/100% OCI listings; Atmotube is stable/100% with no immutable artifact.
 - Source/registry versions drift for Atmotube, Awair, LLM Vision, and Midea.
 - All 54 packages remain qualification `unverified`; publication and rollout
