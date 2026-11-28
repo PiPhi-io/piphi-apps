@@ -2,8 +2,8 @@
   "manifest_version": "1.0",
   "id": "piphi-network-tesla-ev",
   "name": "PiPhi Network Tesla EV",
-  "version": "0.2.3",
-  "description": "Tesla Fleet API vehicle integration for Tesla EV discovery, status refresh, and wake-up flows.",
+  "version": "0.3.0",
+  "description": "Tesla Fleet API account integration with delegated OAuth, sleep-preserving cached status, and bounded opt-in wake.",
   "maintainer": {
     "name": "PiPhi Network",
     "website": "https://piphi.io"
@@ -13,13 +13,21 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "piphinetwork/tesla-ev:0.2.3",
+        "image": "ghcr.io/piphi-io/tesla-ev:0.3.0",
+        "privileged": false,
+        "read_only": true,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges:true"],
         "ports": [
           { "container": 3090, "host": 3090 }
         ],
         "environment": {
-          "LOG_LEVEL": "info"
+          "LOG_LEVEL": "info",
+          "PIPHI_TESLA_DATA_DIR": "/var/lib/piphi/tesla-ev"
         },
+        "volumes": [
+          {"host": "/var/lib/piphi/tesla-ev", "container": "/var/lib/piphi/tesla-ev", "mode": "rw"}
+        ],
         "restart_policy": {
           "name": "unless-stopped",
           "maximum_retry_count": 0
@@ -61,6 +69,9 @@
       "deconfigure": "/deconfigure",
       "events": "/events",
       "diagnostics": "/diagnostics"
+      ,"oauth_start": "/oauth/start"
+      ,"oauth_callback": "/oauth/callback"
+      ,"oauth_revoke": "/oauth/revoke"
     }
   },
   "config": {
@@ -73,67 +84,35 @@
       "read_only": true,
       "enable_wake": false,
       "request_budget_per_day": 100,
-      "live_data_budget_per_day": 48,
+      "cached_data_budget_per_day": 48,
+      "live_data_budget_per_day": 12,
       "wake_budget_per_day": 2,
-      "wake_cooldown_minutes": 30
+      "wake_cooldown_minutes": 60
     },
     "editable_fields": [
-      "vin",
-      "vehicle_name",
       "region",
-      "access_token",
       "include_location",
       "read_only",
       "enable_wake",
       "request_budget_per_day",
+      "cached_data_budget_per_day",
       "live_data_budget_per_day",
       "wake_budget_per_day",
       "wake_cooldown_minutes"
     ],
-    "runtime_fields": ["id", "container_id"],
-    "identity_fields": ["vehicle_ref", "region"],
-    "secrets": [{"field": "access_token"}],
+    "runtime_fields": ["id", "container_id", "oauth_session"],
+    "identity_fields": ["account_ref"],
+    "secrets": [],
     "schema": {
       "title": "Tesla EV Integration Configuration",
-      "description": "Configure one Tesla vehicle using a Tesla Fleet API access token and VIN.",
+      "description": "Connect one Tesla account with delegated authorization-code OAuth. Credentials are never pasted into PiPhi configuration.",
       "type": "object",
-      "required": ["access_token"],
-      "oneOf": [
-        {
-          "required": ["vin"],
-          "not": { "required": ["vehicle_ref"] }
-        },
-        {
-          "required": ["vehicle_ref"],
-          "not": { "required": ["vin"] }
-        }
-      ],
       "properties": {
-        "vin": {
-          "type": "string",
-          "title": "Vehicle VIN",
-          "description": "Tesla VIN to configure inside PiPhi."
-        },
-        "vehicle_ref": {
-          "type": "string",
-          "title": "Discovered vehicle reference",
-          "description": "Opaque reference supplied by discovery; it does not contain the VIN."
-        },
-        "vehicle_name": {
-          "type": "string",
-          "title": "Vehicle Name",
-          "description": "Optional PiPhi-friendly label override."
-        },
         "region": {
           "type": "string",
           "title": "Fleet API Region",
           "enum": ["na", "eu", "cn"],
           "default": "na"
-        },
-        "access_token": {
-          "type": "string",
-          "title": "Fleet API Access Token",
-          "description": "OAuth access token for the Tesla account."
         },
         "include_location": {
           "type": "boolean",
@@ -154,20 +133,23 @@
         "request_budget_per_day": {
           "type": "integer", "minimum": 1, "maximum": 1000, "default": 100
         },
-        "live_data_budget_per_day": {
+        "cached_data_budget_per_day": {
           "type": "integer", "minimum": 1, "maximum": 500, "default": 48
+        },
+        "live_data_budget_per_day": {
+          "type": "integer", "minimum": 0, "maximum": 60, "default": 12
         },
         "wake_budget_per_day": {
           "type": "integer", "minimum": 0, "maximum": 3, "default": 2
         },
         "wake_cooldown_minutes": {
-          "type": "integer", "minimum": 10, "maximum": 1440, "default": 30
+          "type": "integer", "minimum": 10, "maximum": 1440, "default": 60
         }
       }
     }
   },
   "identity": {
-    "fields": ["vehicle_ref", "region"]
+    "fields": ["account_ref"]
   },
   "capabilities": {
     "online": { "kind": "sensor" },
@@ -198,7 +180,7 @@
   },
   "commands": {
     "refresh": {
-      "description": "Fetch live Tesla vehicle_data and publish the latest telemetry snapshot.",
+      "description": "Fetch non-waking cached Tesla data by default; a caller may explicitly request bounded live data while online.",
       "timeout_ms": 15000
     },
     "wake_up": {
@@ -222,6 +204,16 @@
     "experience_packages": [
       {"registry_id": "io.piphi.tesla-vehicle", "version_range": ">=0.2,<1", "auto_install": true}
     ]
+  },
+  "marketplace": {
+    "quality_tier": "bronze",
+    "governance": {
+      "schema_version": 1,
+      "publication_status": "stable",
+      "rollout_percent": 100,
+      "lifecycle_status": "active",
+      "qualification": {"status": "unverified"}
+    }
   },
   "onboarding": {
     "mode": "account"

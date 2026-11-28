@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "owning_api": "Tesla Fleet API",
+  "source": "https://developer.tesla.com/docs/fleet-api/endpoints/vehicle-endpoints",
+  "reviewed_at": "2026-11-28",
+  "capabilities": [
+    {"id": "account_oauth", "kind": "administration", "status": "implemented", "scopes": ["openid", "offline_access", "vehicle_device_data"], "evidence": "tests_python/test_tesla.py"},
+    {"id": "vehicle_inventory", "kind": "state", "status": "implemented", "endpoint": "GET /api/1/vehicles", "evidence": "tests_python/test_tesla.py"},
+    {"id": "vehicle_summary", "kind": "state", "status": "implemented", "endpoint": "GET /api/1/vehicles/{vin}", "evidence": "tests_python/test_tesla.py"},
+    {"id": "vehicle_data_cached", "kind": "state", "status": "implemented", "endpoint": "GET /api/1/vehicles/{vin}/vehicle_data_cached", "evidence": "tests_python/test_tesla.py"},
+    {"id": "vehicle_data", "kind": "state", "status": "implemented", "endpoint": "GET /api/1/vehicles/{vin}/vehicle_data", "gate": "explicit force_live while online and within durable budget", "evidence": "tests_python/test_failure_matrix.py"},
+    {"id": "vehicle_location", "kind": "state", "status": "implemented", "scope": "vehicle_location", "gate": "explicit opt-in and shared-access hide_private=false", "evidence": "tests_python/test_tesla.py"},
+    {"id": "refresh", "kind": "action", "status": "implemented", "risk": "low", "retry": "safe reads only", "evidence": "tests_python/test_tesla.py"},
+    {"id": "wake_up", "kind": "action", "status": "implemented", "endpoint": "POST /api/1/vehicles/{vin}/wake_up", "scope": "vehicle_cmds", "risk": "medium", "gate": "disabled by default; explicit confirmation, daily budget, cooldown, no mutation retry, 60-second readiness bound", "evidence": "tests_python/test_tesla.py"},
+    {"id": "fleet_telemetry", "kind": "state", "status": "planned", "reason": "Requires a separately operated telemetry endpoint and key/configuration lifecycle; cached reads are the conservative release baseline."},
+    {"id": "signed_command", "kind": "action", "status": "excluded", "reason": "Vehicle Command Protocol and virtual-key governance are outside this release; no lock, climate, charging, trunk, honk, flash, or remote-start command is advertised."},
+    {"id": "driver_management", "kind": "administration", "status": "excluded", "reason": "Consequential account access mutation is outside monitoring scope."},
+    {"id": "share_invites", "kind": "administration", "status": "excluded", "reason": "Consequential account access mutation is outside monitoring scope."},
+    {"id": "service_history", "kind": "state", "status": "planned", "reason": "Not needed for the initial vehicle monitoring contract."},
+    {"id": "nearby_charging_sites", "kind": "state", "status": "excluded", "reason": "Location-derived data is unnecessary for the monitoring baseline."}
+  ]
+}
