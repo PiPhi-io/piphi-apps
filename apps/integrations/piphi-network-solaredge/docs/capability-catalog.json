@@ -1,29 +1,29 @@
 {
   "schema_version": "1",
   "integration_id": "piphi-network-solaredge",
-  "catalog_version": "0.2.2",
+  "catalog_version": "0.3.0",
   "completion": {
     "status": "release_candidate",
-    "scope": "Read-only SolarEdge Monitoring API V1 aggregate-site telemetry",
+    "scope": "Read-only SolarEdge V2 Site Access OAuth, site interval power, daily production, and optional inventory",
     "automated_validation": "passed",
-    "physical_site_validation": "pending",
-    "blocking_item": "oauth_v2"
+    "simulator_validation": "passed",
+    "live_site_validation": "not_performed",
+    "qualification": "unverified"
   },
   "capabilities": [
-    {"id": "connected", "status": "implemented", "source": "runtime poll outcome", "history": "heartbeat on every poll"},
-    {"id": "production_power_w", "status": "implemented", "source": "Monitoring API currentPowerFlow", "history": "sample on every successful poll"},
-    {"id": "consumption_power_w", "status": "implemented", "source": "Monitoring API currentPowerFlow", "history": "sample when provided on every successful poll"},
-    {"id": "grid_power_w", "status": "implemented", "source": "Monitoring API currentPowerFlow", "history": "sample when provided on every successful poll"},
-    {"id": "battery_power_w", "status": "implemented", "source": "Monitoring API currentPowerFlow", "history": "sample when storage is present"},
-    {"id": "battery_soc_percent", "status": "implemented", "source": "Monitoring API currentPowerFlow", "history": "sample when storage is present"},
-    {"id": "today_energy_kwh", "status": "implemented", "source": "Monitoring API energyDetails", "history": "deduplicated summary sample"},
-    {"id": "month_energy_kwh", "status": "implemented", "source": "Monitoring API energyDetails", "history": "deduplicated summary sample"},
-    {"id": "year_energy_kwh", "status": "implemented", "source": "Monitoring API energyDetails", "history": "deduplicated summary sample"},
-    {"id": "lifetime_energy_kwh", "status": "implemented", "source": "Monitoring API overview", "history": "deduplicated summary sample"},
-    {"id": "lifetime_revenue", "status": "implemented", "source": "Monitoring API overview", "history": "deduplicated summary sample when provided"},
-    {"id": "refresh", "status": "implemented", "source": "Runtime SDK command and automation action", "history": "not applicable"},
-    {"id": "oauth_v2", "status": "planned", "source": "SolarEdge API transition", "reason": "Monitoring API V1 deprecation requires a later authentication migration"},
-    {"id": "equipment_inventory", "status": "excluded", "source": "Monitoring API equipment endpoints", "reason": "This integration models one aggregate site and does not claim inverter-level entities"},
-    {"id": "mutating_controls", "status": "excluded", "source": "SolarEdge control APIs", "reason": "The integration is intentionally read-only"}
+    {"id": "connected", "status": "implemented", "source": "runtime V2 poll outcome", "history": "heartbeat on every poll"},
+    {"id": "production_power_w", "status": "implemented", "source": "GET /v2/sites/{id}/power interval series", "history": "latest source interval"},
+    {"id": "consumption_power_w", "status": "implemented", "source": "GET /v2/sites/{id}/power when available", "history": "latest source interval"},
+    {"id": "grid_power_w", "status": "implemented", "source": "GET /v2/sites/{id}/power import/export when available", "history": "export is negative"},
+    {"id": "battery_power_w", "status": "implemented", "source": "GET /v2/sites/{id}/power storage when available", "history": "latest source interval"},
+    {"id": "battery_soc_percent", "status": "implemented", "source": "GET /v2/sites/{id}/power state of charge when available", "history": "latest source interval"},
+    {"id": "today_energy_kwh", "status": "implemented", "source": "GET /v2/sites/{id}/overview period DAY production total", "history": "source-timestamp/value deduplicated"},
+    {"id": "refresh", "status": "implemented", "source": "Runtime SDK bounded read-only command", "history": "idempotent action ledger"},
+    {"id": "oauth_site_access", "status": "implemented", "source": "SolarEdge Developer Platform Authentication", "reason": "authorization code, one-site callback, refresh rotation, revocation"},
+    {"id": "equipment_inventory", "status": "implemented", "source": "GET /v2/sites/{id}/devices with DEVICE_DATA", "reason": "optional stable child identity; no unsupported telemetry advertised"},
+    {"id": "month_year_lifetime_totals", "status": "planned", "source": "SolarEdge V2 overview/history", "reason": "excluded until period semantics are qualified against provider fixtures or a live authorized site"},
+    {"id": "advanced_live_power_flow", "status": "excluded", "source": "SolarEdge Advanced Monitoring", "reason": "different paid API service; interval power is not called real-time"},
+    {"id": "mutating_controls", "status": "excluded", "source": "SolarEdge APIs", "reason": "integration is intentionally read-only"},
+    {"id": "fleet_api_key", "status": "excluded", "source": "SolarEdge Fleet Access", "reason": "package deliberately supports homeowner Site Access OAuth only"}
   ]
 }

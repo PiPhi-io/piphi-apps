@@ -47,7 +47,9 @@
       "body": {
         "id": "solaredge-site",
         "site_id": 1234567,
-        "api_key": "test-api-key",
+        "access_token": "test-access-token",
+        "refresh_token": "test-refresh-token",
+        "token_expires_at": "2099-11-28T12:00:00+00:00",
         "alias": "Home solar"
       },
       "required_any_keys": [

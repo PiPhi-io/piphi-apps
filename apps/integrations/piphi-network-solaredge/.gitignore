@@ -1,8 +1,4 @@
+data/
+.hypothesis/
+.pytest_cache/
 .venv/
-__pycache__/
-*.pyc
-.env
-dist/
-build/
-*.spec
-data/*.sqlite3

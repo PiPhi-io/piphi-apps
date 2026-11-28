@@ -1,13 +1,13 @@
 [project]
 name = "piphi-network-solaredge"
-version = "0.2.2"
-description = "PiPhi Network integration for SolarEdge Monitoring sites."
+version = "0.3.0"
+description = "PiPhi Network integration for SolarEdge V2 OAuth sites."
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115.0",
   "uvicorn[standard]>=0.30.0",
   "piphi-runtime-kit-python>=0.8.1,<1.0.0",
-  "solaredge>=1.1.1,<2.0.0",
+  "httpx>=0.27.0,<1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -16,6 +16,7 @@ dev = [
   "httpx>=0.27.0",
   "cryptography>=43.0.0",
   "piphi-runtime-testkit-python>=0.1.4,<0.2.0",
+  "hypothesis>=6.100.0,<7.0.0",
 ]
 
 

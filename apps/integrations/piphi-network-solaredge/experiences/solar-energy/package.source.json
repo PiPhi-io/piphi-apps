@@ -106,7 +106,7 @@
     {
       "id": "production-summary",
       "name": "SolarEdge Production Summary",
-      "description": "Today, month, year, and lifetime solar generation totals.",
+      "description": "Today's SolarEdge V2 production total.",
       "runtime": "declarative",
       "themes": [
         {"id": "solaredge", "name": "SolarEdge", "description": "A bright solar-green energy presentation.", "stylesheet": "themes/solaredge.css", "color_scheme": "auto"},
@@ -116,29 +116,20 @@
       "presentation": {"contract_version": "1", "shell": "core", "content_surface": "transparent", "typography": "core", "appearance_controls": ["icon", "title", "surface", "opacity", "radius", "shadow"]},
       "interaction_targets": [
         {"id": "production-summary-card", "label": "SolarEdge production summary", "kind": "card", "allowed_actions": ["more-info", "popout", "refresh"], "default_action": "more-info"},
-        {"id": "today", "label": "Energy produced today", "kind": "binding", "binding_slot_id": "today", "allowed_actions": ["more-info", "history", "popout"], "default_action": "history"},
-        {"id": "month", "label": "Energy produced this month", "kind": "binding", "binding_slot_id": "month", "allowed_actions": ["more-info", "history", "popout"], "default_action": "history"},
-        {"id": "year", "label": "Energy produced this year", "kind": "binding", "binding_slot_id": "year", "allowed_actions": ["more-info", "history", "popout"], "default_action": "history"},
-        {"id": "lifetime", "label": "Lifetime energy production", "kind": "binding", "binding_slot_id": "lifetime", "allowed_actions": ["more-info", "history", "popout"], "default_action": "history"}
+        {"id": "today", "label": "Energy produced today", "kind": "binding", "binding_slot_id": "today", "allowed_actions": ["more-info", "history", "popout"], "default_action": "history"}
       ],
       "core_card_replacements": [
-        {"schema_version": "1", "id": "solaredge-production-summary-v1", "source_card_types": ["sensor-card", "stat"], "source_capability_ids": ["today_energy_kwh", "month_energy_kwh", "year_energy_kwh", "lifetime_energy_kwh"], "strategy": "same-device"}
+        {"schema_version": "1", "id": "solaredge-production-summary-v1", "source_card_types": ["sensor-card", "stat"], "source_capability_ids": ["today_energy_kwh"], "strategy": "same-device"}
       ],
       "binding_slots": [
-        {"id": "today", "label": "Today", "required": true, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["today_energy_kwh"], "compatible_integration_ids": ["piphi-network-solaredge"], "data_delivery": {"mode": "snapshot", "stale_after_seconds": 7200}},
-        {"id": "month", "label": "This month", "required": true, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["month_energy_kwh"], "compatible_integration_ids": ["piphi-network-solaredge"], "data_delivery": {"mode": "snapshot", "stale_after_seconds": 7200}},
-        {"id": "year", "label": "This year", "required": true, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["year_energy_kwh"], "compatible_integration_ids": ["piphi-network-solaredge"], "data_delivery": {"mode": "snapshot", "stale_after_seconds": 7200}},
-        {"id": "lifetime", "label": "Lifetime", "required": true, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["lifetime_energy_kwh"], "compatible_integration_ids": ["piphi-network-solaredge"], "data_delivery": {"mode": "snapshot", "stale_after_seconds": 7200}}
+        {"id": "today", "label": "Today", "required": true, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["today_energy_kwh"], "compatible_integration_ids": ["piphi-network-solaredge"], "data_delivery": {"mode": "snapshot", "stale_after_seconds": 7200}}
       ],
       "recipe": {
         "schema_version": "1",
         "layout": "grid",
         "columns": 2,
         "items": [
-          {"type": "metric", "slot_id": "today", "label": "Today", "format": "number", "domain": "energy", "emphasis": "hero", "show_freshness": true, "action": {"type": "details", "label": "View today's production history"}},
-          {"type": "metric", "slot_id": "month", "label": "Month", "format": "number", "domain": "energy", "show_freshness": true, "action": {"type": "details", "label": "View monthly production history"}},
-          {"type": "metric", "slot_id": "year", "label": "Year", "format": "number", "domain": "energy", "show_freshness": true, "action": {"type": "details", "label": "View yearly production history"}},
-          {"type": "metric", "slot_id": "lifetime", "label": "Lifetime", "format": "number", "domain": "energy", "show_freshness": true, "action": {"type": "details", "label": "View lifetime production history"}}
+          {"type": "metric", "slot_id": "today", "label": "Today", "format": "number", "domain": "energy", "emphasis": "hero", "show_freshness": true, "action": {"type": "details", "label": "View today's production history"}}
         ]
       },
       "certification": {
