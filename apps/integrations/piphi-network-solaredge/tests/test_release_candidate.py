@@ -15,7 +15,7 @@ def test_release_versions_image_and_managed_package_are_synchronized() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())
     app = json.loads((ROOT / "piphi-app.json").read_text())
     version = project["project"]["version"]
-    assert version == manifest["version"] == INTEGRATION_VERSION == "0.3.0"
+    assert version == manifest["version"] == INTEGRATION_VERSION == "0.3.1"
     assert app["packages"][1]["version"] == version
     assert manifest["image"] == f"ghcr.io/piphi-io/piphi-network-solaredge:{version}"
     assert manifest["runtime"]["linux"]["container"]["image"] == manifest["image"]
@@ -30,6 +30,10 @@ def test_container_contract_is_non_root_read_only_compatible_and_labeled() -> No
     assert "VOLUME [\"/var/lib/piphi\"]" in dockerfile
     assert "io.piphi.manifest.sha256" in dockerfile
     assert "io.piphi.behaviors.sha256" in dockerfile
+    assert "ARG RELEASE_VERSION=0.3.1" in dockerfile
+    assert "ARG SOURCE_REVISION=unknown" in dockerfile
+    assert "org.opencontainers.image.version=$RELEASE_VERSION" in dockerfile
+    assert "org.opencontainers.image.revision=$SOURCE_REVISION" in dockerfile
     assert "/tmp" not in dockerfile
 
 

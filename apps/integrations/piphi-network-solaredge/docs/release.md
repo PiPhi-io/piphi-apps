@@ -1,8 +1,8 @@
 # Release gates
 
 SolarEdge uses the monorepo's managed, namespaced release:
-`apps/piphi-network-solaredge/v0.3.0` publishes
-`ghcr.io/piphi-io/piphi-network-solaredge:0.3.0` for `linux/amd64` and
+`apps/piphi-network-solaredge/v0.3.1` publishes
+`ghcr.io/piphi-io/piphi-network-solaredge:0.3.1` for `linux/amd64` and
 `linux/arm64`.
 
 Gates are intentionally separate:

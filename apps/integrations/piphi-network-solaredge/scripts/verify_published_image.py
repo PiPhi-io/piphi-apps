@@ -53,12 +53,31 @@ def command(*args: str) -> str:
     return subprocess.run(args, check=True, text=True, capture_output=True).stdout
 
 
+def inspect_platform_images(image: str) -> dict[str, Any]:
+    """Pull each platform manifest so Docker exposes its complete config.
+
+    Buildx's ``.Image`` formatter normalizes configs to the OCI image schema and
+    drops Docker's Healthcheck extension. ``docker image inspect`` retains that
+    runtime metadata, so use it for the per-platform contract checks.
+    """
+    repository = image.split("@", 1)[0]
+    index = json.loads(command("docker", "buildx", "imagetools", "inspect", image, "--raw"))
+    images: dict[str, Any] = {}
+    for manifest in index.get("manifests", []):
+        platform = manifest.get("platform") or {}
+        name = f"{platform.get('os')}/{platform.get('architecture')}"
+        if name not in REQUIRED_PLATFORMS:
+            continue
+        reference = f"{repository}@{manifest['digest']}"
+        command("docker", "pull", "--platform", name, reference)
+        inspected = json.loads(command("docker", "image", "inspect", reference))[0]
+        images[name] = {"config": inspected.get("Config") or {}}
+    return images
+
+
 def main(args: argparse.Namespace) -> None:
     inspection = command("docker", "buildx", "imagetools", "inspect", args.image)
-    images = json.loads(command(
-        "docker", "buildx", "imagetools", "inspect", args.image,
-        "--format", "{{json .Image}}",
-    ))
+    images = inspect_platform_images(args.image)
     validate_published_image(
         inspection, images, digest=args.digest, version=args.version,
         revision=args.revision, manifest_sha256=args.manifest_sha256,
