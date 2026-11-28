@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "package_id": "piphi-network-solaredge",
+  "version": "0.3.1",
+  "source": {
+    "repository": "https://github.com/PiPhi-io/piphi-apps",
+    "feature_merge_commit": "e4ae17ccef578404a4b271cffaf425e57a7a0c86",
+    "release_revision": "158546d0a12751c4cc8bebfeca444590c5a15d9b",
+    "tag": "apps/piphi-network-solaredge/v0.3.1",
+    "pull_request": "https://github.com/PiPhi-io/piphi-apps/pull/135",
+    "post_merge_ci": [
+      "https://github.com/PiPhi-io/piphi-apps/actions/runs/46190806528",
+      "https://github.com/PiPhi-io/piphi-apps/actions/runs/46190806558"
+    ]
+  },
+  "release": {
+    "url": "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-solaredge/v0.3.1",
+    "workflow_run": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46190915901",
+    "image": "ghcr.io/piphi-io/piphi-network-solaredge",
+    "digest": "sha256:48b011ef80c6de526e5836bc22cf17c1e835e5348e9d207ff007e2da9b05dabf",
+    "platforms": {
+      "linux/amd64": "sha256:da9614385e9a7089e80fe9b0f45bb93ecc36f600e9e9fef1efabca7f78ad5248",
+      "linux/arm64": "sha256:9fcc9d999213cd343ee356dcf102e540e8ab13126935da1d162db882db04ee39"
+    },
+    "attestation_manifests": [
+      "sha256:2d3fa30355629a4c6607f38c94cc790690ebde6d530615a697c99d4cb76a4309",
+      "sha256:8c3491fe4d150416effc3858dc80e96b5d0952ce9618265c10a12c994614ff1f"
+    ],
+    "github_attestation_verified": true,
+    "assets": {
+      "release-evidence.json": "sha256:d9863648296929575358f39f8ea1d79662d674085a344b8959be546793bbfc79",
+      "registry-proposal.json": "sha256:b78726e1c9f30ebbd30be8e4f86d4a58abb5a65eba4322d4a680f1bddc056716"
+    }
+  },
+  "qualification": {
+    "published_image_verifier": "passed",
+    "read_only_runtime_qualifier": "passed",
+    "fail_closed_routes": 11,
+    "provider_network_used": false,
+    "live_account_used": false,
+    "marketplace_status": "unverified"
+  },
+  "registry": {
+    "repository": "https://github.com/PiPhi-io/piphi-nework-registry",
+    "pull_request": "https://github.com/PiPhi-io/piphi-nework-registry/pull/148",
+    "merge_commit": "1fe5fece347ff2f52277ebd10dae11c43510eba4",
+    "post_merge_ci": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46191566054",
+    "governance": {
+      "quality_tier": "bronze",
+      "publication_status": "stable",
+      "rollout_percent": 100,
+      "lifecycle_status": "active",
+      "qualification_status": "unverified"
+    }
+  }
+}
