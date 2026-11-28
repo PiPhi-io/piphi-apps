@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — 2026-11-28
+
+- Replace query-key access with supported SolarEdge V2 Site Access OAuth,
+  rotating refresh tokens, and revocation.
+- Add multi-site lifecycle, transactional reauth/reconfigure, stable identity,
+  bounded tasks and pagination, restart deduplication, stale/recovery state, and
+  partial endpoint failure handling.
+- Add network-disabled fixtures, controlled clocks, failure injection, property
+  tests, PiPhi security/release gates, IQS-inspired evidence, and exact-digest
+  verification with an explicit simulator/live qualification boundary.
+- Preserve Bronze, stable 100% rollout, active lifecycle, and unverified
+  qualification.
+
 ## 0.2.2 — 2026-10-05
 
 - Replace two embedded sandboxed widgets with one signed, integration-owned

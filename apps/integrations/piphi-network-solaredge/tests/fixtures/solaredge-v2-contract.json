@@ -1,0 +1,15 @@
+{
+  "fixture_schema": 1,
+  "frozen_at": "2026-11-28",
+  "provenance": {
+    "authentication": "https://api-docs.solaredge.com/docs/developer-platform/g09jmvp5t2cok-authentication",
+    "homeowner_guide": "https://api-docs.solaredge.com/docs/developer-platform/df8kx5j4z9vi0-homeowner-and-self-access-guide",
+    "polling": "https://api-docs.solaredge.com/docs/developer-platform/pif9q8f76oz2d-aggregation-and-polling-strategy",
+    "capture": "Hand-authored minimal synthetic payloads from documented field shapes; no live account data."
+  },
+  "site": {"site": {"id": 1234567, "name": "Synthetic home", "status": "Active", "timeZone": "America/Los_Angeles"}},
+  "devices": {"devices": [{"serialNumber": "SYNTHETIC-INVERTER-1", "type": "INVERTER", "model": "Synthetic model"}]},
+  "power": {"power": {"lastUpdateTime": "2026-11-28T11:45:00-08:00", "unit": "kW", "measurements": [{"type": "production", "values": [{"value": 5.2}]}, {"type": "consumption", "values": [{"value": 2.1}]}, {"type": "export", "values": [{"value": 3.1}]}]}},
+  "overview": {"siteId": 1234567, "production": {"total": 18.5, "units": "kWh"}},
+  "tokens": {"access_token": "synthetic-access", "refresh_token": "synthetic-refresh", "expires_in": 7200}
+}

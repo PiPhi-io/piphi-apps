@@ -6,12 +6,12 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
-from time import monotonic
 from typing import Any
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import schedule_telemetry_delivery
 
+from .clock import SystemClock
 from .schemas import DeviceConfig
 from .solaredge_client import (
     MonitoringApiClient,
@@ -19,28 +19,28 @@ from .solaredge_client import (
     SolarEdgeClient,
     SolarEdgeRateLimitError,
     SolarEdgeReading,
+    SolarEdgePermissionError,
     SolarEdgeRequestError,
 )
+from .statistics import counter_delta
 
 LIVE_METRICS = (
     "production_power_w", "consumption_power_w", "grid_power_w",
     "battery_power_w", "battery_soc_percent",
 )
 SUMMARY_METRICS = (
-    "today_energy_kwh", "month_energy_kwh", "year_energy_kwh",
-    "lifetime_energy_kwh", "lifetime_revenue",
+    "today_energy_kwh",
 )
 TELEMETRY_UNITS = {
     "production_power_w": "W", "consumption_power_w": "W", "grid_power_w": "W",
     "battery_power_w": "W", "battery_soc_percent": "%",
-    "today_energy_kwh": "kWh", "month_energy_kwh": "kWh",
-    "year_energy_kwh": "kWh", "lifetime_energy_kwh": "kWh",
-    "lifetime_revenue": "currency",
+    "today_energy_kwh": "kWh",
 }
 
 
-def _utc_now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
+def stable_device_id(site_id: int, device_type: str, serial_number: str) -> str:
+    material = f"{site_id}\0{device_type}\0{serial_number}".encode()
+    return "solaredge-device-" + sha256(material).hexdigest()[:20]
 
 
 @dataclass(slots=True)
@@ -53,69 +53,100 @@ class ActiveSession:
     last_summary_fingerprint: tuple[Any, ...] | None = None
     failure_count: int = 0
     retry_after_seconds: float | None = None
+    previous_today_energy_kwh: float | None = None
 
 
 class SolarEdgeRuntimeService:
-    """Own one quota-conscious SolarEdge client and its freshness lifecycle."""
+    """Own bounded independent V2 site sessions with transactional replacement."""
 
-    def __init__(self, *, registry, runtime, telemetry, client_factory: Callable[[], SolarEdgeClient] = MonitoringApiClient):
+    def __init__(
+        self,
+        *,
+        registry: Any,
+        runtime: Any,
+        telemetry: Any,
+        client_factory: Callable[[], SolarEdgeClient] = MonitoringApiClient,
+        clock: Any | None = None,
+    ) -> None:
         self.registry = registry
         self.runtime = runtime
         self.telemetry = telemetry
         self.client_factory = client_factory
-        self._active: ActiveSession | None = None
-        self._poll_task: asyncio.Task[None] | None = None
+        self.clock = clock or SystemClock()
+        self._active: dict[str, ActiveSession] = {}
+        self._poll_tasks: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
         self.poll_status: dict[str, dict[str, Any]] = {}
 
     @property
+    def active_config_ids(self) -> list[str]:
+        return sorted(self._active)
+
+    @property
     def active_config_id(self) -> str | None:
-        return str(self._active.entry["config_id"]) if self._active else None
+        return self.active_config_ids[0] if len(self._active) == 1 else None
 
-    async def configure(self, config: DeviceConfig, entry: dict[str, Any]) -> None:
+    async def configure(
+        self,
+        config: DeviceConfig,
+        entry: dict[str, Any],
+        *,
+        last_summary_fingerprint: tuple[Any, ...] | None = None,
+    ) -> None:
+        config_id = str(entry["config_id"])
         async with self._lock:
-            if self.active_config_id is not None and self.active_config_id != str(entry["config_id"]):
+            duplicate = next(
+                (cid for cid, session in self._active.items() if cid != config_id and session.config.site_id == config.site_id),
+                None,
+            )
+            if duplicate is not None:
                 raise HTTPException(status_code=409, detail={
-                    "error": "instance_limit_reached",
-                    "message": "This release supports one SolarEdge site per runtime.",
-                    "maximum_instances": 1,
+                    "error": "duplicate_site", "message": "This SolarEdge site is already configured.",
                 })
-            key = sha256(
-                f"{config.site_id}\0{config.secret_api_key()}".encode()
-            ).hexdigest()
-            if self._active and self._active.credentials_key == key:
-                self._active.config = config
-                self._active.entry = entry
+            key = sha256(f"{config.site_id}\0{config.secret_refresh_token()}".encode()).hexdigest()
+            current = self._active.get(config_id)
+            if current and current.credentials_key == key:
+                current.config, current.entry = config, entry
                 return
-            await self._stop_locked()
-            client = self.client_factory()
-            try:
-                await client.authenticate(config)
-                self._active = ActiveSession(config=config, client=client, entry=entry, credentials_key=key)
-                await self._refresh_locked(force_summary=True)
-            except Exception:
-                await client.close()
-                self._active = None
-                raise
-            self._poll_task = asyncio.create_task(self._poll_loop(), name="solaredge-poller")
 
-    async def refresh(self, *, force_summary: bool = True) -> dict[str, Any]:
+            # Validate and obtain the first snapshot before mutating the working session.
+            candidate = self.client_factory()
+            try:
+                await candidate.authenticate(config)
+                reading = await candidate.read(include_summary=True)
+            except Exception:
+                await candidate.close()
+                raise
+
+            replacement = ActiveSession(config=config, client=candidate, entry=entry, credentials_key=key)
+            replacement.last_summary_poll = self.clock.monotonic()
+            replacement.last_summary_fingerprint = last_summary_fingerprint
+            await self._stop_session_locked(config_id)
+            self._active[config_id] = replacement
+            self._accept_reading(replacement, reading, include_summary=True)
+            self._poll_tasks[config_id] = asyncio.create_task(
+                self._poll_loop(config_id, replacement), name=f"solaredge-poller-{config_id}"
+            )
+
+    async def refresh(self, config_id: str | None = None, *, force_summary: bool = True) -> dict[str, Any]:
         async with self._lock:
-            if self._active is None:
-                raise HTTPException(status_code=409, detail="SolarEdge is not configured")
-            return await self._refresh_locked(force_summary=force_summary)
+            target = config_id or self.active_config_id
+            if target is None or target not in self._active:
+                raise HTTPException(status_code=409, detail="SolarEdge target is not configured")
+            return await self._refresh_locked(target, force_summary=force_summary)
 
     async def remove(self, config_id: str) -> bool:
         async with self._lock:
-            if self.active_config_id != str(config_id):
+            if config_id not in self._active:
                 return False
-            await self._stop_locked()
-            self.poll_status.pop(str(config_id), None)
+            await self._stop_session_locked(config_id)
+            self.poll_status.pop(config_id, None)
             return True
 
     async def close(self) -> None:
         async with self._lock:
-            await self._stop_locked()
+            for config_id in list(self._active):
+                await self._stop_session_locked(config_id)
 
     def freshness_summary(self) -> dict[str, Any]:
         statuses = list(self.poll_status.values())
@@ -124,100 +155,81 @@ class SolarEdgeRuntimeService:
             "last_sample_recorded_at": _latest(statuses, "last_sample_recorded_at"),
             "last_core_heartbeat_at": _latest(statuses, "last_core_heartbeat_at"),
             "read_failure_count": sum(int(item.get("read_failure_count", 0)) for item in statuses),
+            "stale_config_count": sum(bool(item.get("stale")) for item in statuses),
         }
 
-    async def _stop_locked(self) -> None:
-        task, self._poll_task = self._poll_task, None
+    async def _stop_session_locked(self, config_id: str) -> None:
+        task = self._poll_tasks.pop(config_id, None)
         if task is not None and task is not asyncio.current_task():
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
-        if self._active is not None:
-            await self._active.client.close()
-        self._active = None
+        session = self._active.pop(config_id, None)
+        if session is not None:
+            await session.client.close()
 
-    async def _poll_loop(self) -> None:
-        while self._active is not None:
-            active = self._active
+    async def _poll_loop(self, config_id: str, active: ActiveSession) -> None:
+        while self._active.get(config_id) is active:
             backoff = active.config.poll_interval_seconds * (2 ** min(active.failure_count, 5))
-            delay = (
-                min(active.retry_after_seconds, 3600)
-                if active.retry_after_seconds
-                else min(backoff, 3600)
-            )
-            await asyncio.sleep(delay)
+            delay = min(active.retry_after_seconds or backoff, 3600)
+            await self.clock.sleep(delay)
             try:
                 async with self._lock:
-                    if self._active is not active:
+                    if self._active.get(config_id) is not active:
                         return
-                    await self._refresh_locked(force_summary=False)
+                    await self._refresh_locked(config_id, force_summary=False)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                # _refresh_locked records the failed read and Core heartbeat.
                 continue
 
-    def _record_read_failure(self, active: ActiveSession, exc: Exception) -> None:
-        config_id = str(active.entry["config_id"])
-        device_id = str(active.entry["device_id"])
-        failed_at = _utc_now_iso()
-        previous = self.registry.state_snapshots.get(config_id, {}).get("state", {})
-        error_class = _error_class(exc)
-        state = {
-            **previous,
-            "connected": False,
-            "available": False,
-            "stale": True,
-            "read_failed": True,
-            "last_error": error_class,
-            "error_class": error_class,
-            "reauth_required": isinstance(exc, SolarEdgeAuthenticationError),
-            "last_poll_failed_at": failed_at,
-            "last_polled_at": failed_at,
-        }
-        self.registry.update_state(config_id, state, device_id=device_id)
-        current = self.poll_status.get(config_id, {})
-        self._update_poll_status(
-            config_id, last_polled_at=failed_at, last_error=error_class,
-            read_failure_count=int(current.get("read_failure_count", 0)) + 1,
+    async def _refresh_locked(self, config_id: str, *, force_summary: bool) -> dict[str, Any]:
+        active = self._active[config_id]
+        include_summary = force_summary or (
+            self.clock.monotonic() - active.last_summary_poll >= active.config.summary_interval_seconds
         )
-        self._schedule_delivery(
-            active, metrics={"connected": False, "read_failed": True}, units={},
-            timestamp=failed_at, heartbeat=True,
-        )
-
-    async def _refresh_locked(self, *, force_summary: bool) -> dict[str, Any]:
-        assert self._active is not None
-        active = self._active
-        now = monotonic()
-        include_summary = force_summary or now - active.last_summary_poll >= active.config.summary_interval_seconds
         try:
             reading = await active.client.read(include_summary=include_summary)
         except Exception as exc:
             active.failure_count += 1
-            active.retry_after_seconds = (
-                exc.retry_after_seconds if isinstance(exc, SolarEdgeRateLimitError) else None
-            )
+            active.retry_after_seconds = exc.retry_after_seconds if isinstance(exc, SolarEdgeRateLimitError) else None
             self._record_read_failure(active, exc)
             raise
-
-        polled_at = _utc_now_iso()
         active.failure_count = 0
         active.retry_after_seconds = None
         if include_summary:
-            active.last_summary_poll = now
+            active.last_summary_poll = self.clock.monotonic()
+        return self._accept_reading(active, reading, include_summary=include_summary)
+
+    def _accept_reading(self, active: ActiveSession, reading: SolarEdgeReading, *, include_summary: bool) -> dict[str, Any]:
+        polled_at = self.clock.now().astimezone(dt.timezone.utc).isoformat()
         config_id, device_id = str(active.entry["config_id"]), str(active.entry["device_id"])
         previous = self.registry.state_snapshots.get(config_id, {}).get("state", {})
-        state = {**previous, **reading_to_state(reading, polled_at=polled_at), "summary_refreshed": include_summary}
+        active.entry["devices"] = [
+            {
+                "device_id": stable_device_id(reading.site_id, device.device_type, device.serial_number),
+                "device_type": device.device_type,
+                "model": device.model,
+            }
+            for device in reading.devices
+        ]
+        state = {
+            **previous,
+            **reading_to_state(reading, polled_at=polled_at),
+            "summary_refreshed": include_summary,
+        }
+        if reading.today_energy_kwh is not None:
+            delta, reset = counter_delta(active.previous_today_energy_kwh, reading.today_energy_kwh)
+            state["today_energy_delta_kwh"] = delta
+            state["today_energy_reset"] = reset
+            active.previous_today_energy_kwh = reading.today_energy_kwh
         self.registry.update_state(config_id, state, device_id=device_id)
-        self._update_poll_status(config_id, last_polled_at=polled_at, last_error=None)
-
-        live = _present_metrics(state, LIVE_METRICS)
-        self._schedule_delivery(
-            active, metrics={"connected": True, "read_failed": False, **live},
-            units=_units_for(live), timestamp=polled_at, heartbeat=True,
+        self._update_poll_status(
+            config_id, last_polled_at=polled_at, last_error=None, stale=False,
+            partial_failures=list(reading.partial_failures),
         )
-
+        live = _present_metrics(state, LIVE_METRICS)
+        self._schedule_delivery(active, metrics={"connected": True, "read_failed": False, **live}, units=_units_for(live), timestamp=polled_at, heartbeat=True)
         if include_summary:
             summary = _present_metrics(state, SUMMARY_METRICS)
             fingerprint = (reading.last_update, *(summary.get(key) for key in SUMMARY_METRICS))
@@ -230,6 +242,25 @@ class SolarEdgeRuntimeService:
                 self._update_poll_status(config_id, last_sample_recorded_at=polled_at)
         return state
 
+    def _record_read_failure(self, active: ActiveSession, exc: Exception) -> None:
+        config_id, device_id = str(active.entry["config_id"]), str(active.entry["device_id"])
+        failed_at = self.clock.now().astimezone(dt.timezone.utc).isoformat()
+        previous = self.registry.state_snapshots.get(config_id, {}).get("state", {})
+        error_class = _error_class(exc)
+        state = {
+            **previous, "connected": False, "available": False, "stale": True,
+            "read_failed": True, "last_error": error_class, "error_class": error_class,
+            "reauth_required": isinstance(exc, SolarEdgeAuthenticationError),
+            "last_poll_failed_at": failed_at, "last_polled_at": failed_at,
+        }
+        self.registry.update_state(config_id, state, device_id=device_id)
+        current = self.poll_status.get(config_id, {})
+        self._update_poll_status(
+            config_id, last_polled_at=failed_at, last_error=error_class, stale=True,
+            read_failure_count=int(current.get("read_failure_count", 0)) + 1,
+        )
+        self._schedule_delivery(active, metrics={"connected": False, "read_failed": True}, units={}, timestamp=failed_at, heartbeat=True)
+
     def _schedule_delivery(
         self, active: ActiveSession, *, metrics: dict[str, Any], units: dict[str, str],
         timestamp: str, heartbeat: bool = False, sample: bool = False,
@@ -237,7 +268,7 @@ class SolarEdgeRuntimeService:
         config_id, device_id = str(active.entry["config_id"]), str(active.entry["device_id"])
 
         def on_failure(reason: Any, _context: dict[str, Any]) -> None:
-            self._update_poll_status(config_id, last_core_delivery_error=str(reason))
+            self._update_poll_status(config_id, last_core_delivery_error=type(reason).__name__)
 
         task = schedule_telemetry_delivery(
             process_state=self.runtime.process_state, telemetry_client=self.telemetry,
@@ -249,18 +280,16 @@ class SolarEdgeRuntimeService:
             def completed(future: asyncio.Future[bool]) -> None:
                 try:
                     delivered = future.result()
-                except Exception as exc:  # pragma: no cover - SDK reports through on_error
+                except Exception as exc:
                     on_failure(exc, {})
                     return
-                if not delivered:
-                    return
-                updates: dict[str, Any] = {"last_core_delivery_error": None}
-                if heartbeat:
-                    updates["last_core_heartbeat_at"] = timestamp
-                if sample:
-                    updates["last_sample_delivered_at"] = timestamp
-                self._update_poll_status(config_id, **updates)
-
+                if delivered:
+                    updates: dict[str, Any] = {"last_core_delivery_error": None}
+                    if heartbeat:
+                        updates["last_core_heartbeat_at"] = timestamp
+                    if sample:
+                        updates["last_sample_delivered_at"] = timestamp
+                    self._update_poll_status(config_id, **updates)
             task.add_done_callback(completed)
 
     def _update_poll_status(self, config_id: str, **updates: Any) -> None:
@@ -281,21 +310,20 @@ def _latest(statuses: list[dict[str, Any]], key: str) -> str | None:
 
 
 def reading_to_state(reading: SolarEdgeReading, *, polled_at: str | None = None) -> dict[str, Any]:
-    fetched_at = polled_at or _utc_now_iso()
-    source_observed_at = _source_timestamp(reading.last_update)
+    fetched_at = polled_at or dt.datetime.now(dt.timezone.utc).isoformat()
     return {
         "connected": True, "available": True, "stale": False,
         "read_failed": False, "last_error": None, "error_class": None,
-        "reauth_required": False, "last_polled_at": fetched_at,
-        "fetched_at": fetched_at, "last_success_at": fetched_at,
-        "source_observed_at": source_observed_at,
+        "reauth_required": False, "last_polled_at": fetched_at, "fetched_at": fetched_at,
+        "last_success_at": fetched_at, "source_observed_at": _source_timestamp(reading.last_update),
+        "source_interval_seconds": reading.source_interval_seconds, "timezone": reading.timezone,
         "site_id": reading.site_id, "site_name": reading.site_name, "site_status": reading.site_status,
-        "production_power_w": reading.production_power_w,
-        "consumption_power_w": reading.consumption_power_w, "grid_power_w": reading.grid_power_w,
-        "battery_power_w": reading.battery_power_w, "battery_soc_percent": reading.battery_soc_percent,
-        "today_energy_kwh": reading.today_energy_kwh, "month_energy_kwh": reading.month_energy_kwh,
-        "year_energy_kwh": reading.year_energy_kwh, "lifetime_energy_kwh": reading.lifetime_energy_kwh,
-        "lifetime_revenue": reading.lifetime_revenue,
+        "production_power_w": reading.production_power_w, "consumption_power_w": reading.consumption_power_w,
+        "grid_power_w": reading.grid_power_w, "battery_power_w": reading.battery_power_w,
+        "battery_soc_percent": reading.battery_soc_percent, "today_energy_kwh": reading.today_energy_kwh,
+        "month_energy_kwh": reading.month_energy_kwh, "year_energy_kwh": reading.year_energy_kwh,
+        "lifetime_energy_kwh": reading.lifetime_energy_kwh, "lifetime_revenue": reading.lifetime_revenue,
+        "partial_failures": list(reading.partial_failures),
     }
 
 
@@ -317,6 +345,6 @@ def _error_class(exc: Exception) -> str:
         return "authentication"
     if isinstance(exc, SolarEdgeRateLimitError):
         return "rate_limit"
-    if isinstance(exc, SolarEdgeRequestError):
+    if isinstance(exc, (SolarEdgePermissionError, SolarEdgeRequestError)):
         return "caller_error"
     return "transient_outage"

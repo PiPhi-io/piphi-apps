@@ -25,5 +25,18 @@ async def entities() -> dict[str, Any]:
             "dashboard": FALLBACK_ENTITY["dashboard"],
         }
         for entry in entries
-    ] or [FALLBACK_ENTITY]
+    ]
+    for entry in entries:
+        runtime_entities.extend({
+            "id": device["device_id"],
+            "name": f"{entry.get('alias') or 'SolarEdge site'} {device['device_type']}",
+            "config_id": entry["config_id"],
+            "device_id": device["device_id"],
+            "parent_device_id": entry["device_id"],
+            "entity_type": device["device_type"],
+            "model": device.get("model"),
+            "capabilities": [],
+            "available_commands": [],
+        } for device in entry.get("devices", []))
+    runtime_entities = runtime_entities or [FALLBACK_ENTITY]
     return {"entities": runtime_entities, "capabilities": capabilities, "commands": commands}

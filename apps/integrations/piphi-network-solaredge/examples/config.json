@@ -2,7 +2,9 @@
   "id": "home-solar",
   "site_id": 1234567,
   "alias": "Home solar",
-  "api_key": "replace-with-your-api-key",
+  "access_token": "oauth-access-token-from-managed-flow",
+  "refresh_token": "oauth-refresh-token-from-managed-flow",
+  "token_expires_at": "2099-01-01T00:00:00Z",
   "poll_interval_seconds": 900,
   "summary_interval_seconds": 3600
 }

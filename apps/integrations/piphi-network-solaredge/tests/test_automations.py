@@ -18,7 +18,8 @@ class FakeService:
         self.outcomes = list(outcomes)
         self.calls = 0
 
-    async def refresh(self, *, force_summary: bool):
+    async def refresh(self, config_id=None, *, force_summary: bool):
+        assert config_id == "site-one"
         assert force_summary is True
         self.calls += 1
         outcome = self.outcomes.pop(0)

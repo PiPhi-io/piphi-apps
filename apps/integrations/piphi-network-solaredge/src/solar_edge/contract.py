@@ -21,10 +21,6 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     "battery_power_w": {"kind": "sensor", "unit": "W"},
     "battery_soc_percent": {"kind": "sensor", "unit": "%"},
     "today_energy_kwh": {"kind": "sensor", "unit": "kWh"},
-    "month_energy_kwh": {"kind": "sensor", "unit": "kWh"},
-    "year_energy_kwh": {"kind": "sensor", "unit": "kWh"},
-    "lifetime_energy_kwh": {"kind": "sensor", "unit": "kWh"},
-    "lifetime_revenue": {"kind": "sensor", "unit": "currency"},
     "refresh": {"kind": "action"},
 }
 
@@ -32,21 +28,24 @@ COMMANDS = {"refresh": {"description": "Refresh SolarEdge power flow and energy 
 
 CONFIG_SCHEMA: dict[str, Any] = {
     "schema": {
-        "title": "SolarEdge Monitoring Setup",
-        "description": "Connect one SolarEdge Monitoring site with its Site ID and API key. Legacy V1 access is scheduled for deprecation on November 1, 2026.",
+        "title": "SolarEdge V2 OAuth Setup",
+        "description": "Connect one SolarEdge site with the supported SolarEdge V2 Site Access authorization flow.",
         "type": "object",
-        "required": ["site_id", "api_key"],
+        "required": ["site_id", "access_token", "refresh_token", "token_expires_at"],
         "properties": {
             "site_id": {"type": "integer", "minimum": 1, "title": "Site ID"},
-            "api_key": {"type": "string", "format": "password", "title": "Monitoring API key"},
+            "access_token": {"type": "string", "format": "password", "title": "OAuth access token"},
+            "refresh_token": {"type": "string", "format": "password", "title": "OAuth refresh token"},
+            "token_expires_at": {"type": "string", "format": "date-time", "title": "Access-token expiry"},
             "alias": {"type": "string", "title": "Display name", "default": "SolarEdge site"},
-            "poll_interval_seconds": {"type": "integer", "title": "Power-flow refresh interval", "minimum": 600, "maximum": 86400, "default": 900},
+            "poll_interval_seconds": {"type": "integer", "title": "Power refresh interval", "minimum": 900, "maximum": 86400, "default": 3600},
             "summary_interval_seconds": {"type": "integer", "title": "Energy-summary refresh interval", "minimum": 3600, "maximum": 86400, "default": 3600},
         },
     },
     "uiSchema": {
         "site_id": {"placeholder": "1234567"},
-        "api_key": {"ui:widget": "password", "placeholder": "SolarEdge API key"},
+        "access_token": {"ui:widget": "password"},
+        "refresh_token": {"ui:widget": "password"},
         "alias": {"placeholder": "Home solar"},
     },
 }

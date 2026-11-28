@@ -44,9 +44,7 @@ def test_one_integration_owned_package_contains_both_widgets() -> None:
     assert source["identity"]["version"] == "0.1.5"
     assert all(widget["default_row_span"] == 2 for widget in source["widgets"])
     assert source["widgets"][1]["default_column_span"] == 6
-    assert [item["label"] for item in source["widgets"][1]["recipe"]["items"]] == [
-        "Today", "Month", "Year", "Lifetime",
-    ]
+    assert [item["label"] for item in source["widgets"][1]["recipe"]["items"]] == ["Today"]
 
 
 def test_bindings_are_source_scoped_fresh_and_history_capable() -> None:
