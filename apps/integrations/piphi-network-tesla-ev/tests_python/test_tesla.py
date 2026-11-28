@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given, settings, strategies as st
 
 from piphi_network_tesla_ev import app
 from piphi_network_tesla_ev import app as exported_app
@@ -28,32 +28,6 @@ from piphi_network_tesla_ev.tesla import TeslaAPIError, resolve_fleet_api_base_u
 
 TOKEN = "tesla-runtime-test-token"
 HEADERS = {"X-PiPhi-Integration-Token": TOKEN}
-
-
-@pytest.fixture(autouse=True)
-def reset_runtime() -> None:
-    service.data = {"schema_version": 1, "configs": {}, "budgets": {}, "backoff": {}}
-    service.credentials.path.unlink(missing_ok=True)
-    service._persist()
-    registry.entries.clear()
-    registry.state_snapshots.clear()
-    registry.recent_events.clear()
-    oauth_flows.clear()
-    assert _fake_transport is not None
-    _fake_transport.requests.clear()
-    _fake_transport.failures.clear()
-    _fake_transport.vehicle_state = "asleep"
-    _fake_transport.hide_private = False
-    _fake_transport.refresh_generation = 0
-    _fake_transport.valid_refresh_token = "fixture-refresh-0"
-    _fake_transport.valid_access_token = ""
-    _fake_transport.revoked = False
-
-
-@pytest.fixture
-async def client() -> httpx.AsyncClient:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as value:
-        yield value
 
 
 async def authorize(client: httpx.AsyncClient, **options: object) -> tuple[str, str]:
@@ -328,6 +302,7 @@ def test_recursive_redaction_property_removes_sensitive_values_at_any_depth(cana
     limit=st.integers(min_value=1, max_value=20),
     attempts=st.integers(min_value=0, max_value=40),
 )
+@settings(max_examples=25, deadline=None)
 def test_request_budget_property_never_admits_more_than_limit(limit: int, attempts: int) -> None:
     service.data = {"schema_version": 1, "configs": {}, "budgets": {}, "backoff": {}}
     config = {

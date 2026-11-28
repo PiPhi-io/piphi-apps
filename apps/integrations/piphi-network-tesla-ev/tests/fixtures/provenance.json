@@ -8,6 +8,7 @@
     {"owner": "Tesla", "url": "https://developer.tesla.com/docs/fleet-api/authentication/third-party-tokens", "surface": "authorization code, rotating refresh, login_required, consent revocation"},
     {"owner": "Tesla", "url": "https://developer.tesla.com/docs/fleet-api/endpoints/vehicle-endpoints", "surface": "list, summary, cached data, live data, shared privacy, wake"},
     {"owner": "Tesla", "url": "https://developer.tesla.com/docs/fleet-api/billing-and-limits", "surface": "billing, rate limits, sleep and cost guidance"},
-    {"owner": "Home Assistant", "url": "https://github.com/home-assistant/core/tree/76823177f8d296dbbf017fe59627757b695e71d5/homeassistant/components/tesla_fleet", "surface": "immutable behavioral comparator"}
+    {"owner": "Home Assistant", "url": "https://github.com/home-assistant/core/tree/76823177f8d296dbbf017fe59627757b695e71d5/homeassistant/components/tesla_fleet", "surface": "immutable behavioral comparator"},
+    {"owner": "Home Assistant", "url": "https://github.com/home-assistant/core/tree/76823177f8d296dbbf017fe59627757b695e71d5/tests/components/tesla_fleet", "surface": "config-flow, setup, diagnostics, sleep, rate-limit, targeting, and service test patterns"}
   ]
 }

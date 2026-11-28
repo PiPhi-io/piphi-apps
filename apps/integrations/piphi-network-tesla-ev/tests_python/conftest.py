@@ -4,6 +4,7 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 
@@ -22,7 +23,45 @@ if str(SRC_PATH) not in sys.path:
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from piphi_network_tesla_ev.app import (  # noqa: E402
+    _fake_transport,
+    app,
+    oauth_flows,
+    registry,
+    service,
+)
+
 
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def reset_runtime() -> None:
+    """Give every test the isolated config-entry state HA tests expect."""
+    service.data = {"schema_version": 1, "configs": {}, "budgets": {}, "backoff": {}}
+    service.credentials.path.unlink(missing_ok=True)
+    service._persist()
+    registry.entries.clear()
+    registry.state_snapshots.clear()
+    registry.recent_events.clear()
+    oauth_flows.clear()
+    assert _fake_transport is not None
+    _fake_transport.requests.clear()
+    _fake_transport.failures.clear()
+    _fake_transport.vehicle_state = "asleep"
+    _fake_transport.hide_private = False
+    _fake_transport.refresh_generation = 0
+    _fake_transport.valid_refresh_token = "fixture-refresh-0"
+    _fake_transport.valid_access_token = ""
+    _fake_transport.revoked = False
+
+
+@pytest.fixture
+async def client() -> httpx.AsyncClient:
+    """Exercise the complete ASGI contract without opening a network socket."""
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as value:
+        yield value
