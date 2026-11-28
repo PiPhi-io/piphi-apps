@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -64,7 +65,7 @@ def resolve_fleet_api_base_url(region: str = "na", override: str | None = None) 
     return expected
 
 
-def _retry_after(response: httpx.Response) -> int | None:
+def _retry_after(response: httpx.Response, now: Callable[[], datetime]) -> int | None:
     value = response.headers.get("retry-after")
     if not value:
         return None
@@ -74,7 +75,7 @@ def _retry_after(response: httpx.Response) -> int | None:
         try:
             return min(
                 MAX_RETRY_AFTER_SECONDS,
-                max(0, int((parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds())),
+                max(0, int((parsedate_to_datetime(value) - now()).total_seconds())),
             )
         except (TypeError, ValueError, OverflowError):
             return None
@@ -92,6 +93,10 @@ def _classify_failure(status: int, payload: dict[str, Any]) -> str:
         return "wrong_region"
     if status == 429:
         return "rate_limited"
+    if status == 404:
+        return "not_found"
+    if status == 412:
+        return "precondition_failed"
     if "billing" in detail or "payment" in detail:
         return "billing_suspended"
     if status >= 500:
@@ -105,8 +110,15 @@ class TeslaClient:
     region: str = "na"
     timeout: float = 15.0
     transport: httpx.AsyncBaseTransport | None = None
+    now: Callable[[], datetime] = lambda: datetime.now(UTC)
 
-    async def _request(self, path: str, *, method: str = "GET") -> Any:
+    async def _request_envelope(
+        self,
+        path: str,
+        *,
+        method: str = "GET",
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         token = self.access_token.get_secret_value() if isinstance(self.access_token, SecretStr) else self.access_token
         url = f"{resolve_fleet_api_base_url(self.region)}{path}"
         try:
@@ -114,6 +126,7 @@ class TeslaClient:
                 response = await client.request(
                     method,
                     url,
+                    params=params,
                     headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                 )
         except httpx.TimeoutException as exc:
@@ -131,21 +144,61 @@ class TeslaClient:
                 category,
                 status_code=response.status_code,
                 retryable=response.status_code in {408, 429} or response.status_code >= 500,
-                retry_after_seconds=_retry_after(response),
+                retry_after_seconds=_retry_after(response, self.now),
             )
         if "response" not in body:
             raise TeslaAPIError("invalid_response")
-        return body["response"]
+        return body
+
+    async def _request(
+        self,
+        path: str,
+        *,
+        method: str = "GET",
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        return (await self._request_envelope(path, method=method, params=params))["response"]
 
     async def list_vehicles(self) -> list[dict[str, Any]]:
-        response = await self._request("/api/1/vehicles")
-        return [normalize_summary(item, fallback_vin="") for item in response if isinstance(item, dict)] if isinstance(response, list) else []
+        vehicles: list[dict[str, Any]] = []
+        page = 1
+        while page <= 100:
+            envelope = await self._request_envelope(
+                "/api/1/vehicles", params={"page": page, "per_page": 100}
+            )
+            response = envelope["response"]
+            if not isinstance(response, list):
+                raise TeslaAPIError("invalid_response")
+            vehicles.extend(
+                normalize_summary(item, fallback_vin="")
+                for item in response
+                if isinstance(item, dict)
+            )
+            pagination = envelope.get("pagination")
+            if not isinstance(pagination, dict) or pagination.get("next") in (None, "", False):
+                break
+            next_page = pagination.get("next")
+            page = int(next_page) if isinstance(next_page, (int, str)) and str(next_page).isdigit() else page + 1
+        else:
+            raise TeslaAPIError("pagination_limit_exceeded")
+        return vehicles
 
     async def vehicle_summary(self, vin: str) -> dict[str, Any]:
         return normalize_summary(_object(await self._request(f"/api/1/vehicles/{vin}")), fallback_vin=vin)
 
-    async def vehicle_data(self, vin: str) -> dict[str, Any]:
-        return _object(await self._request(f"/api/1/vehicles/{vin}/vehicle_data"))
+    async def vehicle_data(self, vin: str, *, include_location: bool = False) -> dict[str, Any]:
+        endpoints = ["charge_state", "climate_state", "vehicle_state"]
+        if include_location:
+            endpoints.extend(["drive_state", "location_data"])
+        return _object(
+            await self._request(
+                f"/api/1/vehicles/{vin}/vehicle_data",
+                params={"endpoints": ";".join(endpoints)},
+            )
+        )
+
+    async def vehicle_data_cached(self, vin: str) -> dict[str, Any]:
+        return _object(await self._request(f"/api/1/vehicles/{vin}/vehicle_data_cached"))
 
     async def wake(self, vin: str) -> dict[str, Any]:
         return normalize_summary(_object(await self._request(f"/api/1/vehicles/{vin}/wake_up", method="POST")), fallback_vin=vin)
@@ -153,13 +206,16 @@ class TeslaClient:
 
 def normalize_summary(value: dict[str, Any], *, fallback_vin: str) -> dict[str, Any]:
     identifier = value.get("id")
+    granular_access = _object(value.get("granular_access"))
     return {
         "id": identifier if isinstance(identifier, (int, str)) else None,
+        "id_s": _string(value.get("id_s")),
         "vehicle_id": _number(value.get("vehicle_id")),
         "vin": str(value.get("vin") or fallback_vin),
         "display_name": _string(value.get("display_name")),
         "state": _string(value.get("state")),
         "in_service": _boolean(value.get("in_service")),
+        "hide_private": granular_access.get("hide_private") is True,
     }
 
 
@@ -172,7 +228,11 @@ DETAIL_FIELDS = (
 
 
 def normalize_summary_state(
-    config: dict[str, Any], summary: dict[str, Any], previous: dict[str, Any] | None = None
+    config: dict[str, Any],
+    summary: dict[str, Any],
+    previous: dict[str, Any] | None = None,
+    *,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
     vehicle_state = str(summary.get("state") or "unknown")
     prior = previous or {}
@@ -187,7 +247,7 @@ def normalize_summary_state(
         "inService": bool(summary.get("in_service")),
         "includeLocation": config.get("include_location") is True,
         "lastRefreshAt": prior.get("lastRefreshAt"),
-        "lastCheckedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "lastCheckedAt": now().isoformat().replace("+00:00", "Z"),
         "lastCommandAt": prior.get("lastCommandAt"),
         "errorCategory": None,
         "dataQuality": "last_known" if previous else "summary_only",
@@ -202,10 +262,10 @@ def normalize_summary_state(
     return state
 
 
-def _timestamp(*blocks: dict[str, Any]) -> str:
+def _timestamp(*blocks: dict[str, Any], now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> str:
     timestamps = [_number(block.get("timestamp")) for block in blocks]
     latest = max((value for value in timestamps if value is not None), default=None)
-    when = datetime.fromtimestamp(latest / 1000, UTC) if latest and latest > 10_000_000_000 else datetime.now(UTC)
+    when = datetime.fromtimestamp(latest / 1000, UTC) if latest and latest > 10_000_000_000 else now()
     return when.isoformat().replace("+00:00", "Z")
 
 
@@ -224,8 +284,16 @@ def _plugged_in(charge_state: dict[str, Any], charging_state: str | None) -> boo
     return None
 
 
-def normalize_vehicle_data_state(config: dict[str, Any], summary: dict[str, Any], vehicle_data: dict[str, Any]) -> dict[str, Any]:
-    state = normalize_summary_state(config, summary)
+def normalize_vehicle_data_state(
+    config: dict[str, Any],
+    summary: dict[str, Any],
+    vehicle_data: dict[str, Any],
+    previous: dict[str, Any] | None = None,
+    *,
+    source: str = "vehicle_data",
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> dict[str, Any]:
+    state = normalize_summary_state(config, summary, previous, now=now)
     charge = _object(vehicle_data.get("charge_state")); climate = _object(vehicle_data.get("climate_state"))
     drive = _object(vehicle_data.get("drive_state")); vehicle = _object(vehicle_data.get("vehicle_state"))
     charging_state = _string(charge.get("charging_state")); include_location = config.get("include_location") is True
@@ -242,8 +310,15 @@ def normalize_vehicle_data_state(config: dict[str, Any], summary: dict[str, Any]
         "odometerMiles": _number(vehicle.get("odometer")), "speedMph": _number(drive.get("speed")) if include_location else None,
         "latitude": _number(drive.get("latitude")) if include_location else None, "longitude": _number(drive.get("longitude")) if include_location else None,
         "headingDegrees": _number(drive.get("heading")) if include_location else None, "shiftState": _string(drive.get("shift_state")),
-        "lastRefreshAt": _timestamp(charge, climate, drive, vehicle), "dataQuality": "fresh", "stale": False, "source": "vehicle_data",
+        "lastRefreshAt": _timestamp(charge, climate, drive, vehicle, now=now),
+        "dataQuality": "cached" if source == "vehicle_data_cached" else "fresh",
+        "stale": source == "vehicle_data_cached",
+        "source": source,
     })
+    if source == "vehicle_data_cached" and previous:
+        for field in DETAIL_FIELDS:
+            if state.get(field) is None:
+                state[field] = previous.get(field)
     return state
 
 

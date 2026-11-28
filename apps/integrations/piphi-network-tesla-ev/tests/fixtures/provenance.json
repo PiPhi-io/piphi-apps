@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "captured_at": "2026-11-28",
+  "fixtures_are_synthetic": true,
+  "live_account_or_vehicle": false,
+  "qualification_boundary": "The simulator proves PiPhi behavior and official HTTP contract handling only. It does not prove Tesla consent, account, vehicle, region, firmware, billing, or provider compatibility.",
+  "sources": [
+    {"owner": "Tesla", "url": "https://developer.tesla.com/docs/fleet-api/authentication/third-party-tokens", "surface": "authorization code, rotating refresh, login_required, consent revocation"},
+    {"owner": "Tesla", "url": "https://developer.tesla.com/docs/fleet-api/endpoints/vehicle-endpoints", "surface": "list, summary, cached data, live data, shared privacy, wake"},
+    {"owner": "Tesla", "url": "https://developer.tesla.com/docs/fleet-api/billing-and-limits", "surface": "billing, rate limits, sleep and cost guidance"},
+    {"owner": "Home Assistant", "url": "https://github.com/home-assistant/core/tree/76823177f8d296dbbf017fe59627757b695e71d5/homeassistant/components/tesla_fleet", "surface": "immutable behavioral comparator"}
+  ]
+}

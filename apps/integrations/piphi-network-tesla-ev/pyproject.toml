@@ -1,6 +1,6 @@
 [project]
 name = "piphi-network-tesla-ev"
-version = "0.2.3"
+version = "0.3.0"
 description = "PiPhi Python runtime integration for Tesla Fleet API vehicle data."
 requires-python = ">=3.11"
 dependencies = [
@@ -14,6 +14,8 @@ dependencies = [
 dev = [
   "pytest>=8.0.0",
   "pytest-asyncio>=0.24.0",
+  "hypothesis>=6.120.0",
+  "pytest-cov>=6.0.0",
 ]
 
 [project.scripts]
@@ -32,4 +34,5 @@ packages = ["src/piphi_network_tesla_ev"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests_python"]
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests_python", "tests"]

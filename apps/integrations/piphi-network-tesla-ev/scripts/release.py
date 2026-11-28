@@ -112,7 +112,7 @@ def parse_args() -> argparse.Namespace:
     mode.add_argument("--bump", choices=BUMP_CHOICES)
     mode.add_argument("--set-version")
     parser.add_argument("--preid", choices=("alpha", "beta", "rc"), default="alpha")
-    parser.add_argument("--docker-image", default="piphinetwork/tesla-ev")
+    parser.add_argument("--docker-image", default="ghcr.io/piphi-io/tesla-ev")
     parser.add_argument("--repo-root")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()

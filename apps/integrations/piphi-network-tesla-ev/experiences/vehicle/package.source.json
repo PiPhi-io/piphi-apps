@@ -3,7 +3,7 @@
   "identity": {
     "publisher_id": "io.piphi",
     "package_id": "tesla-vehicle",
-    "version": "0.2.1"
+    "version": "0.3.0"
   },
   "name": "Tesla Vehicle",
   "description": "Native read-only dashboard views for Tesla Vehicle.",

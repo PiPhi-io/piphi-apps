@@ -1,118 +1,142 @@
-# piphi_network_tesla_ev
+# PiPhi Network Tesla EV
 
-`piphi_network_tesla_ev` is a Python PiPhi runtime integration for Tesla vehicles using FastAPI, the Tesla Fleet API, and `piphi-runtime-kit-python`.
+This PiPhi runtime connects a Tesla account through Tesla's supported Fleet API.
+It discovers account vehicles, reads non-waking cached state, can make an explicit
+budgeted live read while a vehicle is online, and optionally performs a confirmed,
+bounded wake. It does not implement signed vehicle commands.
 
-This first version focuses on:
+The package's existing PiPhi marketplace state remains **stable**, **100% rollout**,
+**active**, **Bronze**, and **qualification unverified**. The package-local Home
+Assistant IQS mapping is behavioral evidence only; it is not Home Assistant
+certification and does not promote marketplace quality.
 
-- Tesla vehicle discovery from `GET /api/1/vehicles`
-- vehicle summary lookup from `GET /api/1/vehicles/{vin}`
-- live refresh from `GET /api/1/vehicles/{vin}/vehicle_data`
-- opt-in, explicitly confirmed wake-up support from `POST /api/1/vehicles/{vin}/wake_up`
-- telemetry delivery back into PiPhi Core through `piphi-runtime-kit-node`
+## Supported behavior
 
-## Important scope note
+- Tesla authorization-code OAuth with state, PKCE, rotating refresh tokens,
+  account-subject uniqueness, and explicit reauthentication.
+- Dynamic account vehicle inventory with opaque stable PiPhi account and vehicle
+  IDs. VINs and Tesla account subjects remain private runtime data.
+- Sleep-preserving `vehicle_data_cached` reads and last-good state. A normal
+  refresh never wakes a vehicle.
+- Optional live `vehicle_data` only when explicitly requested, online, and within
+  durable account/vehicle budgets.
+- Optional `wake_up`, disabled by default, requiring write opt-in, explicit
+  confirmation, durable idempotency, daily budget, cooldown, and at most 60 seconds
+  of readiness checks. Wake is never blindly retried.
+- Typed handling for 401, 403, 408, 421, 429/`Retry-After`, billing suspension,
+  vendor failure, stale state, and recovery.
 
-The Tesla documentation link for `energy` endpoints is for Powerwall and Tesla Energy sites, not Tesla EVs.
+See `capability-catalog.json` for implemented, planned, and deliberately excluded
+Tesla Fleet surfaces.
 
-This repo is intentionally modeled as a Tesla vehicle integration instead, using the Fleet API vehicle-side endpoints.
+## Installation and removal
 
-## Current command scope
+PiPhi deploys the Linux image as an unprivileged `piphi` user with all capabilities
+dropped, a read-only root filesystem, and one writable persistent volume at
+`/var/lib/piphi/tesla-ev`. Only `GET /health` and the state-protected OAuth callback
+are public; every operational route requires PiPhi runtime authentication.
 
-This runtime currently exposes:
+Removing an account through `/deconfigure` unloads its entities and deletes local
+tokens, VIN mappings, budget/backoff state, and snapshots. `/oauth/revoke` also
+returns Tesla's official consent-management URL so the user can revoke provider
+consent. Tesla does not document a third-party programmatic revocation endpoint.
 
-- `refresh`
-- `wake_up` (disabled while the default read-only mode is active)
+## Provider application configuration
 
-It does **not** expose signed vehicle commands like lock, unlock, climate start, or charge start yet.
+The operator must provision an authorized Tesla developer application and set:
 
-That is deliberate: Tesla’s current Fleet API docs note that vehicle commands require the Vehicle Command Protocol / virtual key flow, and unsigned commands may be rejected by the vehicle. The next step for this integration would be adding virtual-key-aware command support or a vehicle-command proxy path.
+- `PIPHI_TESLA_CLIENT_ID`
+- `PIPHI_TESLA_CLIENT_SECRET`
+- `PIPHI_TESLA_REDIRECT_URI` (an HTTPS callback registered with Tesla)
+- `PIPHI_INTEGRATION_INTERNAL_TOKEN` (injected by PiPhi Core)
 
-## Configuration
+This repository and its release qualification require no live credentials. Do not
+paste access or refresh tokens into PiPhi configuration. The runtime sends tokens
+only to Tesla's fixed regional Fleet API hosts and sends OAuth exchanges only to
+`fleet-auth.prd.vn.cloud.tesla.com`; endpoint overrides are rejected.
 
-The runtime expects:
+Start setup with authenticated `POST /oauth/start`, complete Tesla consent at the
+returned URL, then submit the opaque callback `oauth_session` to `POST /config`.
+The account inventory is validated before any active configuration is replaced.
+A duplicate account or a reauthentication account-subject mismatch fails closed.
 
-- `vin`
-- `access_token`
-- `region`
+## Configuration parameters
 
-Optional safety fields:
+- `region`: `na`, `eu`, or `cn`; OAuth token identity remains authoritative.
+- `include_location`: defaults to `false`; requires separate `vehicle_location`
+  consent. Shared vehicles with `hide_private` never expose location.
+- `read_only`: defaults to `true`.
+- `enable_wake`: defaults to `false` and requires `read_only=false` plus
+  `vehicle_cmds` consent.
+- `request_budget_per_day`, `cached_data_budget_per_day`,
+  `live_data_budget_per_day`, `wake_budget_per_day`, and
+  `wake_cooldown_minutes`: conservative durable ceilings below vendor limits.
 
-- `vehicle_name`
-- `include_location` (defaults to `false`)
-- `read_only` (defaults to `true`)
-- `enable_wake` (defaults to `false` and has no effect while read-only)
-- daily request/live-data/wake budgets and a wake cooldown
+Configuration and reconfiguration are transactional. Failed validation leaves the
+active session and settings untouched. Core re-submits configuration after restart;
+the runtime restores the same opaque identities and local rotating credential state.
 
-Production endpoints are fixed to Tesla's regional Fleet API allowlist. Runtime configuration cannot redirect a bearer token to a custom URL. Mock HTTP transports remain available only to in-process tests.
+## Automation and actions
 
-Access tokens are held as `SecretStr` values and are removed from discovery, state, events, diagnostics, and error responses. VINs are replaced on those surfaces with opaque identifiers. Discovery configuration uses bounded, expiring, single-use references tied to the creating credential and region. Exact location, speed, and heading are opt-in and omitted from general state, diagnostics, and events; opted-in values are sent only as current telemetry and this integration does not maintain a location history. Removing the config deletes its in-memory vehicle snapshot.
+`refresh` performs summary plus cached data by default. `force_live=true` requests
+live data only when the caller deliberately accepts the cost and budget.
 
-The pasted access-token input is a temporary onboarding limitation, not a complete account lifecycle. Production use remains blocked until PiPhi provides Tesla authorization-code OAuth, rotating refresh-token storage, scope/account-subject checks, reauthentication, and revocation handling.
+`wake_up` requires `confirm_wake=true`. Completed results are durably idempotent.
+An action running during process loss is restored as `interrupted`, never silently
+replayed. The behavior contract declares one target only and no automatic retry.
 
-## Tesla Fleet API prerequisites
+State-based conditions and triggers may consume last-good values, but should inspect
+`stale`, `dataQuality`, `vehicleState`, and `errorCategory` before consequential use.
 
-For a usable end-to-end Tesla setup, you will typically need:
+## Privacy and data lifecycle
 
-- a Tesla developer application
-- an OAuth access token for the Tesla account
-- the `vehicle_device_data` scope
-- the `vehicle_location` scope if you want latitude/longitude in PiPhi
+Location is off by default. Without opt-in the live request omits both `drive_state`
+and `location_data`. Tokens, authorization codes, state/PKCE values, account IDs,
+VINs, location, route, heading, and speed are recursively scrubbed from logs,
+errors, state, events, diagnostics, and action results. Precise opted-in location may
+be sent as current PiPhi telemetry; this integration does not maintain location
+history. Deconfiguration removes local private data.
 
-Tesla’s Fleet API is regional. Current regional base URLs are:
+## Failure and troubleshooting
 
-- `na`: `https://fleet-api.prd.na.vn.cloud.tesla.com`
-- `eu`: `https://fleet-api.prd.eu.vn.cloud.tesla.com`
-- `cn`: `https://fleet-api.prd.cn.vn.cloud.tesla.cn`
+- `provider_credentials_not_configured`: configure the three Tesla application
+  environment variables; do not substitute user tokens.
+- `login_required` / `auth_failed`: run reauthentication. Password reset, refresh
+  rotation, consent change, or revocation can require user login.
+- `scope_or_consent_denied`: reauthorize only the required scope; location and wake
+  remain disabled until separately granted.
+- `wrong_region`: restart setup with the OAuth token's supported region.
+- `rate_limited` / `retry_after_active`: last-good data remains available and the
+  runtime waits for the server's bounded backoff.
+- `billing_suspended`: resolve the Tesla developer application's billing status.
+- `asleep` / `offline`: cached values remain marked stale; PiPhi does not wake to
+  satisfy freshness.
 
-## Local development
-
-Install dependencies:
+## Testing and qualification boundary
 
 ```bash
-pdm install -G dev
-```
-
-Run tests:
-
-```bash
+pdm install --check
 pdm run pytest
+pdm run python scripts/validate.py
+pdm run python scripts/check_release.py v0.3.0
 ```
 
-Start the runtime:
+Tests use an HTTP-level deterministic Fleet/OAuth simulator, controlled clock,
+failure injection, and property checks. The release image is qualified with Docker
+networking disabled and a read-only root filesystem across restart. Fixture sources
+are recorded in `tests/fixtures/provenance.json`.
+
+Simulator success is **not** live Tesla qualification. No Tesla credentials,
+provider authorization, legal approval, account, vehicle, firmware, shared-driver
+cohort, region, billing behavior, or long-running field soak is claimed. Marketplace
+qualification therefore remains `unverified`.
+
+## Development
 
 ```bash
 pdm run piphi-network-tesla-ev
 ```
 
-Default port:
-
-- `3090`
-
-## Runtime routes
-
-Useful routes:
-
-- `GET /health`
-- `GET /ui-config`
-- `POST /discover`
-- `POST /config`
-- `POST /configs/sync`
-- `POST /deconfigure`
-- `GET /entities`
-- `GET /state`
-- `POST /command`
-- `GET /events`
-- `GET /diagnostics`
-
-## Notes for PiPhi
-
-The runtime uses `piphi-runtime-kit-python` for:
-
-- runtime authentication and Core telemetry delivery
-- config, health, diagnostics, entity, and event contracts
-- durable SQLite-backed automation action idempotency
-- FastAPI command dispatch adapters
-
-Refresh and wake-up commands persist their idempotency results under `/.piphinetwork` by default, so worker retries or restarts do not repeat a completed vehicle action.
-
-Requests sharing an access token are serialized and counted against conservative daily limits. Sleeping/offline summaries do not wake the vehicle and preserve prior detailed values as stale/last-known data. Wake has no blind retry, requires explicit confirmation, observes a per-vehicle cooldown and daily budget, and polls readiness for at most 60 seconds.
+The runtime listens on port `3090`. Contract routes include `/health`, `/oauth/start`,
+`/oauth/callback`, `/oauth/revoke`, `/config`, `/configs/sync`, `/deconfigure`,
+`/entities`, `/state`, `/events`, `/diagnostics`, and `/command`.

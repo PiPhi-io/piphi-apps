@@ -1,334 +1,349 @@
 from __future__ import annotations
 
-import importlib
-from typing import Any
+import json
+import os
+import stat
+from dataclasses import replace
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from hypothesis import given, strategies as st
 
-from piphi_network_tesla_ev import app, create_app
-from piphi_network_tesla_ev.tesla import (
-    MAX_RETRY_AFTER_SECONDS,
-    TeslaAPIError,
-    TeslaClient,
-    normalize_summary_state,
-    normalize_vehicle_data_state,
-    resolve_fleet_api_base_url,
-    telemetry_metrics,
+from piphi_network_tesla_ev import app
+from piphi_network_tesla_ev import app as exported_app
+from piphi_network_tesla_ev.app import (
+    _fake_transport,
+    oauth_flows,
+    registry,
+    service,
 )
+from piphi_network_tesla_ev.fake_fleet import ACCOUNT_SUBJECT, PRODUCT_ID, VIN
+from piphi_network_tesla_ev.oauth import OAuthError, OAuthFlowStore, OAuthSettings
+from piphi_network_tesla_ev.persistence import RuntimeStore, TokenSet
+from piphi_network_tesla_ev.security import REDACTED, redact
+from piphi_network_tesla_ev.service import RequestBudgetExceeded, opaque_id
+from piphi_network_tesla_ev.tesla import TeslaAPIError, resolve_fleet_api_base_url
 
-app_module = importlib.import_module("piphi_network_tesla_ev.app")
-
-
-VIN = "5YJ3E1EA7LF000000"
-TOKEN = "canary-secret-token-never-observe"
-
-
-class FakeTeslaClient:
-    calls: list[tuple[str, str]] = []
-
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        pass
-
-    async def list_vehicles(self) -> list[dict[str, Any]]:
-        self.calls.append(("list", VIN))
-        return [{"id": 1, "vehicle_id": 2, "vin": VIN, "display_name": "Model 3", "state": "online", "in_service": False}]
-
-    async def vehicle_summary(self, vin: str) -> dict[str, Any]:
-        self.calls.append(("summary", vin))
-        return {"id": 1, "vehicle_id": 2, "vin": vin, "display_name": "Model 3", "state": "online", "in_service": False}
-
-    async def vehicle_data(self, vin: str) -> dict[str, Any]:
-        self.calls.append(("data", vin))
-        return {
-            "state": "online",
-            "charge_state": {
-                "battery_level": 72,
-                "usable_battery_level": 70,
-                "charging_state": "Charging",
-                "charge_limit_soc": 80,
-                "time_to_full_charge": 1.5,
-                "charger_power": 11,
-                "battery_range": 220.5,
-                "charger_actual_current": 32,
-                "charge_energy_added": 4.2,
-                "conn_charge_cable": "IEC",
-            },
-            "climate_state": {"inside_temp": 21.5, "outside_temp": 18.0, "is_climate_on": True},
-            "drive_state": {"speed": 0, "latitude": 33.4, "longitude": -84.4, "heading": 180, "shift_state": "P"},
-            "vehicle_state": {"locked": True, "odometer": 12345.6},
-        }
-
-    async def wake(self, vin: str) -> dict[str, Any]:
-        self.calls.append(("wake", vin))
-        return {"id": 1, "vehicle_id": 2, "vin": vin, "display_name": "Model 3", "state": "online", "in_service": False}
-
-
-async def _noop_telemetry(_entry: dict[str, Any], _state: dict[str, Any]) -> None:
-    return None
+TOKEN = "tesla-runtime-test-token"
+HEADERS = {"X-PiPhi-Integration-Token": TOKEN}
 
 
 @pytest.fixture(autouse=True)
-def reset_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
-    app_module.registry.entries.clear()
-    app_module.registry.state_snapshots.clear()
-    app_module.registry.recent_events.clear()
-    app_module.coordinator.ledger.clear()
-    app_module.discovery_handles.clear()
-    FakeTeslaClient.calls.clear()
-    monkeypatch.setattr(app_module, "TeslaClient", FakeTeslaClient)
-    monkeypatch.setattr(app_module, "_client", lambda _config: FakeTeslaClient())
-    monkeypatch.setattr(app_module, "deliver_telemetry", _noop_telemetry)
+def reset_runtime() -> None:
+    service.data = {"schema_version": 1, "configs": {}, "budgets": {}, "backoff": {}}
+    service.credentials.path.unlink(missing_ok=True)
+    service._persist()
+    registry.entries.clear()
+    registry.state_snapshots.clear()
+    registry.recent_events.clear()
+    oauth_flows.clear()
+    assert _fake_transport is not None
+    _fake_transport.requests.clear()
+    _fake_transport.failures.clear()
+    _fake_transport.vehicle_state = "asleep"
+    _fake_transport.hide_private = False
+    _fake_transport.refresh_generation = 0
+    _fake_transport.valid_refresh_token = "fixture-refresh-0"
+    _fake_transport.valid_access_token = ""
+    _fake_transport.revoked = False
 
 
 @pytest.fixture
 async def client() -> httpx.AsyncClient:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as value:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as value:
         yield value
 
 
-def config_payload(**updates: Any) -> dict[str, Any]:
-    return {
-        "id": "cfg-tesla-1",
-        "vin": VIN,
-        "access_token": TOKEN,
+async def authorize(client: httpx.AsyncClient, **options: object) -> tuple[str, str]:
+    response = await client.post(
+        "/oauth/start",
+        headers=HEADERS,
+        json={"region": "na", "include_location": False, "enable_wake": False, **options},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    query = parse_qs(urlparse(body["authorization_url"]).query)
+    assert query["code_challenge_method"] == ["S256"]
+    assert query["state"] and query["code_challenge"]
+    callback = await client.get(
+        "/oauth/callback", params={"state": query["state"][0], "code": "fixture-code"}
+    )
+    assert callback.status_code == 200, callback.text
+    return callback.json()["oauth_session"], body["flow_id"]
+
+
+async def configure(client: httpx.AsyncClient, *, config_id: str = "account-1", **options: object) -> dict:
+    session, _ = await authorize(client, **options)
+    payload = {
+        "id": config_id,
+        "oauth_session": session,
         "region": "na",
-        "include_location": True,
-        **updates,
+        "include_location": False,
+        "read_only": True,
+        "enable_wake": False,
+        **options,
     }
+    response = await client.post("/config", headers=HEADERS, json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def only_device(config_id: str = "account-1") -> str:
+    return next(iter(service.configs[config_id]["vehicles"]))
 
 
 def test_package_exports_fastapi_app() -> None:
-    assert app.title == "PiPhi Network Tesla EV"
-    assert create_app is not None
+    assert exported_app.title == "PiPhi Network Tesla EV"
+    assert exported_app.version == "0.3.0"
 
 
 @pytest.mark.anyio
-async def test_health_ui_manifest_and_empty_state(client: httpx.AsyncClient) -> None:
+async def test_only_health_and_oauth_callback_are_public_and_auth_fails_closed(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (await client.get("/health")).status_code == 200
-    ui = (await client.get("/ui-config")).json()
-    assert "access_token" in ui["schema"]["required"]
-    assert ui["schema"]["properties"]["include_location"]["default"] is False
-    assert ui["uiSchema"]["access_token"]["ui:widget"] == "password"
-    manifest = (await client.get("/manifest.json")).json()
-    assert manifest["id"] == "piphi-network-tesla-ev"
-    assert (await client.get("/state")).json()["summary"]["activeConfigCount"] == 0
+    for path in ("/state", "/entities", "/events", "/diagnostics", "/ui-config", "/docs", "/openapi.json"):
+        assert (await client.get(path)).status_code == 401
+    assert (await client.post("/config", json={})).status_code == 401
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
+    assert (await client.get("/state")).status_code == 503
 
 
 @pytest.mark.anyio
-async def test_discovery_get_and_post_preserve_contract(client: httpx.AsyncClient) -> None:
-    assert (await client.get("/discover")).status_code == 405
-    response = await client.post("/discovery", json={"inputs": {"access_token": TOKEN, "region": "na"}})
-    assert response.status_code == 200
-    device = response.json()["devices"][0]
-    assert device["id"].startswith("tesla-")
-    vehicle_ref = device["suggested_config"]["vehicle_ref"]
-    assert vehicle_ref.startswith("discovery-")
-    assert device["suggested_config"]["region"] == "na"
-    assert TOKEN not in response.text
-    assert VIN not in response.text
-    configured = await client.post(
-        "/config",
-        json={"id": "from-discovery", "vehicle_ref": vehicle_ref, "access_token": TOKEN, "region": "na"},
-    )
-    assert configured.status_code == 200
-    assert TOKEN not in configured.text
-    assert VIN not in configured.text
-
-
-@pytest.mark.anyio
-async def test_config_refresh_state_entities_and_deconfigure(client: httpx.AsyncClient) -> None:
-    configured = await client.post("/config", json=config_payload(container_id="container-1"))
-    assert configured.status_code == 200
-    assert configured.json()["config_id"] == "cfg-tesla-1"
-    latest = (await client.get("/state")).json()["entries"]["cfg-tesla-1"]["latest_state"]
-    assert latest["batteryLevel"] == 72
-    assert latest["chargingState"] == "Charging"
-    entity = (await client.get("/entities")).json()["entities"][0]
-    assert entity["deviceId"].startswith("tesla-")
-    assert "latitude" in entity["capabilities"]
-    removed = await client.post("/deconfigure", json={"config_id": "cfg-tesla-1"})
-    assert removed.status_code == 200
-    assert removed.json()["removed"] is True
-
-
-@pytest.mark.anyio
-async def test_config_validation_and_location_filter(client: httpx.AsyncClient) -> None:
-    assert (await client.post("/config", json=config_payload(vin=""))).status_code == 400
-    assert (await client.post("/config", json=config_payload(access_token=""))).status_code == 400
-    await client.post("/config", json=config_payload(include_location=False))
-    entity = (await client.get("/entities")).json()["entities"][0]
-    assert "latitude" not in entity["capabilities"]
-    metrics, units = telemetry_metrics(app_module.registry.get("cfg-tesla-1")["latest_state"])
-    assert "latitude" not in metrics
-    assert "latitude" not in units
-
-
-@pytest.mark.anyio
-async def test_config_sync_replaces_snapshot(client: httpx.AsyncClient) -> None:
-    await client.post("/config", json=config_payload(id="stale", configId="stale"))
-    response = await client.post(
-        "/configs/sync",
-        json={"generation": 4, "configs": [config_payload(id="fresh", configId="fresh")]},
-    )
-    body = response.json()
-    assert response.status_code == 200
-    assert body["generation"] == 4
-    assert body["applied_config_ids"] == ["fresh"]
-    assert body["removed_config_ids"] == ["stale"]
-
-
-@pytest.mark.anyio
-async def test_refresh_command_is_durably_idempotent(client: httpx.AsyncClient) -> None:
-    await client.post("/config", json=config_payload())
-    FakeTeslaClient.calls.clear()
-    headers = {"X-PiPhi-Idempotency-Key": "tesla-refresh-python-1"}
-    payload = {
-        "contract_version": "automation.runtime.command.v1",
-        "command": "refresh_readings",
-        "target": {"config_id": "cfg-tesla-1", "device_id": VIN},
-        "capability": "device.refresh",
-        "capability_requirements": ["device.refresh"],
-        "params": {"force": True},
-    }
-    first = await client.post("/command", json=payload, headers=headers)
-    replay = await client.post("/command", json=payload, headers=headers)
+async def test_oauth_state_pkce_callback_is_single_use_and_code_verifier_reaches_transport(client: httpx.AsyncClient) -> None:
+    started = (await client.post("/oauth/start", headers=HEADERS, json={"region": "na"})).json()
+    query = parse_qs(urlparse(started["authorization_url"]).query)
+    state = query["state"][0]
+    first = await client.get("/oauth/callback", params={"state": state, "code": "fixture-code"})
     assert first.status_code == 200
-    assert replay.status_code == 200
-    assert first.json()["replayed"] is False
-    assert replay.json()["replayed"] is True
-    assert FakeTeslaClient.calls.count(("summary", VIN)) == 1
-    assert FakeTeslaClient.calls.count(("data", VIN)) == 1
+    replay = await client.get("/oauth/callback", params={"state": state, "code": "fixture-code"})
+    assert replay.status_code == 503
+    token_request = next(item for item in _fake_transport.requests if item["path"] == "/oauth2/v3/token")
+    assert "code_verifier=" in token_request["body"]
+    assert "fixture-secret" in token_request["body"]
+    assert "fixture-secret" not in first.text
 
 
-@pytest.mark.anyio
-async def test_wake_command_is_durably_idempotent(client: httpx.AsyncClient) -> None:
-    await client.post("/config", json=config_payload(read_only=False, enable_wake=True))
-    FakeTeslaClient.calls.clear()
-    headers = {"X-PiPhi-Idempotency-Key": "tesla-wake-python-1"}
-    payload = {"command": "wake_up", "config_id": "cfg-tesla-1", "capability": "tesla.wake", "params": {"confirm_wake": True}}
-    first = await client.post("/command", json=payload, headers=headers)
-    replay = await client.post("/command", json=payload, headers=headers)
-    assert first.status_code == 200
-    assert replay.json()["replayed"] is True
-    assert FakeTeslaClient.calls == [("wake", VIN)]
-    assert first.json()["state"]["lastCommandAt"]
-
-
-@pytest.mark.anyio
-async def test_command_validation(client: httpx.AsyncClient) -> None:
-    await client.post("/config", json=config_payload())
-    assert (await client.post("/command", json={})).status_code == 400
-    assert (await client.post("/command", json={"command": "unlock"})).status_code == 400
-    unsupported = await client.post("/command", json={"command": "refresh", "capability": "lock.unlock"})
-    assert unsupported.status_code == 400
-    denied = await client.post("/command", json={"command": "wake_up", "config_id": "cfg-tesla-1", "params": {"confirm_wake": True}})
-    assert denied.status_code == 400
-
-
-@pytest.mark.anyio
-async def test_canary_secrets_vin_and_location_never_cross_support_surfaces(client: httpx.AsyncClient) -> None:
-    await client.post("/config", json=config_payload(include_location=True))
-    for path in ("/state", "/events", "/diagnostics", "/entities"):
-        response = await client.get(path)
-        assert response.status_code == 200
-        assert TOKEN not in response.text
-        assert VIN not in response.text
-        assert "33.4" not in response.text
-        assert "-84.4" not in response.text
-    internal = app_module.registry.get("cfg-tesla-1")["config"]
-    assert internal["access_token"].get_secret_value() == TOKEN
-
-
-def test_normalization() -> None:
-    config = {"configId": "cfg", "vin": VIN, "device_id": "opaque", "region": "na", "include_location": True}
-    summary = {"vin": VIN, "display_name": "Model 3", "state": "online", "in_service": False}
-    assert normalize_summary_state(config, summary)["online"] is True
-    detailed = normalize_vehicle_data_state(
-        config,
-        summary,
-        {"charge_state": {"charging_state": "Disconnected"}, "drive_state": {"latitude": 1.2}},
-    )
-    assert detailed["pluggedIn"] is False
-    assert detailed["latitude"] == 1.2
-    assert resolve_fleet_api_base_url("eu").endswith("tesla.com")
-    sleeping = normalize_summary_state(config, {**summary, "state": "asleep"}, detailed)
-    assert sleeping["batteryLevel"] == detailed["batteryLevel"]
-    assert sleeping["vehicleState"] == "asleep"
-    assert sleeping["dataQuality"] == "last_known"
-    assert sleeping["stale"] is True
-
-
-def test_budget_configuration_fails_closed() -> None:
-    with pytest.raises(ValueError, match="wake_budget_per_day"):
-        app_module.normalize_config(config_payload(wake_budget_per_day=4))
-
-
-def test_discovery_handles_expire_and_are_single_use() -> None:
+def test_oauth_flows_are_bounded_and_expire() -> None:
     now = [100.0]
-    store = app_module.DiscoveryHandleStore(ttl_seconds=10, max_entries=2, clock=lambda: now[0])
-    handle = store.issue(vin=VIN, access_token=TOKEN, region="na")
-    assert store.resolve(handle, access_token=TOKEN, region="na") == VIN
-    with pytest.raises(ValueError, match="Invalid or expired"):
-        store.resolve(handle, access_token=TOKEN, region="na")
-
-    expired = store.issue(vin=VIN, access_token=TOKEN, region="na")
+    flows = OAuthFlowStore(clock=lambda: now[0], ttl_seconds=10, max_flows=2)
+    settings = OAuthSettings("id", "secret", "https://example.invalid/callback")
+    first = flows.start(settings, region="na", include_location=False, enable_wake=False)
+    flows.start(settings, region="na", include_location=False, enable_wake=False)
+    flows.start(settings, region="na", include_location=False, enable_wake=False)
+    old_state = parse_qs(urlparse(first["authorization_url"]).query)["state"][0]
+    with pytest.raises(OAuthError, match="invalid_or_expired_state"):
+        flows.consume_state(old_state)
+    current = flows.start(settings, region="na", include_location=False, enable_wake=False)
     now[0] += 11
-    with pytest.raises(ValueError, match="Invalid or expired"):
-        store.resolve(expired, access_token=TOKEN, region="na")
-
-
-def test_discovery_handles_reject_wrong_credentials_and_region() -> None:
-    store = app_module.DiscoveryHandleStore(ttl_seconds=10, max_entries=2, clock=lambda: 100.0)
-    handle = store.issue(vin=VIN, access_token=TOKEN, region="na")
-    with pytest.raises(ValueError, match="does not match"):
-        store.resolve(handle, access_token="different-token", region="na")
-    with pytest.raises(ValueError, match="does not match"):
-        store.resolve(handle, access_token=TOKEN, region="eu")
-    assert store.resolve(handle, access_token=TOKEN, region="na") == VIN
-
-
-def test_discovery_handle_store_has_hard_size_bound() -> None:
-    store = app_module.DiscoveryHandleStore(ttl_seconds=10, max_entries=2, clock=lambda: 100.0)
-    first = store.issue(vin=VIN, access_token=TOKEN, region="na")
-    store.issue(vin="VIN-2", access_token=TOKEN, region="na")
-    store.issue(vin="VIN-3", access_token=TOKEN, region="na")
-    assert len(store) == 2
-    with pytest.raises(ValueError, match="Invalid or expired"):
-        store.resolve(first, access_token=TOKEN, region="na")
+    state = parse_qs(urlparse(current["authorization_url"]).query)["state"][0]
+    with pytest.raises(OAuthError, match="invalid_or_expired_state"):
+        flows.consume_state(state)
 
 
 @pytest.mark.anyio
-async def test_tesla_client_rejects_error_and_missing_envelopes() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/vehicles"):
-            return httpx.Response(401, json={"error": "unauthorized"})
-        return httpx.Response(200, json={"unexpected": True})
+async def test_setup_duplicate_account_stable_identity_and_removal(client: httpx.AsyncClient) -> None:
+    configured = await configure(client)
+    assert configured["metadata"]["vehicle_count"] == 1
+    entity = (await client.get("/entities", headers=HEADERS)).json()["entities"][0]
+    expected = opaque_id("vehicle", ACCOUNT_SUBJECT, PRODUCT_ID)
+    assert entity["deviceId"] == expected
+    duplicate_session, _ = await authorize(client)
+    duplicate = await client.post(
+        "/config", headers=HEADERS, json={"id": "account-2", "oauth_session": duplicate_session}
+    )
+    assert duplicate.status_code == 400
+    removed = await client.post("/deconfigure", headers=HEADERS, json={"config_id": "account-1"})
+    assert removed.json()["removed"] is True
+    assert not service.configs
+    assert service.credentials.load(opaque_id("account", ACCOUNT_SUBJECT)) is None
 
-    client = TeslaClient("token", transport=httpx.MockTransport(handler))
-    with pytest.raises(TeslaAPIError, match="authentication_required") as exc_info:
-        await client.list_vehicles()
-    assert exc_info.value.retryable is False
-    assert exc_info.value.status_code == 401
-    with pytest.raises(TeslaAPIError, match="invalid_response"):
-        await client.vehicle_summary(VIN)
+
+@pytest.mark.anyio
+async def test_sleep_preserves_cached_last_good_without_live_or_wake(client: httpx.AsyncClient) -> None:
+    await configure(client)
+    device = only_device()
+    state = await service.refresh("account-1", device)
+    assert state["vehicleState"] == "asleep"
+    assert state["batteryLevel"] == 74
+    assert state["dataQuality"] == "cached"
+    paths = [item["path"] for item in _fake_transport.requests]
+    assert f"/api/1/vehicles/{VIN}/vehicle_data_cached" in paths
+    assert f"/api/1/vehicles/{VIN}/vehicle_data" not in paths
+    assert f"/api/1/vehicles/{VIN}/wake_up" not in paths
 
 
-def test_fixed_endpoint_policy() -> None:
-    assert resolve_fleet_api_base_url("eu").endswith("tesla.com")
-    with pytest.raises(ValueError, match="Unsupported"):
-        resolve_fleet_api_base_url("invalid")
+@pytest.mark.anyio
+async def test_live_location_is_opt_in_minimized_and_shared_privacy_fails_closed(client: httpx.AsyncClient) -> None:
+    _fake_transport.hide_private = True
+    await configure(client, include_location=True)
+    device = only_device()
+    _fake_transport.vehicle_state = "online"
+    state = await service.refresh("account-1", device, force_live=True)
+    assert state["includeLocation"] is False
+    request = next(item for item in _fake_transport.requests if item["path"].endswith("/vehicle_data"))
+    assert "location_data" not in request["query"]["endpoints"]
+    response = await client.get("/state", headers=HEADERS)
+    assert VIN not in response.text and "33.4" not in response.text
+
+
+@pytest.mark.anyio
+async def test_rotating_refresh_is_atomic_and_401_retries_only_safe_read(client: httpx.AsyncClient) -> None:
+    await configure(client)
+    config = service.configs["account-1"]
+    account_ref = config["account_ref"]
+    tokens, vehicles = service.credentials.load(account_ref) or (None, None)
+    assert tokens is not None and vehicles is not None
+    service.credentials.save(account_ref, replace(tokens, expires_at=0), vehicles)
+    device = only_device()
+    await service.refresh("account-1", device)
+    rotated, _ = service.credentials.load(account_ref) or (None, None)
+    assert rotated is not None and rotated.refresh_token != tokens.refresh_token
+    generation = _fake_transport.refresh_generation
+    _fake_transport.inject(f"/api/1/vehicles/{VIN}", 401, {"error": "expired"})
+    await service.refresh("account-1", device)
+    assert _fake_transport.refresh_generation == generation + 1
+
+
+@pytest.mark.anyio
+async def test_403_fails_closed_429_retry_after_is_durable_and_last_good_survives(client: httpx.AsyncClient) -> None:
+    await configure(client)
+    device = only_device()
+    good = await service.refresh("account-1", device)
+    _fake_transport.inject(f"/api/1/vehicles/{VIN}", 403, {"error": "forbidden"})
+    with pytest.raises(TeslaAPIError, match="scope_or_consent_denied"):
+        await service.refresh("account-1", device)
+    degraded = service.configs["account-1"]["vehicles"][device]
+    assert degraded["batteryLevel"] == good["batteryLevel"]
+    assert degraded["stale"] is True
+    _fake_transport.inject(
+        f"/api/1/vehicles/{VIN}", 429, {"error": "rate limited"}, {"Retry-After": "120"}
+    )
+    with pytest.raises(TeslaAPIError, match="rate_limited"):
+        await service.refresh("account-1", device)
+    calls = len(_fake_transport.requests)
+    with pytest.raises(RequestBudgetExceeded, match="retry_after_active"):
+        await service.refresh("account-1", device)
+    assert len(_fake_transport.requests) == calls
+    restarted = RuntimeStore(service.runtime_store.path).load()
+    assert restarted["backoff"] == service.data["backoff"]
+
+
+@pytest.mark.anyio
+async def test_transactional_reconfigure_and_reauth_mismatch_do_not_replace_active_account(client: httpx.AsyncClient) -> None:
+    await configure(client)
+    before = json.loads(json.dumps(service.configs["account-1"]))
+    _fake_transport.inject("/api/1/vehicles", 500, {"error": "outage"})
+    failed = await client.post(
+        "/config", headers=HEADERS, json={"id": "account-1", "include_location": True}
+    )
+    assert failed.status_code == 500
+    assert service.configs["account-1"] == before
+    tokens, _ = service.credentials.load(before["account_ref"]) or (None, None)
+    assert tokens is not None
+    with pytest.raises(ValueError, match="account mismatch"):
+        await service.configure(
+            config_id="account-1",
+            tokens=replace(tokens, subject="different-account"),
+            options_payload=before,
+            reauth_config_id="account-1",
+        )
+    assert service.configs["account-1"] == before
+
+
+@pytest.mark.anyio
+async def test_bounded_confirmed_wake_action_status_and_restart_checkpoint(client: httpx.AsyncClient) -> None:
+    await configure(client, read_only=False, enable_wake=True)
+    device = only_device()
+    denied = await client.post(
+        "/command",
+        headers={**HEADERS, "X-PiPhi-Idempotency-Key": "wake-denied"},
+        json={"command": "wake_up", "config_id": "account-1", "device_id": device, "params": {}},
+    )
+    assert denied.status_code == 400
+    success = await client.post(
+        "/command",
+        headers={**HEADERS, "X-PiPhi-Idempotency-Key": "wake-success"},
+        json={"command": "wake_up", "config_id": "account-1", "device_id": device, "params": {"confirm_wake": True}},
+    )
+    assert success.status_code == 200, success.text
+    assert success.json()["status"] == "succeeded"
+    assert service.configs["account-1"]["vehicles"][device]["lastAction"]["status"] == "succeeded"
+    service.configs["account-1"]["vehicles"][device]["lastAction"] = {"status": "running"}
+    service._persist()
+    restored = RuntimeStore(service.runtime_store.path).load()
+    assert restored["configs"]["account-1"]["vehicles"][device]["lastAction"] == {
+        "status": "interrupted", "errorCategory": "runtime_restarted"
+    }
+
+
+@pytest.mark.anyio
+async def test_revocation_removes_local_tokens_and_returns_official_consent_url(client: httpx.AsyncClient) -> None:
+    await configure(client)
+    response = await client.post(
+        "/oauth/revoke", headers=HEADERS, json={"config_id": "account-1", "return_url": "https://piphi.io/done"}
+    )
+    assert response.status_code == 200
+    assert response.json()["local_credentials_removed"] is True
+    assert response.json()["provider_revocation_url"].startswith("https://auth.tesla.com/user/revoke/consent?")
+    assert not service.configs
+
+
+def test_endpoint_allowlist_and_private_persistence_permissions() -> None:
+    assert resolve_fleet_api_base_url("na").startswith("https://fleet-api.prd.na")
     with pytest.raises(ValueError, match="overrides"):
         resolve_fleet_api_base_url("na", "https://attacker.invalid")
+    assert stat.S_IMODE(service.runtime_store.path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(service.runtime_store.path.parent.stat().st_mode) == 0o700
 
 
-@pytest.mark.anyio
-async def test_retry_after_is_capped() -> None:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(429, headers={"Retry-After": "999999"}, json={"error": "rate limited"})
+@given(st.text(min_size=1), st.text(min_size=1), st.text(min_size=1))
+def test_identity_property_is_stable_opaque_and_account_scoped(subject: str, product: str, other_subject: str) -> None:
+    first = opaque_id("vehicle", subject, product)
+    assert first == opaque_id("vehicle", subject, product)
+    assert first.startswith("tesla-vehicle-") and len(first) == len("tesla-vehicle-") + 24
+    if len(subject) >= 8:
+        assert subject not in first
+    if len(product) >= 8:
+        assert product not in first
+    if other_subject != subject:
+        assert first != opaque_id("vehicle", other_subject, product)
 
-    client = TeslaClient("token", transport=httpx.MockTransport(handler))
-    with pytest.raises(TeslaAPIError) as exc_info:
-        await client.list_vehicles()
-    assert exc_info.value.retry_after_seconds == MAX_RETRY_AFTER_SECONDS
+
+@given(st.text(alphabet=st.characters(categories=("L", "N")), min_size=8, max_size=80))
+def test_recursive_redaction_property_removes_sensitive_values_at_any_depth(canary: str) -> None:
+    payload = {
+        "safe": [{"vin": canary, "nested": {"refreshToken": canary}}],
+        "message": f"authorization={canary}",
+        "location": {"latitude": canary, "longitude": canary},
+        "speedMph": canary,
+        "headingDegrees": canary,
+    }
+    rendered = json.dumps(redact(payload, secrets=(canary,)))
+    assert canary not in rendered
+    assert REDACTED in rendered
+
+
+@given(
+    limit=st.integers(min_value=1, max_value=20),
+    attempts=st.integers(min_value=0, max_value=40),
+)
+def test_request_budget_property_never_admits_more_than_limit(limit: int, attempts: int) -> None:
+    service.data = {"schema_version": 1, "configs": {}, "budgets": {}, "backoff": {}}
+    config = {
+        "account_ref": "property-account",
+        "request_budget_per_day": limit,
+        "cached_data_budget_per_day": 500,
+        "live_data_budget_per_day": 60,
+        "wake_budget_per_day": 3,
+        "wake_cooldown_minutes": 10,
+    }
+    admitted = 0
+    for _ in range(attempts):
+        try:
+            service._reserve(config, "vehicle", "summary")
+        except RequestBudgetExceeded:
+            pass
+        else:
+            admitted += 1
+    assert admitted == min(limit, attempts)
