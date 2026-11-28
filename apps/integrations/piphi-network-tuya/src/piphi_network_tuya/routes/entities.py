@@ -243,8 +243,17 @@ async def entities() -> dict[str, Any]:
     runtime_entities = [_entity_for_entry(entry) for entry in entries] or [
         _fallback_entity()
     ]
+    advertised_command_ids = {
+        command["id"]
+        for entity in runtime_entities
+        for command in entity.get("available_commands", [])
+    }
     return build_entities_response(
         entities=runtime_entities,
         capabilities=CAPABILITIES,
-        commands=COMMANDS,
+        commands={
+            name: definition
+            for name, definition in COMMANDS.items()
+            if name in advertised_command_ids
+        },
     ).model_dump(exclude_none=True)

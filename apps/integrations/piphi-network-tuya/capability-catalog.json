@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "architecture": "configured-device local LAN runtime",
+  "cloud_scope": "optional discovery and local-key acquisition only",
+  "raw_dps_policy": "transport-internal; excluded from normal state, actions, and diagnostics",
+  "families": [
+    {"id": "plug", "status": "implemented_read", "state": ["connected", "power", "current_ma", "power_w", "voltage_v"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "switch", "status": "implemented_read", "state": ["connected", "power"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "light", "status": "implemented_read", "state": ["connected", "power", "mode", "brightness_percent", "color_temp_percent", "color_value"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "fan", "status": "implemented_read", "state": ["connected", "power", "mode", "fan_speed_percent", "oscillating"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "cover", "status": "implemented_read", "state": ["connected", "position_percent", "motion_state"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "climate", "status": "implemented_read", "state": ["connected", "power", "mode", "temperature_c", "target_temperature_c"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "humidifier", "status": "implemented_read", "state": ["connected", "power", "mode", "humidity_percent", "target_humidity_percent"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "air_purifier", "status": "implemented_read", "state": ["connected", "power", "mode", "fan_speed_percent", "air_quality_index"], "actions": ["refresh"], "mutations": "model-certified mapping required"},
+    {"id": "raw_dps", "status": "excluded", "reason": "ambiguous semantics and unsafe cross-model leakage"},
+    {"id": "cloud_runtime_control", "status": "excluded", "reason": "HA is cloud-based; this PiPhi runtime does not claim cloud parity"}
+  ]
+}

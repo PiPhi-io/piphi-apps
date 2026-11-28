@@ -392,7 +392,7 @@ def test_manifest_route_reports_tinytuya_and_manifest_endpoint() -> None:
     assert body["id"] == "piphi-network-tuya"
     assert body["version"] == INTEGRATION_VERSION
     assert body["image"] == (
-        f"docker.io/piphinetwork/piphi-network-tuya:{INTEGRATION_VERSION}"
+        f"ghcr.io/piphi-io/piphi-network-tuya:{INTEGRATION_VERSION}"
     )
     assert body["runtime"]["linux"]["container"]["image"] == body["image"]
     assert body["metadata"]["vendor_library"] == "tinytuya"
@@ -455,8 +455,8 @@ def test_behaviors_route_reports_plug_light_fan_cover_climate_humidifier_and_air
         ]
     }
 
-    assert {"set_mode", "refresh"}.issubset(light_action_ids)
-    assert fan_action_ids == {"turn_on", "turn_off", "refresh"}
+    assert light_action_ids == {"refresh"}
+    assert fan_action_ids == {"refresh"}
     assert "refresh" in cover_action_ids
     assert cover_action_ids == {"refresh"}
     assert {"fan_speed", "power_state", "connected"}.issubset(purifier_condition_ids)
@@ -620,9 +620,7 @@ def test_discover_can_return_tinytuya_lan_scan_results(monkeypatch) -> None:
     assert light_devices[0]["entity_type"] == "light"
     assert light_devices[0]["discovery_hints"]["supports_brightness"] is True
     assert light_devices[0]["discovery_hints"]["supports_rgb"] is True
-    assert {"set_brightness", "set_color_temp", "set_color_rgb", "set_mode"}.issubset(
-        set(light_devices[0]["supported_commands"])
-    )
+    assert light_devices[0]["supported_commands"] == ["refresh"]
 
     switch_devices = asyncio.run(
         discovery_module.discover_devices(
@@ -662,11 +660,7 @@ def test_discover_can_return_tinytuya_lan_scan_results(monkeypatch) -> None:
     assert fan_devices[0]["entity_type"] == "fan"
     assert fan_devices[0]["suggested_config"]["fan_speed_dp"] == 3
     assert fan_devices[0]["suggested_config"]["fan_speed_max"] == 3
-    assert fan_devices[0]["supported_commands"] == [
-        "refresh",
-        "turn_on",
-        "turn_off",
-    ]
+    assert fan_devices[0]["supported_commands"] == ["refresh"]
     assert fan_devices[0]["hardware_certification"] == "uncertified"
     assert fan_devices[0]["consequential_writes_enabled"] is False
 
@@ -776,11 +770,7 @@ def test_discover_can_return_tinytuya_lan_scan_results(monkeypatch) -> None:
         humidifier_devices[0]["resolved_config_preview"]["humidifier_humidity_scale"]
         == 1.0
     )
-    assert humidifier_devices[0]["supported_commands"] == [
-        "refresh",
-        "turn_on",
-        "turn_off",
-    ]
+    assert humidifier_devices[0]["supported_commands"] == ["refresh"]
 
     purifier_devices = asyncio.run(
         discovery_module.discover_devices(
@@ -815,11 +805,7 @@ def test_discover_can_return_tinytuya_lan_scan_results(monkeypatch) -> None:
     assert purifier_devices[0]["resolved_config_preview"]["purifier_mode_dp"] == 2
     assert purifier_devices[0]["resolved_config_preview"]["purifier_aqi_dp"] == 22
     assert purifier_devices[0]["resolved_config_preview"]["purifier_aqi_scale"] == 1.0
-    assert purifier_devices[0]["supported_commands"] == [
-        "refresh",
-        "turn_on",
-        "turn_off",
-    ]
+    assert purifier_devices[0]["supported_commands"] == ["refresh"]
 
 
 def test_discover_can_return_tinytuya_cloud_results_with_category_mapping(
@@ -918,11 +904,7 @@ def test_discover_can_return_tinytuya_cloud_results_with_category_mapping(
     assert switch_device["entity_type"] == "switch"
     assert switch_device["tuya_category"] == "kg"
     assert switch_device["discovery_hints"]["classification_source"] == "tuya_category"
-    assert switch_device["supported_commands"] == [
-        "refresh",
-        "turn_on",
-        "turn_off",
-    ]
+    assert switch_device["supported_commands"] == ["refresh"]
 
     light_device = by_id["cloud-light-1"]
     assert light_device["device_type"] == "light"
@@ -931,9 +913,7 @@ def test_discover_can_return_tinytuya_cloud_results_with_category_mapping(
     assert light_device["tuya_category"] == "dj"
     assert light_device["discovery_hints"]["classification_source"] == "tuya_category"
     assert light_device["resolved_config_preview"]["version"] == "3.3"
-    assert {"set_brightness", "set_color_temp", "set_color_rgb", "set_mode"}.issubset(
-        set(light_device["supported_commands"])
-    )
+    assert light_device["supported_commands"] == ["refresh"]
     assert {"brightness_percent", "color_temp_percent", "color_value"}.issubset(
         set(light_device["supported_capabilities"])
     )
@@ -1111,9 +1091,7 @@ def test_entities_reflect_configured_tuya_light(monkeypatch) -> None:
     assert entity["entity_type"] == "light"
     assert "brightness_percent" in entity["capabilities"]
     command_ids = {command["id"] for command in entity["available_commands"]}
-    assert {"set_brightness", "set_color_temp", "set_color_rgb", "set_mode"}.issubset(
-        command_ids
-    )
+    assert command_ids == {"refresh"}
 
 
 def test_entities_reflect_configured_tuya_fan(monkeypatch) -> None:
@@ -1149,7 +1127,7 @@ def test_entities_reflect_configured_tuya_fan(monkeypatch) -> None:
     assert entity["entity_type"] == "fan"
     assert "fan_speed_percent" in entity["capabilities"]
     command_ids = {command["id"] for command in entity["available_commands"]}
-    assert command_ids == {"refresh", "turn_on", "turn_off"}
+    assert command_ids == {"refresh"}
 
 
 def test_entities_reflect_configured_tuya_cover(monkeypatch) -> None:
@@ -1258,7 +1236,7 @@ def test_entities_reflect_configured_tuya_humidifier(monkeypatch) -> None:
     assert "humidity_percent" in entity["capabilities"]
     assert "target_humidity_percent" in entity["capabilities"]
     command_ids = {command["id"] for command in entity["available_commands"]}
-    assert command_ids == {"refresh", "turn_on", "turn_off"}
+    assert command_ids == {"refresh"}
 
 
 def test_entities_reflect_configured_tuya_air_purifier(monkeypatch) -> None:
@@ -1299,7 +1277,7 @@ def test_entities_reflect_configured_tuya_air_purifier(monkeypatch) -> None:
     assert "fan_speed_percent" in entity["capabilities"]
     assert "air_quality_index" in entity["capabilities"]
     command_ids = {command["id"] for command in entity["available_commands"]}
-    assert command_ids == {"refresh", "turn_on", "turn_off"}
+    assert command_ids == {"refresh"}
 
 
 def test_health_diagnostics_and_state_redact_runtime_details(monkeypatch) -> None:
@@ -1424,7 +1402,7 @@ def test_success_events_use_minimal_device_identity_and_no_config_canaries(
             client.post(
                 "/command",
                 json={
-                    "command": "turn_on",
+                    "command": "refresh",
                     "config_id": "tuya-event-privacy-1",
                     "args": {
                         "host": canaries["host"],
@@ -1525,7 +1503,7 @@ def test_raw_and_uncertified_consequential_commands_fail_closed(monkeypatch) -> 
                     "args": {"dp": "16", "value": 350, "temperature_c": 35},
                 },
             )
-            assert response.status_code == 400
+            assert response.status_code == (400 if command == "set_dp" else 409)
         inferred_write = client.post(
             "/command",
             json={

@@ -98,11 +98,14 @@ TUYA_CATEGORY_DEVICE_TYPES: dict[str, str] = {
 DISCOVERY_SAFE_COMMANDS = set(COMMANDS)
 DISCOVERY_SAFE_CAPABILITIES = set(CAPABILITIES)
 DISCOVERY_CERTIFICATION_REQUIRED = {
-    "fan": {"set_fan_speed", "set_oscillate", "set_mode"},
+    "plug": {"turn_on", "turn_off"},
+    "switch": {"turn_on", "turn_off"},
+    "light": {"turn_on", "turn_off", "set_brightness", "set_color_temp", "set_color_rgb", "set_mode"},
+    "fan": {"turn_on", "turn_off", "set_fan_speed", "set_oscillate", "set_mode"},
     "cover": {"open_cover", "close_cover", "stop_cover", "set_cover_position"},
     "climate": {"turn_on", "turn_off", "set_temperature", "set_mode"},
-    "humidifier": {"set_humidity", "set_mode"},
-    "air_purifier": {"set_fan_speed", "set_mode"},
+    "humidifier": {"turn_on", "turn_off", "set_humidity", "set_mode"},
+    "air_purifier": {"turn_on", "turn_off", "set_fan_speed", "set_mode"},
     "device": {"turn_on", "turn_off"},
 }
 
@@ -1784,11 +1787,8 @@ async def read_device_status(
         elif device_type == "air_purifier":
             _enrich_air_purifier_metrics(config, dps, metrics, units)
 
-        for dp_name, value in dps.items():
-            metric_name = f"dp_{dp_name}"
-            metrics[metric_name] = value
-            units[metric_name] = _unit_for_value(value)
-
+        # Raw DPS remain transport-internal. They are intentionally not normal
+        # telemetry, state, command results, or shareable diagnostics.
         return TuyaStatusSnapshot(metrics=metrics, units=units, raw=raw)
     except Exception as exc:
         raise TuyaClientError(f"Unable to query Tuya device status: {exc}") from exc
@@ -2208,7 +2208,14 @@ def _filter_discovered_devices(
             for device in filtered
             if alias_filter in str(device.get("alias") or "").strip().lower()
         ]
-    return filtered
+    deduplicated: dict[str, dict[str, Any]] = {}
+    for device in filtered:
+        identity = str(
+            device.get("tuya_device_id") or device.get("device_id") or ""
+        ).strip().lower()
+        if identity and identity not in deduplicated:
+            deduplicated[identity] = device
+    return list(deduplicated.values())
 
 
 def _build_manual_candidate(

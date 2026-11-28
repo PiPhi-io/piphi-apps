@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-tuya",
   "name": "PiPhi Network Tuya",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "PiPhi integration runtime for Tuya LAN devices using TinyTuya.",
   "metadata": {
     "generator": "zed-agent",
@@ -20,7 +20,7 @@
     "website": "https://github.com/PiPhi-io"
   },
   "license": "MIT",
-  "image": "docker.io/piphinetwork/piphi-network-tuya:0.1.4",
+  "image": "ghcr.io/piphi-io/piphi-network-tuya:0.2.0",
   "platforms": [
     "linux"
   ],
@@ -28,7 +28,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "docker.io/piphinetwork/piphi-network-tuya:0.1.4",
+        "image": "ghcr.io/piphi-io/piphi-network-tuya:0.2.0",
         "ports": [
           {
             "container": 4191,
@@ -43,7 +43,9 @@
           "PIPHI_TUYA_STRICT_CONFIG_VALIDATION": "true",
           "PIPHI_TUYA_POLL_JITTER_SECONDS": "2",
           "PIPHI_TUYA_POLL_FAILURE_BACKOFF_SECONDS": "15",
-          "PIPHI_TUYA_POLL_ERROR_EVENT_COOLDOWN_SECONDS": "300"
+          "PIPHI_TUYA_POLL_ERROR_EVENT_COOLDOWN_SECONDS": "300",
+          "PIPHI_TUYA_STALE_AFTER_SECONDS": "900",
+          "PIPHI_TUYA_MAX_CONCURRENT_IO": "8"
         },
         "restart_policy": {
           "name": "unless-stopped",
@@ -185,6 +187,7 @@
       "purifier_aqi_dp",
       "purifier_aqi_scale",
       "poll_interval_seconds",
+      "sleepy_device",
       "certified_mapping_id",
       "api_region",
       "api_key",
@@ -198,14 +201,12 @@
       "device_id"
     ],
     "identity_fields": [
-      "tuya_device_id",
-      "host"
+      "tuya_device_id"
     ]
   },
   "identity": {
     "fields": [
-      "tuya_device_id",
-      "host"
+      "tuya_device_id"
     ]
   },
   "capabilities": {
@@ -295,131 +296,12 @@
     },
     "refresh": {
       "kind": "action"
-    },
-    "turn_on": {
-      "kind": "action"
-    },
-    "turn_off": {
-      "kind": "action"
-    },
-    "set_brightness": {
-      "kind": "action"
-    },
-    "set_color_temp": {
-      "kind": "action"
-    },
-    "set_color_rgb": {
-      "kind": "action"
-    },
-    "set_mode": {
-      "kind": "action"
     }
   },
   "commands": {
     "refresh": {
       "description": "Refresh the latest local Tuya device state.",
       "timeout_ms": 5000
-    },
-    "turn_on": {
-      "description": "Turn the Tuya device on.",
-      "timeout_ms": 5000
-    },
-    "turn_off": {
-      "description": "Turn the Tuya device off.",
-      "timeout_ms": 5000
-    },
-    "set_brightness": {
-      "description": "Set a Tuya light brightness percentage.",
-      "timeout_ms": 5000,
-      "args_schema": {
-        "brightness": {
-          "type": "number",
-          "label": "Brightness Percent",
-          "description": "Brightness percentage from 0 to 100.",
-          "required": true,
-          "minimum": 0,
-          "maximum": 100,
-          "step": 1,
-          "unit": "%"
-        }
-      }
-    },
-    "set_color_temp": {
-      "description": "Set a Tuya light color temperature percentage.",
-      "timeout_ms": 5000,
-      "args_schema": {
-        "color_temp": {
-          "type": "number",
-          "label": "Color Temperature Percent",
-          "description": "Color temperature percentage from 0 to 100.",
-          "required": true,
-          "minimum": 0,
-          "maximum": 100,
-          "step": 1,
-          "unit": "%"
-        }
-      }
-    },
-    "set_color_rgb": {
-      "description": "Set a Tuya light RGB color.",
-      "timeout_ms": 5000,
-      "args_schema": {
-        "r": {
-          "type": "number",
-          "label": "Red",
-          "required": true,
-          "minimum": 0,
-          "maximum": 255,
-          "step": 1
-        },
-        "g": {
-          "type": "number",
-          "label": "Green",
-          "required": true,
-          "minimum": 0,
-          "maximum": 255,
-          "step": 1
-        },
-        "b": {
-          "type": "number",
-          "label": "Blue",
-          "required": true,
-          "minimum": 0,
-          "maximum": 255,
-          "step": 1
-        }
-      }
-    },
-    "set_mode": {
-      "description": "Set a Tuya light, fan, climate, humidifier, or air purifier mode.",
-      "timeout_ms": 5000,
-      "args_schema": {
-        "mode": {
-          "type": "string",
-          "label": "Mode",
-          "description": "Typical light modes are white, colour, scene, or music. Fan, climate, humidifier, and air purifier modes depend on the device and often include values like normal, sleep, auto, manual, heat, cool, eco, mist, low, medium, high, or off.",
-          "required": true,
-          "options": [
-            "white",
-            "colour",
-            "scene",
-            "music",
-            "normal",
-            "sleep",
-            "nature",
-            "auto",
-            "manual",
-            "heat",
-            "cool",
-            "eco",
-            "off",
-            "mist",
-            "low",
-            "medium",
-            "high"
-          ]
-        }
-      }
     }
   },
   "entities": [
@@ -439,24 +321,12 @@
         "current_ma",
         "power_w",
         "voltage_v",
-        "refresh",
-        "turn_on",
-        "turn_off"
+        "refresh"
       ],
       "available_commands": [
         {
           "id": "refresh",
           "label": "Refresh",
-          "kind": "action"
-        },
-        {
-          "id": "turn_on",
-          "label": "Turn On",
-          "kind": "action"
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn Off",
           "kind": "action"
         }
       ],
@@ -491,126 +361,13 @@
         "brightness_percent",
         "color_temp_percent",
         "color_value",
-        "refresh",
-        "turn_on",
-        "turn_off",
-        "set_brightness",
-        "set_color_temp",
-        "set_color_rgb",
-        "set_mode"
+        "refresh"
       ],
       "available_commands": [
         {
           "id": "refresh",
           "label": "Refresh",
           "kind": "action"
-        },
-        {
-          "id": "turn_on",
-          "label": "Turn On",
-          "kind": "action"
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn Off",
-          "kind": "action"
-        },
-        {
-          "id": "set_brightness",
-          "label": "Set Brightness",
-          "kind": "action",
-          "args_schema": {
-            "brightness": {
-              "type": "number",
-              "label": "Brightness Percent",
-              "description": "Brightness percentage from 0 to 100.",
-              "required": true,
-              "minimum": 0,
-              "maximum": 100,
-              "step": 1,
-              "unit": "%"
-            }
-          }
-        },
-        {
-          "id": "set_color_temp",
-          "label": "Set Color Temp",
-          "kind": "action",
-          "args_schema": {
-            "color_temp": {
-              "type": "number",
-              "label": "Color Temperature Percent",
-              "description": "Color temperature percentage from 0 to 100.",
-              "required": true,
-              "minimum": 0,
-              "maximum": 100,
-              "step": 1,
-              "unit": "%"
-            }
-          }
-        },
-        {
-          "id": "set_color_rgb",
-          "label": "Set RGB Color",
-          "kind": "action",
-          "args_schema": {
-            "r": {
-              "type": "number",
-              "label": "Red",
-              "required": true,
-              "minimum": 0,
-              "maximum": 255,
-              "step": 1
-            },
-            "g": {
-              "type": "number",
-              "label": "Green",
-              "required": true,
-              "minimum": 0,
-              "maximum": 255,
-              "step": 1
-            },
-            "b": {
-              "type": "number",
-              "label": "Blue",
-              "required": true,
-              "minimum": 0,
-              "maximum": 255,
-              "step": 1
-            }
-          }
-        },
-        {
-          "id": "set_mode",
-          "label": "Set Mode",
-          "kind": "action",
-          "args_schema": {
-            "mode": {
-              "type": "string",
-              "label": "Mode",
-              "description": "Typical light modes are white, colour, scene, or music. Fan, climate, humidifier, and air purifier modes depend on the device and often include values like normal, sleep, auto, manual, heat, cool, eco, mist, low, medium, high, or off.",
-              "required": true,
-              "options": [
-                "white",
-                "colour",
-                "scene",
-                "music",
-                "normal",
-                "sleep",
-                "nature",
-                "auto",
-                "manual",
-                "heat",
-                "cool",
-                "eco",
-                "off",
-                "mist",
-                "low",
-                "medium",
-                "high"
-              ]
-            }
-          }
         }
       ],
       "dashboard": {
@@ -643,24 +400,12 @@
         "mode",
         "fan_speed_percent",
         "oscillating",
-        "refresh",
-        "turn_on",
-        "turn_off"
+        "refresh"
       ],
       "available_commands": [
         {
           "id": "refresh",
           "label": "Refresh",
-          "kind": "action"
-        },
-        {
-          "id": "turn_on",
-          "label": "Turn On",
-          "kind": "action"
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn Off",
           "kind": "action"
         }
       ],
@@ -770,24 +515,12 @@
         "mode",
         "humidity_percent",
         "target_humidity_percent",
-        "refresh",
-        "turn_on",
-        "turn_off"
+        "refresh"
       ],
       "available_commands": [
         {
           "id": "refresh",
           "label": "Refresh",
-          "kind": "action"
-        },
-        {
-          "id": "turn_on",
-          "label": "Turn On",
-          "kind": "action"
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn Off",
           "kind": "action"
         }
       ],
@@ -821,24 +554,12 @@
         "mode",
         "fan_speed_percent",
         "air_quality_index",
-        "refresh",
-        "turn_on",
-        "turn_off"
+        "refresh"
       ],
       "available_commands": [
         {
           "id": "refresh",
           "label": "Refresh",
-          "kind": "action"
-        },
-        {
-          "id": "turn_on",
-          "label": "Turn On",
-          "kind": "action"
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn Off",
           "kind": "action"
         }
       ],
