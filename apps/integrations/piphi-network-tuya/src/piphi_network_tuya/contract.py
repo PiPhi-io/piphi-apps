@@ -563,6 +563,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "minimum": 10,
                 "description": "Background polling interval for the configured Tuya device.",
             },
+            "sleepy_device": {
+                "type": "boolean",
+                "title": "Sleepy / battery device",
+                "default": False,
+                "description": "Use passive offline semantics and a minimum five-minute polling interval to avoid repeated wake attempts.",
+            },
             "certified_mapping_id": {
                 "type": "string",
                 "title": "Certified Hardware Mapping",
@@ -630,6 +636,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "purifier_aqi_dp": {"placeholder": "22"},
         "purifier_aqi_scale": {"placeholder": "1 or 10"},
         "poll_interval_seconds": {"placeholder": "60"},
+        "sleepy_device": {"ui:help": "Enable only for a device known to sleep between LAN contacts."},
         "certified_mapping_id": {
             "placeholder": "No certified mappings are currently registered",
             "ui:help": "This does not opt a device into control by itself. The id must match a mapping shipped by this runtime for the exact certified model.",
@@ -977,6 +984,12 @@ GENERIC_FALLBACK_ENTITY: dict[str, Any] = {
 # runtime-facing contract until exact model mappings ship with certification.
 UNCERTIFIED_WRITE_COMMANDS = {
     "set_dp",
+    "turn_on",
+    "turn_off",
+    "set_brightness",
+    "set_color_temp",
+    "set_color_rgb",
+    "set_mode",
     "set_fan_speed",
     "set_oscillate",
     "open_cover",
@@ -986,9 +999,6 @@ UNCERTIFIED_WRITE_COMMANDS = {
     "set_temperature",
     "set_humidity",
 }
-for _name in UNCERTIFIED_WRITE_COMMANDS:
-    CAPABILITIES.pop(_name, None)
-    COMMANDS.pop(_name, None)
 for _capabilities in (
     PLUG_ENTITY_CAPABILITIES,
     LIGHT_ENTITY_CAPABILITIES,

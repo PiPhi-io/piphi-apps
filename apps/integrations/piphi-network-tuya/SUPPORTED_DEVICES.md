@@ -21,9 +21,9 @@ A model is Tier 1 only when the runtime provides all of the following:
 ### Tier 2 — Best-effort / generic support
 A device is Tier 2 when it can usually still be discovered or manually configured, but the runtime may rely on:
 
-- raw DPS inspection
+- normalized read inspection
 - DP override fields
-- raw DPS inspection (raw writes are not exposed)
+- transport-internal DPS normalization (raw values are not exposed)
 - manual configuration choices
 
 ### Tier 3 — Unsupported / unknown
@@ -49,19 +49,19 @@ derived from heuristic DP mappings are disabled by default.
 
 - **Works in common cases** — discovery and default DP assumptions are expected to work for many standard devices in that family
 - **May need DP overrides** — discovery usually helps, but some real devices in the family often need manual DP remapping or scale changes
-- **Advanced / experimental** — use only if you are comfortable inspecting raw DPS without a write surface
+- **Advanced / experimental** — connectivity only until a normalized profile is reviewed
 
 | Family | `device_type` | Primary Tuya categories | Support tier | Expected setup experience | Discovery support | Normalized metrics | Family commands | Typical DP assumptions | Validation |
 |---|---|---|---|---|---|---|---|---|---|
-| Smart plug / outlet | `plug` | `cz`, `pc` | Tier 2 | Works in common cases | Category + DPS + name heuristics | `power`, `current_ma`, `power_w`, `voltage_v` | `turn_on`, `turn_off` | power on `1`; energy often on `18/19/20` or `4/5/6` | Automated, uncertified |
-| Wall switch / relay | `switch` | `kg` | Tier 2 | Works in common cases | Category + DPS + name heuristics | `power` | `turn_on`, `turn_off` | primary relay often on `1`; multiple boolean channels possible | Automated, uncertified |
-| Light / bulb / strip | `light` | `dj` | Tier 2 | Works in common cases | Category + DPS + name heuristics | `power`, `mode`, `brightness_percent`, `color_temp_percent`, `color_value` | bounded light helpers | power often `20`; mode `21`; brightness `22`; CT `23`; RGB `24` | Automated, uncertified |
+| Smart plug / outlet | `plug` | `cz`, `pc` | Tier 2 | Works in common cases | Category + DPS + name heuristics | `power`, `current_ma`, `power_w`, `voltage_v` | `refresh`; writes require certification | power on `1`; energy often on `18/19/20` or `4/5/6` | Automated, uncertified |
+| Wall switch / relay | `switch` | `kg` | Tier 2 | Works in common cases | Category + DPS + name heuristics | `power` | `refresh`; writes require certification | primary relay often on `1`; multiple boolean channels possible | Automated, uncertified |
+| Light / bulb / strip | `light` | `dj` | Tier 2 | Works in common cases | Category + DPS + name heuristics | `power`, `mode`, `brightness_percent`, `color_temp_percent`, `color_value` | `refresh`; writes require certification | power often `20`; mode `21`; brightness `22`; CT `23`; RGB `24` | Automated, uncertified |
 | Fan | `fan` | `fs` | Tier 2 read path | May need DP overrides | Category + DPS + name heuristics | `power`, `fan_speed_percent`, `oscillating`, `mode` | inferred DP writes disabled | power `1`; speed usually `3/4/5`; mode often `4/5/6`; oscillate often `5/4/6` | Automated, uncertified |
 | Cover / blind / curtain | `cover` | `cl` | Tier 2 read path | May need DP overrides | Category + DPS + name heuristics | `position_percent`, `motion_state` | all motion writes disabled | control often `1`; position often `2/3/5` | Automated, uncertified |
 | Climate / thermostat | `climate` | `wk`, `wkf` | Tier 2 read path | May need DP overrides | Category + DPS + name heuristics | `power`, `mode`, `temperature_c`, `target_temperature_c` | all HVAC writes disabled | target often `16`; current often `24`; mode often `4`; scale often `1` or `10` | Automated, uncertified |
 | Humidifier / diffuser | `humidifier` | `jsq` | Tier 2 read path | May need DP overrides | Category + DPS + name heuristics | `power`, `mode`, `humidity_percent`, `target_humidity_percent` | inferred target/mode writes disabled | target often `103`; current often `104`; mode often `2`; scale often `1` or `10` | Automated, uncertified |
 | Air purifier | `air_purifier` | `kj` | Tier 2 read path | May need DP overrides | Category + DPS + name heuristics | `power`, `mode`, `fan_speed_percent`, `air_quality_index` | inferred speed/mode writes disabled | speed often `4`; mode often `2`; AQI-like reading often `22`; scale often `1` | Automated, uncertified |
-| Unknown Tuya devices | `device` or inferred fallback | varies | Tier 3 | Advanced / experimental | Best-effort only | raw `dp_<number>` values | `refresh` only | no family guarantees | Automated generic read path only |
+| Unknown Tuya devices | `device` or inferred fallback | varies | Tier 3 | Advanced / experimental | Best-effort only | connectivity metadata only | `refresh` only | no family guarantees | Automated generic read path only |
 
 ---
 
@@ -168,8 +168,7 @@ These areas should currently be treated as Tier 2 or Tier 3 unless proven otherw
 
 For these, the runtime may still:
 - discover the device
-- expose raw DPS values as `dp_<number>`
-- inspect raw DPS for diagnostics (manual raw writes are not exposed)
+- retain raw DPS only inside the transport adapter during normalization
 
 But that is **not** the same as first-class support.
 
@@ -280,7 +279,7 @@ Use this checklist for each real device model.
 - [ ] `/config` succeeds with strict validation enabled
 - [ ] initial refresh returns connected state
 - [ ] normalized metrics are correct
-- [ ] raw DPS values are visible for debugging
+- [ ] normalized metrics match the reviewed fixture or physical mapping
 - [ ] background polling remains stable
 
 ### Commands

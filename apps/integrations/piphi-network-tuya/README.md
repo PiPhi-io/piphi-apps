@@ -160,7 +160,7 @@ This runtime uses `tinytuya` in the same local-LAN style recommended by the proj
 - category-aware cloud discovery mapping for common Tuya families like plugs, wall switches, lights, fans, covers, thermostats/climate devices, humidifiers, and air purifiers
 - `/ui-config` discovery-default metadata that explains how to map `/discover` results into `device_type`, `switch`, `version`, and family-specific DP override fields
 - local status via device `status()`
-- local commands like `turn_on()`, `turn_off()`, `set_value()`, and bulb helpers where available
+- semantic command adapters exist internally, but every consequential write requires an exact reviewed model mapping
 - optional cloud discovery through TinyTuya `Cloud`
 
 Optional cloud credentials assist discovery and local-key acquisition only.
@@ -267,6 +267,8 @@ Important environment variables:
 - `PIPHI_TUYA_POLL_JITTER_SECONDS`
 - `PIPHI_TUYA_POLL_FAILURE_BACKOFF_SECONDS`
 - `PIPHI_TUYA_POLL_ERROR_EVENT_COOLDOWN_SECONDS`
+- `PIPHI_TUYA_STALE_AFTER_SECONDS`
+- `PIPHI_TUYA_MAX_CONCURRENT_IO`
 
 Recommended production defaults are already shown in `docker-compose.runtime.yml`.
 
@@ -289,7 +291,7 @@ The runtime exposes both normalized climate metrics:
 - `temperature_c`
 - `target_temperature_c`
 
-and the raw Tuya datapoints as `dp_<number>` so you can still inspect device-specific behavior when a thermostat does not match the common patterns.
+Raw Tuya datapoints remain transport-internal and are not exposed through normal state or diagnostics.
 
 ## Humidifier notes
 
@@ -307,7 +309,7 @@ The runtime exposes both normalized humidifier metrics:
 - `humidity_percent`
 - `target_humidity_percent`
 
-and the raw Tuya datapoints as `dp_<number>` so you can still inspect device-specific behavior when a humidifier does not match the common patterns.
+Raw Tuya datapoints remain transport-internal and are not exposed through normal state or diagnostics.
 
 ## Air purifier notes
 
@@ -326,7 +328,7 @@ The runtime exposes both normalized air purifier metrics:
 - `fan_speed_percent`
 - `air_quality_index`
 
-and the raw Tuya datapoints as `dp_<number>` so you can still inspect device-specific behavior when an air purifier does not match the common patterns.
+Raw Tuya datapoints remain transport-internal and are not exposed through normal state or diagnostics.
 
 ## Notes
 
@@ -337,3 +339,11 @@ and the raw Tuya datapoints as `dp_<number>` so you can still inspect device-spe
 - `/health` and `/diagnostics` now expose operational summaries such as poll task counts, persistent session counts, and per-device refresh/failure status to help production monitoring.
 - Config apply now rejects duplicate Tuya identities and, by default, rejects invalid initial device handshakes instead of accepting a broken config.
 - `/discover` now validates cloud credentials as an all-or-nothing set and rejects invalid `scan_seconds` values early.
+
+## Security, removal, and recovery
+
+All operational routes require `X-PiPhi-Integration-Token`; only `/health` is public for container orchestration. The runtime fails closed when `PIPHI_INTEGRATION_INTERNAL_TOKEN` is absent unless the explicit development-only `PIPHI_ALLOW_UNAUTHENTICATED=true` override is set.
+
+Remove a device through PiPhi Core or `POST /deconfigure` with its `config_id`. Removal cancels polling, closes the LAN session, and removes in-memory state. Re-submit the same `config_id` to rotate a local key or change an address: the candidate connection is validated before the working session is swapped, so failed reauthentication leaves the previous configuration active.
+
+For troubleshooting, check `/health` first, then authenticated `/diagnostics`. `stale` means bounded last-good state is retained during a transient LAN outage; `sleeping` is reserved for explicitly configured sleepy devices; `unavailable` means the stale window has expired. Diagnostics intentionally omit hosts, aliases, credentials, raw DPS, and vendor payloads.

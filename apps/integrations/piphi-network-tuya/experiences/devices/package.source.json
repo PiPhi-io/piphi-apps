@@ -3,7 +3,7 @@
   "identity": {
     "publisher_id": "io.piphi",
     "package_id": "tuya-devices",
-    "version": "0.1.4"
+    "version": "0.2.0"
   },
   "name": "Tuya Devices",
   "description": "Native read-only dashboard views for Tuya Devices.",

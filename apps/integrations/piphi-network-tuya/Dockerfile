@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 ARG RELEASE_VERSION=0.0.0-unqualified
 ARG SOURCE_REVISION=0000000000000000000000000000000000000000
-ARG SOURCE_REPOSITORY=https://github.com/PiPhi-io/piphi_network_tuya
+ARG SOURCE_REPOSITORY=https://github.com/PiPhi-io/piphi-apps
 ARG MANIFEST_SHA256=unqualified
 ARG BEHAVIORS_SHA256=unqualified
 
@@ -19,10 +19,11 @@ ENV PYTHONPATH=/app/src
 ENV PIPHI_RUNTIME_PORT=4191
 ENV PIPHI_AUTOMATION_LEDGER_PATH=/var/lib/piphi/automation-actions.sqlite3
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml requirements.lock README.md ./
 COPY src ./src
 
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir --requirement requirements.lock \
+    && pip install --no-cache-dir --no-deps . \
     && adduser --disabled-password --gecos "" --uid 10001 piphi \
     && mkdir -p /var/lib/piphi \
     && chown piphi:piphi /var/lib/piphi \

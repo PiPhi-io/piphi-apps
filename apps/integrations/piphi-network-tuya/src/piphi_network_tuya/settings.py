@@ -4,7 +4,7 @@ import os
 
 INTEGRATION_ID = "piphi-network-tuya"
 INTEGRATION_NAME = "PiPhi Network Tuya"
-INTEGRATION_VERSION = "0.1.4"
+INTEGRATION_VERSION = "0.2.0"
 PROJECT_KIND = "runtime-integration"
 PROJECT_PRESET = "local-device-runtime"
 PROJECT_DOMAIN = "lan"
@@ -14,6 +14,8 @@ DEFAULT_TUYA_DISCOVERY_TIMEOUT_SECONDS = 20.0
 DEFAULT_POLL_JITTER_SECONDS = 2.0
 DEFAULT_POLL_FAILURE_BACKOFF_SECONDS = 15.0
 DEFAULT_POLL_ERROR_EVENT_COOLDOWN_SECONDS = 300.0
+DEFAULT_STALE_AFTER_SECONDS = 900
+DEFAULT_MAX_CONCURRENT_IO = 8
 
 
 def _env_int(name: str, default: int) -> int:
@@ -104,3 +106,11 @@ def poll_error_event_cooldown_seconds() -> float:
 
 def runtime_health_timeout_seconds() -> int:
     return max(1, _env_int("PIPHI_RUNTIME_HEALTH_TIMEOUT_SECONDS", 5))
+
+
+def stale_after_seconds() -> int:
+    return max(60, _env_int("PIPHI_TUYA_STALE_AFTER_SECONDS", DEFAULT_STALE_AFTER_SECONDS))
+
+
+def max_concurrent_io() -> int:
+    return max(1, min(32, _env_int("PIPHI_TUYA_MAX_CONCURRENT_IO", DEFAULT_MAX_CONCURRENT_IO)))
