@@ -9,11 +9,7 @@
       {"capability": "sensor.grid_power", "nativeMetric": "grid_power_w"},
       {"capability": "sensor.battery_power", "nativeMetric": "battery_power_w"},
       {"capability": "sensor.battery_soc", "nativeMetric": "battery_soc_percent"},
-      {"capability": "sensor.today_energy", "nativeMetric": "today_energy_kwh"},
-      {"capability": "sensor.month_energy", "nativeMetric": "month_energy_kwh"},
-      {"capability": "sensor.year_energy", "nativeMetric": "year_energy_kwh"},
-      {"capability": "sensor.lifetime_energy", "nativeMetric": "lifetime_energy_kwh"},
-      {"capability": "sensor.lifetime_revenue", "nativeMetric": "lifetime_revenue"}
+      {"capability": "sensor.today_energy", "nativeMetric": "today_energy_kwh"}
     ]
   },
   "devices": [
@@ -25,8 +21,7 @@
       "entityType": "solar_energy_system",
       "capabilities": [
         "connected", "production_power_w", "consumption_power_w", "grid_power_w",
-        "battery_power_w", "battery_soc_percent", "today_energy_kwh", "month_energy_kwh",
-        "year_energy_kwh", "lifetime_energy_kwh", "lifetime_revenue", "refresh"
+        "battery_power_w", "battery_soc_percent", "today_energy_kwh", "refresh"
       ],
       "targeting": {
         "scopes": ["config", "selection"],

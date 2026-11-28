@@ -1,69 +1,62 @@
-# SolarEdge API and Python library research
+# SolarEdge V2 Site Access contract
 
-Research date: 2026-09-01.
+Verified from SolarEdge's public provider documentation on 2026-11-28. No account,
+credential, developer application, or live site was used.
 
-## Decision
+## Supported contract
 
-This first runtime uses the MIT-licensed [`solaredge`](https://github.com/EVWorth/solaredge) Python package through a narrow adapter. Version `1.1.1` supports Python 3.10–3.14, provides synchronous and asynchronous clients, uses `httpx`, and covers the SolarEdge Monitoring API V1.
+- Site Access uses OAuth 2.0 authorization code and a Bearer token.
+- Authorization starts at `https://connect.solaredge.com/authorize` with the
+  registered `client_id`, `redirect_uri`, requested scopes, and an opaque `state`.
+- The owner explicitly picks one site. The callback includes a one-use `code`,
+  that site's `site_id`, and the echoed `state`. Connecting another site requires
+  another approval.
+- Code exchange and refresh are JSON POST requests to
+  `https://monitoringapi.solaredge.com/v2/oauth2/token`.
+- Access tokens last two hours. Every refresh returns a new access/refresh pair;
+  the old refresh token stops working. A refresh token expires after 14 days of
+  inactivity.
+- Revocation is a JSON POST to
+  `https://monitoringapi.solaredge.com/v2/oauth2/revoke-token`.
+- `SITE_DATA` covers site metadata and aggregated site measurements;
+  `DEVICE_DATA` covers device metadata and measurements.
+- API calls use `/v2` routes and `Authorization: Bearer ...`. 401 means missing,
+  expired, revoked, or malformed authorization. 403 includes site/scope/tier
+  denial. 429 with `Retry-After` is a minute rate limit; 429 without it may be a
+  monthly credit limit and must not be tight-loop retried.
 
-The adapter boundary is mandatory because SolarEdge says Monitoring API V1 will be deprecated on November 1, 2026. SolarEdge ONE for Developers is the successor, uses granular OAuth scopes and per-user consent, and has a different commercial quota model. The public V2 specification must be validated with a SolarEdge developer application before this registry listing can be promoted from draft.
+The implementation uses `httpx` directly so its supported URL, auth header,
+timeouts, refresh rotation, and error translation remain explicit and testable.
+It has no query-key authentication path and rejects non-V2 production bases.
 
-## SolarEdge ONE commercial transition
+## Polling and product boundary
 
-SolarEdge advertises the new platform as free during its introductory period through November 1, 2026. Its US store currently lists Starter, Growth, and Pro at $100, $400, and $1,000 per month after that date, with 20,000, 100,000, and 400,000 monthly API credits and ceilings of 25, 50, and 100 calls per minute respectively. Enterprise/custom options and regional pricing may differ. PiPhi should treat those values as deployment planning information, not hard-code them into runtime behavior.
+The Free tier documentation describes 2,000 monthly credits and 10 calls/minute.
+The default one-hour interval is conservative. PiPhi requests a recent 15-minute
+power interval and a slower overview. It honors source timestamps and site time
+zones, preserves last-good values on partial/outage failures, bounds inventories,
+and deduplicates historical totals by source timestamp and values.
 
-V2 is described as covering site/fleet information, live and historical telemetry, alerts, production, consumption, storage, and inverter-level data. The public landing page does not expose enough machine-readable detail to safely implement token URLs, refresh semantics, scopes, or response models without a developer-console application, so none of those details are guessed here.
+The basic Monitoring API provides interval power, not the approximately
+three-second Advanced Monitoring live power-flow service. PiPhi does not label
+interval data as real-time. Optional device inventory is omitted when
+`DEVICE_DATA` is not granted; site data continues with a scoped partial-failure
+diagnostic.
 
-## Authentication and access
+## Qualification boundary
 
-V1 requests use a Site ID plus an API key in the `api_key` query parameter. Access is read-only. Site owners may need their installer or site administrator to enable API access. PiPhi treats the key as a secret, never returns it from runtime state, and validates access with the site-details endpoint during configuration.
+CI uses frozen provider-shaped fixtures, an in-process OAuth/API simulator,
+controlled clocks, and disabled external networking. This proves request shape,
+state/rotation/revocation behavior, parsing, retries, persistence, and PiPhi
+runtime contracts. It does **not** prove a real SolarEdge consent screen, live
+site payload variants, paid-tier behavior, hardware accuracy, or provider
+availability. Marketplace qualification therefore remains `unverified`.
 
-## Limits and polling policy
+## Authoritative sources
 
-The official V1 guide documents 300 daily requests for an account token, a parallel per-site limit, at most three concurrent requests from one source IP, and HTTP 429 after exhaustion. Bulk endpoints accept up to 100 site IDs but consume site quota for every included site.
-
-The runtime therefore:
-
-- allows one configured site in this release;
-- polls current power flow no faster than every 10 minutes;
-- fetches the slower overview summary no faster than hourly;
-- reuses one async client for the process lifetime;
-- preserves the last good state and reports transient failures as disconnected;
-- never retries HTTP 429 in a tight loop.
-
-At the defaults, a continuously running site consumes about 96 flow calls plus 24 summary calls per day, leaving headroom for startup validation and manual refreshes.
-
-## Data surfaces and PiPhi mapping
-
-| SolarEdge value | PiPhi capability | Normalization |
-| --- | --- | --- |
-| PV current power | `production_power_w` | kW/MW converted to W |
-| LOAD current power | `consumption_power_w` | kW/MW converted to W |
-| GRID current power | `grid_power_w` | positive import, negative export |
-| STORAGE current power | `battery_power_w` | positive discharge, negative charge |
-| STORAGE charge level | `battery_soc_percent` | percent |
-| Day/month/year/lifetime energy | `*_energy_kwh` | Wh converted to kWh |
-| Lifetime revenue | `lifetime_revenue` | numeric value; currency metadata is vendor/site-defined |
-
-Power direction is derived from the API's connection graph rather than assuming the unsigned node magnitude expresses direction. Consumption, grid, and storage nodes are optional because not every installation has the corresponding meter or battery.
-
-## Library coverage not polled in v0.1
-
-The upstream client also exposes site lists/details, energy and power histories, detailed meter breakdowns, storage history, inventory, inverter technical data, environmental benefits, equipment change logs, sensors, meters, accounts, and API-version endpoints. Polling those surfaces by default would spend quota without improving the primary live dashboard. They are candidates for on-demand diagnostics or future history backfill.
-
-## Widgets
-
-Two Widget SDK cards ship as one signed, integration-owned declarative experience: a live solar/home/grid/battery flow card and a production totals card. Core renders both from source-scoped PiPhi capability bindings; SolarEdge credentials, executable widget code, and direct cloud access are never exposed to the package.
-
-## Release blockers
-
-- Validate the SolarEdge ONE V2 OAuth flow, scopes, endpoint schemas, token refresh, and error model using a developer application.
-- Replace or extend the V1 adapter before November 1, 2026.
-- Publish and qualify the immutable runtime image before registry promotion beyond draft/unverified.
-
-## Primary references
-
-- [SolarEdge Monitoring API V1 guide](https://knowledge-center.solaredge.com/sites/kc/files/se_monitoring_api.pdf)
-- [SolarEdge API documentation landing page](https://api-docs.solaredge.com/)
-- [SolarEdge ONE for Developers](https://developer.solaredge.com/)
-- [`solaredge` Python client](https://github.com/EVWorth/solaredge)
+- [Authentication](https://api-docs.solaredge.com/docs/developer-platform/g09jmvp5t2cok-authentication)
+- [Applications](https://api-docs.solaredge.com/docs/developer-platform/z3lbt82nwzxe4-applications)
+- [Homeowner and Self-Access Guide](https://api-docs.solaredge.com/docs/developer-platform/df8kx5j4z9vi0-homeowner-and-self-access-guide)
+- [Aggregation and Polling Strategy](https://api-docs.solaredge.com/docs/developer-platform/pif9q8f76oz2d-aggregation-and-polling-strategy)
+- [Tiers and Rate Limits](https://api-docs.solaredge.com/docs/developer-platform/pwh8p4k2wtajh-tiers-and-rate-limits)
+- [Support and FAQ](https://api-docs.solaredge.com/docs/developer-platform/uvpdtwvzb3wj4-support-and-faq)

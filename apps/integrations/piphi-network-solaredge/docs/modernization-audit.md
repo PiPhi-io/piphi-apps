@@ -34,5 +34,5 @@ integration-owned experience package.
   keep the last good measurements, emit an unavailable heartbeat, and appear in
   health and diagnostics freshness metadata.
 - The capability catalog explicitly records implemented, planned, and excluded
-  surface area. OAuth V2 remains planned; equipment-level modeling and mutating
-  controls are intentionally excluded from this read-only release candidate.
+  surface area. Supported V2 Site Access OAuth and optional equipment inventory
+  are implemented; mutating controls and Advanced Monitoring are excluded.

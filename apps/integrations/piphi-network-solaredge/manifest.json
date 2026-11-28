@@ -3,8 +3,8 @@
   "manifest_version": "1.0",
   "id": "piphi-network-solaredge",
   "name": "SolarEdge",
-  "version": "0.2.2",
-  "description": "Read-only SolarEdge site power-flow and production monitoring through the legacy Monitoring API.",
+  "version": "0.3.0",
+  "description": "Read-only SolarEdge site power and production monitoring through the supported V2 OAuth API.",
   "marketplace": {
     "brand_domain": "solaredge.com",
     "metadata_version": 2,
@@ -17,7 +17,8 @@
       "home_battery"
     ],
     "protocols": [
-      "solaredge_monitoring_api_v1"
+      "solaredge_monitoring_api_v2",
+      "oauth_2_0"
     ],
     "regions": [
       "US",
@@ -44,13 +45,13 @@
       {
         "id": "external_cloud",
         "label": "External cloud access",
-        "reason": "Reads site production, consumption, grid, and battery data from SolarEdge Monitoring.",
+        "reason": "Reads authorized site production, consumption, grid, battery, and device data from SolarEdge V2.",
         "required": true
       },
       {
         "id": "credentials",
-        "label": "SolarEdge API credentials",
-        "reason": "Stores the Site ID and Monitoring API key required for read-only access.",
+        "label": "SolarEdge OAuth authorization",
+        "reason": "Stores rotating OAuth tokens for only the site selected and approved by its owner.",
         "required": true
       }
     ],
@@ -93,11 +94,11 @@
     "support_url": "https://github.com/PiPhi-io/piphi-network-SolarEdge/issues",
     "changelog_url": "https://github.com/PiPhi-io/piphi-network-SolarEdge/releases",
     "privacy_url": "https://www.solaredge.com/privacy-policy",
-    "quality_tier": "unrated",
+    "quality_tier": "bronze",
     "governance": {
       "schema_version": 1,
-      "publication_status": "draft",
-      "rollout_percent": 0,
+      "publication_status": "stable",
+      "rollout_percent": 100,
       "lifecycle_status": "active",
       "qualification": {
         "status": "unverified"
@@ -109,17 +110,16 @@
     "scaffold_version": "0.3.0",
     "preset": "cloud-polling-api",
     "domain": "cloud-api",
-    "upstream_library": "solaredge",
-    "upstream_library_version": ">=1.1.1,<2.0.0",
-    "upstream_api": "SolarEdge Monitoring API V1",
-    "upstream_api_deprecation_date": "2026-11-01"
+    "upstream_library": "httpx",
+    "upstream_library_version": ">=0.27,<1",
+    "upstream_api": "SolarEdge Monitoring API V2 Site Access OAuth"
   },
   "maintainer": {
     "name": "PiPhi Network",
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "piphinetwork/piphi-network-solaredge:0.2.2",
+  "image": "ghcr.io/piphi-io/piphi-network-solaredge:0.3.0",
   "platforms": [
     "linux"
   ],
@@ -127,7 +127,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "piphinetwork/piphi-network-solaredge:0.2.2",
+        "image": "ghcr.io/piphi-io/piphi-network-solaredge:0.3.0",
         "ports": [
           {
             "container": 8090,
@@ -136,7 +136,8 @@
         ],
         "environment": {
           "LOG_LEVEL": "info",
-          "PIPHI_AUTOMATION_LEDGER_PATH": "/var/lib/piphi/automation-actions.sqlite3"
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/var/lib/piphi/automation-actions.sqlite3",
+          "PIPHI_SOLAREDGE_CONFIG_STORE_PATH": "/var/lib/piphi/solaredge-configs.json"
         },
         "restart_policy": {
           "name": "unless-stopped",
@@ -174,16 +175,19 @@
     "source": "endpoint",
     "endpoint": "/ui-config",
     "required": true,
-    "maximum_instances": 1,
+    "maximum_instances": 25,
     "editable_fields": [
       "site_id",
-      "api_key",
+      "access_token",
+      "refresh_token",
+      "token_expires_at",
       "alias",
       "poll_interval_seconds",
       "summary_interval_seconds"
     ],
     "secret_fields": [
-      "api_key"
+      "access_token",
+      "refresh_token"
     ],
     "runtime_fields": [
       "id",
@@ -242,22 +246,6 @@
       "kind": "sensor",
       "unit": "kWh"
     },
-    "month_energy_kwh": {
-      "kind": "sensor",
-      "unit": "kWh"
-    },
-    "year_energy_kwh": {
-      "kind": "sensor",
-      "unit": "kWh"
-    },
-    "lifetime_energy_kwh": {
-      "kind": "sensor",
-      "unit": "kWh"
-    },
-    "lifetime_revenue": {
-      "kind": "sensor",
-      "unit": "currency"
-    },
     "refresh": {
       "kind": "action"
     }
@@ -282,10 +270,6 @@
         "battery_power_w",
         "battery_soc_percent",
         "today_energy_kwh",
-        "month_energy_kwh",
-        "year_energy_kwh",
-        "lifetime_energy_kwh",
-        "lifetime_revenue",
         "refresh"
       ],
       "available_commands": [

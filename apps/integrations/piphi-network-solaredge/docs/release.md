@@ -1,52 +1,31 @@
-# Release
+# Release gates
 
-This project prepares two independently versioned release artifacts: the
-SolarEdge runtime image and the SolarEdge Solar Energy experience package.
+SolarEdge uses the monorepo's managed, namespaced release:
+`apps/piphi-network-solaredge/v0.3.0` publishes
+`ghcr.io/piphi-io/piphi-network-solaredge:0.3.0` for `linux/amd64` and
+`linux/arm64`.
 
-Before cutting a release:
+Gates are intentionally separate:
 
-- Keep `pyproject.toml`, `manifest.json`, runtime settings, and both image fields on the same release version.
-- Set `runtime.linux.container.image` to the final registry image.
-- Set `maintainer.name` and `maintainer.website` to the publishing owner.
-- Run the local validation and conformance tests.
-- Run `pdm run python scripts/build_experience.py --check`.
-- Run `piphi-network-create publish-check -C .` from this project.
+1. Source PR: package tests, experience check, schema validation, container
+   build, secret scan, review, and merge.
+2. Immutable source tag: it must name the merged source commit and must not
+   already exist.
+3. Managed release: the workflow checks out the exact tag, builds both
+   architectures, emits checksums, SBOM and provenance, publishes OCI
+   attestations, and creates the GitHub release.
+4. Exact-digest qualification: run `scripts/verify_published_image.py` and
+   `scripts/qualify_release_image.py` against `name@sha256:digest`, never a
+   mutable tag. Verify labels, healthcheck, non-root user, volume, read-only
+   operation, route fail-closed behavior, both architectures, and attestations.
+5. Registry PR: update version/ref/image/exact digest and V2 metadata while
+   preserving `stable`, rollout `100`, lifecycle `active`, `bronze`, and
+   qualification `unverified`. Run the whole registry validator/governance
+   suite, review, and merge.
+6. Post-merge: wait for source and registry default-branch CI, then record the
+   source commit, tag, release URL, image digest, architecture digests,
+   attestations, registry commit, and CI runs in `release-evidence.json`.
 
-The runtime workflow is triggered manually from GitHub Actions against an
-already-reviewed immutable `vX.Y.Z` tag. It validates the checked-out tag,
-builds the multi-architecture image, pushes it, and creates the GitHub release;
-it does not rewrite or commit release metadata.
-
-The experience workflow runs from an `experience-solar-energy-vX.Y.Z` tag. It
-requires the `PIPHI_WIDGET_SIGNING_KEY_PEM_BASE64` repository secret, builds the
-deterministic archive and signed manifest, and attaches both to a GitHub release.
-The package and runtime versions are independent.
-
-Images starting with `ghcr.io/` publish to GitHub Container Registry. This
-repository currently publishes to Docker Hub using GitHub Actions OIDC and
-short-lived credentials; no Docker Hub password or personal access token is
-stored in GitHub.
-
-## Docker Hub OIDC setup
-
-Docker Hub OIDC requires a Docker organization on a Team or Business
-subscription. In Docker Home, open the `piphinetwork` organization, go to
-**Identity & auth → OIDC connections**, create a GitHub connection, restrict
-its ruleset to this repository and the release workflow/default branch, and
-copy the generated connection ID.
-
-Configure these GitHub repository variables under **Settings → Secrets and
-variables → Actions → Variables**:
-
-- `DOCKERHUB_ORGANIZATION`: `piphinetwork`
-- `DOCKERHUB_OIDC_CONNECTIONID`: the connection ID copied from Docker Hub
-
-The release job grants only `contents: write` and `id-token: write` and uses
-`docker/login-action@v4` to exchange GitHub's signed OIDC token for a
-short-lived Docker Hub access token.
-
-Current image target:
-
-```text
-piphinetwork/piphi-network-solaredge:0.2.2
-```
+No credentials or live SolarEdge account are part of these gates. The release
+qualifier uses no provider network calls. Live consent and site behavior remain
+an explicitly separate qualification activity.

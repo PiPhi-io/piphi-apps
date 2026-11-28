@@ -77,26 +77,6 @@
       ],
       "actions": [
         {
-          "id": "turn_on",
-          "label": "Turn on",
-          "runtime": {
-            "command": "turn_on"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn off",
-          "runtime": {
-            "command": "turn_off"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
           "id": "refresh",
           "label": "Refresh",
           "runtime": {
@@ -231,66 +211,6 @@
         }
       ],
       "actions": [
-        {
-          "id": "turn_on",
-          "label": "Turn on",
-          "runtime": {
-            "command": "turn_on"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn off",
-          "runtime": {
-            "command": "turn_off"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "set_brightness",
-          "label": "Set brightness",
-          "runtime": {
-            "command": "set_brightness"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "set_color_temp",
-          "label": "Set color temperature",
-          "runtime": {
-            "command": "set_color_temp"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "set_color_rgb",
-          "label": "Set RGB color",
-          "runtime": {
-            "command": "set_color_rgb"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "set_mode",
-          "label": "Set mode",
-          "runtime": {
-            "command": "set_mode"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
         {
           "id": "refresh",
           "label": "Refresh",
@@ -436,26 +356,6 @@
         }
       ],
       "actions": [
-        {
-          "id": "turn_on",
-          "label": "Turn on",
-          "runtime": {
-            "command": "turn_on"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn off",
-          "runtime": {
-            "command": "turn_off"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
         {
           "id": "refresh",
           "label": "Refresh",
@@ -880,26 +780,6 @@
       ],
       "actions": [
         {
-          "id": "turn_on",
-          "label": "Turn on",
-          "runtime": {
-            "command": "turn_on"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn off",
-          "runtime": {
-            "command": "turn_off"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
           "id": "refresh",
           "label": "Refresh",
           "runtime": {
@@ -1056,26 +936,6 @@
         }
       ],
       "actions": [
-        {
-          "id": "turn_on",
-          "label": "Turn on",
-          "runtime": {
-            "command": "turn_on"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
-        {
-          "id": "turn_off",
-          "label": "Turn off",
-          "runtime": {
-            "command": "turn_off"
-          },
-          "safety": {
-            "riskLevel": "medium"
-          }
-        },
         {
           "id": "refresh",
           "label": "Refresh",

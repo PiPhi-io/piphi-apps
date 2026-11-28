@@ -12,12 +12,12 @@
     "python": "3.12"
   },
   "ci": {
-    "enforcement": "legacy-static",
+    "enforcement": "full",
     "commands": [
       "pdm install --check",
       "pdm run pytest"
     ],
-    "build_container": false
+    "build_container": true
   },
   "packages": [
     {
@@ -27,7 +27,9 @@
       "manifest": "experiences/solar-energy/package.source.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",
-        "commands": []
+        "commands": [
+          "pdm run python scripts/build_experience.py"
+        ]
       },
       "artifact": {
         "kind": "widget",
@@ -37,7 +39,7 @@
     {
       "id": "piphi-network-solaredge",
       "type": "integration",
-      "version": "0.2.2",
+      "version": "0.3.0",
       "manifest": "manifest.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",

@@ -10,6 +10,10 @@ os.environ.setdefault(
     "PIPHI_AUTOMATION_LEDGER_PATH",
     f"/tmp/piphi-tuya-automation-actions-{os.getpid()}.sqlite3",
 )
+os.environ.setdefault("PIPHI_ALLOW_UNAUTHENTICATED", "true")
+os.environ.setdefault(
+    "PIPHI_TUYA_STATE_PATH", f"/tmp/piphi-tuya-state-{os.getpid()}.json"
+)
 
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))

@@ -78,13 +78,13 @@ def build_manifest() -> dict[str, Any]:
             "website": "https://github.com/PiPhi-io",
         },
         "license": "MIT",
-        "image": f"docker.io/piphinetwork/piphi-network-tuya:{INTEGRATION_VERSION}",
+        "image": f"ghcr.io/piphi-io/piphi-network-tuya:{INTEGRATION_VERSION}",
         "platforms": ["linux"],
         "runtime": {
             "linux": {
                 "type": "container",
                 "container": {
-                    "image": f"docker.io/piphinetwork/piphi-network-tuya:{INTEGRATION_VERSION}",
+                    "image": f"ghcr.io/piphi-io/piphi-network-tuya:{INTEGRATION_VERSION}",
                     "ports": [
                         {
                             "container": DEFAULT_RUNTIME_PORT,
@@ -99,7 +99,9 @@ def build_manifest() -> dict[str, Any]:
                         "PIPHI_TUYA_STRICT_CONFIG_VALIDATION": "true",
                         "PIPHI_TUYA_POLL_JITTER_SECONDS": "2",
                         "PIPHI_TUYA_POLL_FAILURE_BACKOFF_SECONDS": "15",
-                        "PIPHI_TUYA_POLL_ERROR_EVENT_COOLDOWN_SECONDS": "300",
+                    "PIPHI_TUYA_POLL_ERROR_EVENT_COOLDOWN_SECONDS": "300",
+                    "PIPHI_TUYA_STALE_AFTER_SECONDS": "900",
+                    "PIPHI_TUYA_MAX_CONCURRENT_IO": "8",
                     },
                     "restart_policy": {
                         "name": "unless-stopped",
@@ -224,6 +226,7 @@ def build_manifest() -> dict[str, Any]:
                 "purifier_aqi_dp",
                 "purifier_aqi_scale",
                 "poll_interval_seconds",
+                "sleepy_device",
                 "certified_mapping_id",
                 "api_region",
                 "api_key",
@@ -231,13 +234,13 @@ def build_manifest() -> dict[str, Any]:
                 "api_device_id",
             ],
             "runtime_fields": ["id", "config_id", "container_id", "device_id"],
-            "identity_fields": ["tuya_device_id", "host"],
+            "identity_fields": ["tuya_device_id"],
         },
         "identity": {
-            "fields": ["tuya_device_id", "host"],
+            "fields": ["tuya_device_id"],
         },
         "capabilities": CAPABILITIES,
-        "commands": COMMANDS,
+        "commands": {"refresh": COMMANDS["refresh"]},
         "entities": [
             PLUG_FALLBACK_ENTITY,
             LIGHT_FALLBACK_ENTITY,
@@ -257,7 +260,7 @@ def build_manifest() -> dict[str, Any]:
 
 
 def build_behaviors() -> dict[str, Any]:
-    return {
+    payload = {
         "devices": [
             {
                 "id": "tuya_plug",
@@ -799,3 +802,20 @@ def build_behaviors() -> dict[str, Any]:
             },
         ]
     }
+    for device in payload["devices"]:
+        device["actions"] = [
+            action for action in device.get("actions", []) if action.get("id") == "refresh"
+        ]
+        device["capabilities"] = [
+            capability
+            for capability in device.get("capabilities", [])
+            if capability not in {
+                "turn_on",
+                "turn_off",
+                "set_brightness",
+                "set_color_temp",
+                "set_color_rgb",
+                "set_mode",
+            }
+        ]
+    return payload

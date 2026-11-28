@@ -15,6 +15,7 @@ def test_release_updates_every_version_projection(tmp_path: Path) -> None:
         "src/manifest.json",
         "src/piphi_network_tuya/settings.py",
         "experiences/devices/package.source.json",
+        "piphi-app.json",
     ):
         source = ROOT / relative_path
         destination = tmp_path / relative_path
@@ -42,15 +43,28 @@ def test_release_updates_every_version_projection(tmp_path: Path) -> None:
     ).read_text()
     assert manifest["version"] == "9.8.7"
     assert manifest["image"].endswith(":9.8.7")
+    assert manifest["image"].startswith("ghcr.io/piphi-io/")
     assert manifest["runtime"]["linux"]["container"]["image"] == manifest["image"]
     assert experience["identity"]["version"] == "9.8.7"
+    app = json.loads((tmp_path / "piphi-app.json").read_text())
+    assert app["packages"][0]["version"] == "9.8.7"
 
 
 def test_release_pipeline_enforces_supply_chain_gates() -> None:
-    release = (ROOT / ".github/workflows/release.yml").read_text()
+    release = (ROOT.parents[2] / ".github/workflows/release-app.yml").read_text()
 
-    assert "Validate bumped release contract" in release
+    assert "Ensure release tag does not exist" in release
     assert "provenance: mode=max" in release
     assert "sbom: true" in release
-    assert "SHA256SUMS" in release
-    assert "tuya-experience-${{ steps.version.outputs.version }}.json" in release
+    assert "Attest published image" in release
+    assert "Create namespaced GitHub release" in release
+    assert "Build and qualify Tuya release candidate" in release
+    assert "Qualify immutable published Tuya image" in release
+
+
+def test_container_uses_locked_dependencies() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    requirements = (ROOT / "requirements.lock").read_text()
+    assert "--requirement requirements.lock" in dockerfile
+    assert "--no-deps ." in dockerfile
+    assert "tinytuya==1.20.0" in requirements

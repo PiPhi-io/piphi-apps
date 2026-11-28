@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
+import json
 import logging
+import os
 import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -26,7 +29,8 @@ from .settings import (
     poll_error_event_cooldown_seconds,
     poll_failure_backoff_seconds,
     poll_jitter_seconds,
-    strict_config_validation,
+    max_concurrent_io,
+    stale_after_seconds,
 )
 from .tuya import (
     TuyaClientError,
@@ -50,6 +54,7 @@ event_client = starter.event_client
 config_sync = starter.config_sync
 poll_tasks: dict[str, asyncio.Task[Any]] = {}
 logger = logging.getLogger(__name__)
+_io_semaphore = asyncio.Semaphore(max_concurrent_io())
 
 
 @dataclass(slots=True)
@@ -85,8 +90,27 @@ _EVENT_PRIVATE_FIELDS = _SECRET_CONFIG_FIELDS | {
 # consequential heuristic writes fail closed.
 CERTIFIED_WRITE_MAPPINGS: dict[str, dict[str, Any]] = {}
 _RAW_WRITE_COMMANDS = {"set_dp"}
+_MUTATING_COMMANDS = {
+    "turn_on",
+    "turn_off",
+    "set_brightness",
+    "set_color_temp",
+    "set_color_rgb",
+    "set_fan_speed",
+    "set_oscillate",
+    "set_mode",
+    "open_cover",
+    "close_cover",
+    "stop_cover",
+    "set_cover_position",
+    "set_temperature",
+    "set_humidity",
+}
 _CERTIFICATION_REQUIRED_COMMANDS = {
-    "fan": {"set_fan_speed", "set_oscillate", "set_mode"},
+    "plug": {"turn_on", "turn_off"},
+    "switch": {"turn_on", "turn_off"},
+    "light": {"turn_on", "turn_off", "set_brightness", "set_color_temp", "set_color_rgb", "set_mode"},
+    "fan": {"turn_on", "turn_off", "set_fan_speed", "set_oscillate", "set_mode"},
     "cover": {"open_cover", "close_cover", "stop_cover", "set_cover_position"},
     "climate": {"turn_on", "turn_off", "set_temperature", "set_mode"},
     "humidifier": {"set_humidity", "set_mode"},
@@ -95,8 +119,47 @@ _CERTIFICATION_REQUIRED_COMMANDS = {
 }
 
 
+def _persistence_path() -> str:
+    return os.getenv("PIPHI_TUYA_STATE_PATH", "/var/lib/piphi/tuya-last-good.json")
+
+
+def _identity_fingerprint(entry: dict[str, Any]) -> str:
+    value = str(entry.get("tuya_device_id") or "")
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _persist_last_good(entry: dict[str, Any], state: dict[str, Any]) -> None:
+    """Persist only normalized, secret-free last-good state."""
+    path = _persistence_path()
+    if not path:
+        return
+    try:
+        existing: dict[str, Any] = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as handle:
+                loaded = json.load(handle)
+                if isinstance(loaded, dict):
+                    existing = loaded
+        existing[str(entry["config_id"])] = {
+            "identity_fingerprint": _identity_fingerprint(entry),
+            "state": redact_sensitive(state),
+        }
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        temporary = f"{path}.tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(existing, handle, sort_keys=True)
+        os.replace(temporary, path)
+    except (OSError, ValueError, TypeError):
+        logger.warning("Unable to persist normalized Tuya last-good state")
+
+
+def _now() -> datetime:
+    """Clock seam used by deterministic lifecycle tests."""
+    return datetime.now(timezone.utc)
+
+
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return _now().isoformat()
 
 
 def _runtime_status(entry: dict[str, Any]) -> dict[str, Any]:
@@ -251,7 +314,7 @@ def ensure_command_allowed(config: TuyaDeviceConfig, command_name: str) -> None:
             "Raw Tuya DP writes are not exposed by this runtime; use a reviewed semantic command."
         )
     device_type = normalize_device_type(config.device_type, alias=config.alias)
-    if command_name not in _CERTIFICATION_REQUIRED_COMMANDS.get(device_type, set()):
+    if command_name not in _MUTATING_COMMANDS:
         return
     mapping = certified_mapping_for(config)
     allowed = set(mapping.get("commands", [])) if mapping else set()
@@ -393,7 +456,7 @@ async def _with_persistent_session(entry: dict[str, Any], operation):
     last_error: Exception | None = None
     for attempt in range(2):
         session = get_device_session(entry)
-        async with session.lock:
+        async with session.lock, _io_semaphore:
             try:
                 return await operation(session, attempt)
             except Exception as exc:
@@ -422,6 +485,7 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         status["last_success_at"] = now
         status["last_error"] = None
         status["last_latency_ms"] = snapshot.metrics.get("latency_ms")
+        status["availability"] = "available"
         state = {
             **snapshot.metrics,
             "device_type": entry["device_type"],
@@ -429,11 +493,13 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             "last_refresh_at": status["last_refresh_at"],
             "last_success_at": status["last_success_at"],
             "consecutive_failures": status["consecutive_failures"],
+            "availability": "available",
+            "stale": False,
         }
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
         entry["latest_metrics"] = snapshot.metrics
         entry["latest_units"] = snapshot.units
-        entry["latest_raw"] = snapshot.raw
+        _persist_last_good(entry, state)
         logger.info(
             "Tuya refresh succeeded for config_id=%s device_type=%s latency_ms=%s",
             entry["config_id"],
@@ -464,7 +530,19 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         status["last_refresh_at"] = now
         status["last_failure_at"] = now
         status["last_error"] = reason
+        last_good = dict(entry.get("latest_metrics") or {})
+        last_success = status.get("last_success_at")
+        stale = bool(last_success)
+        if stale and last_success:
+            age = _now().timestamp() - datetime.fromisoformat(
+                str(last_success)
+            ).timestamp()
+            stale = age <= stale_after_seconds()
+        config = TuyaDeviceConfig.model_validate(entry["config"])
+        availability = "sleeping" if config.sleepy_device else ("stale" if stale else "unavailable")
+        status["availability"] = availability
         state = {
+            **last_good,
             "connected": False,
             "device_type": entry["device_type"],
             "config_id": entry["config_id"],
@@ -472,11 +550,12 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             "last_refresh_at": status["last_refresh_at"],
             "last_failure_at": status["last_failure_at"],
             "consecutive_failures": status["consecutive_failures"],
+            "availability": availability,
+            "stale": stale,
         }
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
-        entry["latest_metrics"] = {"connected": False}
-        entry["latest_units"] = {"connected": "bool"}
-        entry["latest_raw"] = {"error": reason}
+        entry["latest_metrics"] = {**last_good, "connected": False, "stale": stale}
+        entry["latest_units"] = {**(entry.get("latest_units") or {}), "connected": "bool", "stale": "bool"}
         logger.warning(
             "Tuya refresh failed for config_id=%s device_type=%s failures=%s error=%s",
             entry["config_id"],
@@ -488,7 +567,7 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             reason != previous_error
             or not previous_error_event_at
             or (
-                datetime.now(timezone.utc).timestamp()
+                _now().timestamp()
                 - datetime.fromisoformat(str(previous_error_event_at)).timestamp()
             )
             >= poll_error_event_cooldown_seconds()
@@ -535,6 +614,12 @@ def stop_poll_task(config_id: str) -> bool:
     return True
 
 
+def _effective_poll_interval(config: TuyaDeviceConfig) -> int:
+    """Never apply the generic fast poll cadence to declared sleepy devices."""
+    minimum = 300 if config.sleepy_device else 10
+    return max(minimum, int(config.poll_interval_seconds))
+
+
 async def _poll_entry_loop(config_id: str) -> None:
     try:
         while True:
@@ -543,7 +628,7 @@ async def _poll_entry_loop(config_id: str) -> None:
                 return
             config = TuyaDeviceConfig.model_validate(entry["config"])
             status = _runtime_status(entry)
-            base_interval = max(10, int(config.poll_interval_seconds))
+            base_interval = _effective_poll_interval(config)
             failure_backoff = min(_safe_int(status.get("consecutive_failures")), 4) * (
                 poll_failure_backoff_seconds()
             )
@@ -572,46 +657,62 @@ def start_poll_task(entry: dict[str, Any]) -> asyncio.Task[Any]:
 
 async def apply_config(config: TuyaDeviceConfig) -> None:
     config_id = str(config.id)
-    previous_entry = registry.get(config_id)
-    previous_entry_copy = copy.deepcopy(previous_entry) if previous_entry else None
-    previous_snapshot = copy.deepcopy(registry.state_snapshots.get(config_id))
-
     ensure_unique_device_identity(config)
+
+    # Validate a completely separate candidate session before touching the
+    # working entry. This makes key rotation, reauth, address changes, and
+    # reconfigure transactional.
+    candidate_device = open_persistent_device(config)
+    try:
+        async with _io_semaphore:
+            candidate_snapshot = await read_device_status(config, device=candidate_device)
+    except Exception as exc:
+        close_device(candidate_device)
+        reason = str(
+            _sanitize_event_payload(str(exc), private_values=_secret_values(config.model_dump()))
+        )
+        raise TuyaClientError(
+            f"Config validation failed for configured Tuya device: {reason}"
+        ) from exc
+
     entry = make_entry(config)
     stop_poll_task(config_id)
     close_device_session(config_id)
     registry.set(config_id, entry)
-    state = await refresh_entry(entry)
-
-    if strict_config_validation() and not bool(state.get("connected")):
-        reason = str(state.get("error") or "Initial Tuya validation failed")
-        logger.error(
-            "Tuya config validation failed for config_id=%s device_type=%s error=%s",
-            config_id,
-            entry["device_type"],
-            reason,
-        )
-        emit_runtime_event(
-            "tuya.config.validation_failed",
-            entry,
-            {
-                "device_type": entry["device_type"],
-                "error": reason,
-            },
-            severity="error",
-        )
-        registry.remove(config_id)
-        close_device_session(config_id)
-        if previous_entry_copy is not None:
-            registry.set(config_id, previous_entry_copy)
-            if previous_snapshot is not None:
-                registry.state_snapshots[config_id] = previous_snapshot
-            start_poll_task(previous_entry_copy)
-        else:
-            registry.state_snapshots.pop(config_id, None)
-        raise TuyaClientError(
-            f"Config validation failed for configured Tuya device: {reason}"
-        )
+    device_sessions[config_id] = TuyaDeviceSession(
+        device=candidate_device, lock=asyncio.Lock()
+    )
+    now = _utc_now()
+    status = _runtime_status(entry)
+    status.update(
+        {
+            "consecutive_failures": 0,
+            "last_refresh_at": now,
+            "last_success_at": now,
+            "last_error": None,
+            "last_latency_ms": candidate_snapshot.metrics.get("latency_ms"),
+            "availability": "available",
+        }
+    )
+    state = {
+        **candidate_snapshot.metrics,
+        "device_type": entry["device_type"],
+        "config_id": config_id,
+        "last_refresh_at": now,
+        "last_success_at": now,
+        "consecutive_failures": 0,
+        "availability": "available",
+        "stale": False,
+    }
+    registry.update_state(config_id, state, device_id=entry["device_id"])
+    entry["latest_metrics"] = candidate_snapshot.metrics
+    entry["latest_units"] = candidate_snapshot.units
+    _persist_last_good(entry, state)
+    emit_runtime_event(
+        "tuya.status.refreshed",
+        entry,
+        {"dp_count": candidate_snapshot.metrics.get("dp_count", 0), "persistent_session": True},
+    )
 
     _schedule_latest_telemetry(entry)
     logger.info(
@@ -662,6 +763,10 @@ async def execute_command_for_entry(
 
     config = TuyaDeviceConfig.model_validate(entry["config"])
     ensure_command_allowed(config, command_name)
+    mapping = certified_mapping_for(config)
+    before_state = copy.deepcopy(
+        (registry.state_snapshots.get(str(entry["config_id"])) or {}).get("state", {})
+    )
 
     async def _execute(session: TuyaDeviceSession, _attempt: int):
         return await execute_command(
@@ -675,13 +780,51 @@ async def execute_command_for_entry(
         command_name,
     )
     state = await refresh_entry(entry)
+    verification = (
+        mapping.get("verification", {}).get(command_name, {})
+        if isinstance(mapping, dict)
+        else {}
+    )
+    if verification:
+        metric = str(verification.get("metric") or "")
+        expected = verification.get("expected")
+        argument = verification.get("argument")
+        if argument:
+            expected = (args or {}).get(str(argument))
+        if not metric or state.get(metric) != expected:
+            rollback = verification.get("rollback")
+            if rollback:
+                rollback_args = dict(verification.get("rollback_args") or {})
+                if verification.get("rollback_from_metric"):
+                    rollback_args[str(verification["rollback_from_argument"])] = (
+                        before_state.get(str(verification["rollback_from_metric"]))
+                    )
+
+                async def _rollback(session: TuyaDeviceSession, _attempt: int):
+                    return await execute_command(
+                        config, str(rollback), rollback_args, device=session.device
+                    )
+
+                try:
+                    await _with_persistent_session(entry, _rollback)
+                    await refresh_entry(entry)
+                except Exception:
+                    logger.exception(
+                        "Certified Tuya command rollback failed for config_id=%s command=%s",
+                        entry["config_id"],
+                        command_name,
+                    )
+            raise TuyaClientError(
+                f"Post-write verification failed for certified command '{command_name}'"
+            )
     emit_runtime_event(
         "tuya.command.executed",
         entry,
         {"command": command_name, "args": args or {}, "refreshed": True},
     )
     _schedule_latest_telemetry(entry)
-    return {"result": result.raw, "state": state}
+    # Vendor DPS acknowledgements are deliberately not returned to callers.
+    return {"result": {"acknowledged": True}, "state": state}
 
 
 async def refresh_all_entries() -> list[dict[str, Any]]:

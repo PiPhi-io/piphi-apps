@@ -7,26 +7,30 @@ from pathlib import Path
 from solar_edge.settings import INTEGRATION_VERSION
 
 ROOT = Path(__file__).parents[1]
+MONOREPO = ROOT.parents[2]
 
 
-def test_release_versions_and_image_are_synchronized() -> None:
+def test_release_versions_image_and_managed_package_are_synchronized() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    app = json.loads((ROOT / "piphi-app.json").read_text())
     version = project["project"]["version"]
-    assert version == manifest["version"] == INTEGRATION_VERSION == "0.2.2"
-    assert manifest["image"].endswith(f":{version}")
+    assert version == manifest["version"] == INTEGRATION_VERSION == "0.3.0"
+    assert app["packages"][1]["version"] == version
+    assert manifest["image"] == f"ghcr.io/piphi-io/piphi-network-solaredge:{version}"
     assert manifest["runtime"]["linux"]["container"]["image"] == manifest["image"]
-    assert project["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]["src/behaviors.json"] == "solar_edge/behaviors.json"
+    assert app["ci"]["enforcement"] == "full"
+    assert app["ci"]["build_container"] is True
 
 
-def test_container_no_longer_embeds_or_serves_widget_bundles() -> None:
+def test_container_contract_is_non_root_read_only_compatible_and_labeled() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text()
-    app_source = (ROOT / "src" / "solar_edge" / "app.py").read_text()
-    assert "FROM node" not in dockerfile
-    assert "COPY widgets" not in dockerfile
-    assert "PIPHI_WIDGET_DIR" not in dockerfile + app_source
     assert "USER piphi" in dockerfile
     assert "HEALTHCHECK" in dockerfile
+    assert "VOLUME [\"/var/lib/piphi\"]" in dockerfile
+    assert "io.piphi.manifest.sha256" in dockerfile
+    assert "io.piphi.behaviors.sha256" in dockerfile
+    assert "/tmp" not in dockerfile
 
 
 def test_capability_catalog_accounts_for_manifest_contract() -> None:
@@ -35,30 +39,33 @@ def test_capability_catalog_accounts_for_manifest_contract() -> None:
     rows = {row["id"]: row for row in catalog["capabilities"]}
     assert set(manifest["capabilities"]) <= rows.keys()
     assert all(rows[capability]["status"] == "implemented" for capability in manifest["capabilities"])
-    assert {row["status"] for row in rows.values()} == {"implemented", "planned", "excluded"}
-    assert catalog["completion"] == {
-        "status": "release_candidate",
-        "scope": "Read-only SolarEdge Monitoring API V1 aggregate-site telemetry",
-        "automated_validation": "passed",
-        "physical_site_validation": "pending",
-        "blocking_item": "oauth_v2",
+
+
+def test_governance_claims_remain_exactly_preserved() -> None:
+    marketplace = json.loads((ROOT / "manifest.json").read_text())["marketplace"]
+    assert marketplace["quality_tier"] == "bronze"
+    assert marketplace["governance"] == {
+        "schema_version": 1,
+        "publication_status": "stable",
+        "rollout_percent": 100,
+        "lifecycle_status": "active",
+        "qualification": {"status": "unverified"},
     }
-    assert rows[catalog["completion"]["blocking_item"]]["status"] == "planned"
 
 
-def test_solaredge_theme_does_not_restore_dashboard_shell_shadows() -> None:
-    theme = (ROOT / "experiences" / "solar-energy" / "themes" / "solaredge.css").read_text()
-    assert "--piphi-experience-shadow: none;" in theme
-    assert "--piphi-experience-tile-shadow: none;" in theme
+def test_release_workflow_builds_immutable_multi_arch_attested_images() -> None:
+    workflow = (MONOREPO / ".github" / "workflows" / "release-app.yml").read_text()
+    app = json.loads((ROOT / "piphi-app.json").read_text())
+    assert app["packages"][1]["artifact"]["platforms"] == ["linux/amd64", "linux/arm64"]
+    assert "platforms: ${{ needs.plan.outputs.platforms }}" in workflow
+    assert "provenance: mode=max" in workflow
+    assert "sbom: true" in workflow
+    assert "actions/attest-build-provenance" in workflow
 
 
-def test_release_workflows_publish_only_prepared_immutable_refs() -> None:
-    runtime_workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-    experience_workflow = (ROOT / ".github" / "workflows" / "release-experience.yml").read_text()
-    assert "release_ref:" in runtime_workflow
-    assert "ref: ${{ inputs.release_ref }}" in runtime_workflow
-    assert "git commit" not in runtime_workflow and "git tag" not in runtime_workflow
-    assert "RELEASE_IMAGE: piphinetwork/piphi-network-solaredge" in runtime_workflow
-    assert "docker/login-action@v4" in runtime_workflow
-    assert '"experience-solar-energy-v*.*.*"' in experience_workflow
-    assert "PIPHI_WIDGET_SIGNING_KEY_PEM_BASE64" in experience_workflow
+def test_no_v1_dependency_or_contract_is_shipped() -> None:
+    searchable = [ROOT / "pyproject.toml", ROOT / "manifest.json"] + list((ROOT / "src").rglob("*.py"))
+    rendered = "\n".join(path.read_text() for path in searchable)
+    assert "api_key" not in rendered
+    assert "monitoringapi.solaredge.com/site" not in rendered
+    assert '"solaredge>=' not in rendered

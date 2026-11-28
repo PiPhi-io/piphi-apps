@@ -1,66 +1,56 @@
-# PiPhi Network SolarEdge
+# PiPhi SolarEdge
 
-Read-only SolarEdge Monitoring integration built with `piphi-runtime-kit-python` and the `piphi-network-create` cloud-polling scaffold.
+Read-only monitoring for owner-approved SolarEdge sites through the supported V2
+Site Access OAuth contract. It exposes interval production/consumption/grid data,
+energy totals, optional device inventory, stale/reauth state, diagnostics, and a
+bounded manual refresh action.
 
-It provides live solar production, home consumption, signed grid import/export, optional battery power/state of charge, production totals, Core telemetry, a manual refresh command, and two declarative dashboard widgets in one integration-owned experience package.
+## Setup
 
-> SolarEdge says Monitoring API V1 will be deprecated on November 1, 2026. This release remains draft/unverified until the SolarEdge ONE V2 OAuth contract is validated. See [the API/library research](docs/solaredge-library-research.md).
+1. Configure a SolarEdge Site Access application with this runtime's public
+   `/oauth/callback` URL and `SITE_DATA`; add `DEVICE_DATA` for inventory.
+2. Provide `PIPHI_SOLAREDGE_CLIENT_ID`, `PIPHI_SOLAREDGE_CLIENT_SECRET`, and
+   `PIPHI_SOLAREDGE_REDIRECT_URI` as runtime secrets.
+3. Core calls authenticated `POST /oauth/start`. Open the returned SolarEdge URL,
+   sign in as the site owner, explicitly choose one site, and approve.
+4. SolarEdge returns to `/oauth/callback`; PiPhi validates one-time state,
+   exchanges the code, verifies the selected site, and commits configuration.
+5. Repeat for another site. The same site cannot be configured twice.
 
-The current V1 implementation passes its automated runtime and experience
-qualification, but it is intentionally marked `release_candidate` rather than
-complete. OAuth v2 migration and validation against a physical SolarEdge site
-remain explicit release gates in `docs/capability-catalog.json`.
+OAuth refresh tokens rotate and are owner-only persisted under `/var/lib/piphi`.
+Reauthorization with the same config ID is transactional: the working session is
+kept unless the replacement can authenticate and produce a first snapshot.
 
-## Configure
+## Operations
 
-In SolarEdge Monitoring, enable API access and obtain the numeric Site ID and API key. PiPhi stores the API key as a secret.
+- Default power and overview cadence: one hour. Minimum power cadence: 15 minutes.
+- `POST /command` with `refresh` is bounded and idempotent through the PiPhi action
+  ledger.
+- `POST /oauth/revoke/{config_id}` revokes provider access before local removal.
+- Removing a config cancels its poll task, closes its transport, and removes its
+  persisted token pair.
+- 401 requests one refresh and then requires reauthorization; 403 fails closed;
+  429 honors `Retry-After`; partial overview/inventory failures do not erase a
+  valid site snapshot.
+- All operational, configuration, discovery, diagnostic, entity, state, event,
+  command, and OAuth-start/revoke routes require PiPhi runtime authentication.
+  Only `/health` and the one-time-state-protected callback are public.
 
-```json
-{
-  "id": "home-solar",
-  "site_id": 1234567,
-  "api_key": "replace-with-your-api-key",
-  "alias": "Home solar",
-  "poll_interval_seconds": 900,
-  "summary_interval_seconds": 3600
-}
-```
+## Security and runtime
 
-The minimum intervals deliberately preserve room under SolarEdge's documented 300-request daily quota.
+The image runs as `piphi`, supports a read-only root filesystem with only
+`/var/lib/piphi` writable, has a healthcheck, and does not expose OpenAPI/docs.
+Tokens, authorization codes, state, and client secrets are excluded from state,
+telemetry, events, diagnostics, and translated provider errors.
 
-## Develop and verify
+## Testing and qualification
 
-```bash
-pdm install -G dev
-pdm run pytest
-pdm run python scripts/validate.py
-pdm run python scripts/build_experience.py --check
-```
+Tests are deterministic and network-disabled. Frozen fixtures record their
+provider-document provenance. Failure injection covers token rotation, callback
+replay, partial endpoints, auth/rate errors, stale/recovery state, transactional
+replacement, persistence, identity, redaction, statistics, route auth, and
+release contracts. See [the contract research](docs/solaredge-library-research.md)
+and [quality evidence](quality-scale.yaml).
 
-The experience source lives under `experiences/solar-energy/`. It packages the
-Energy Flow and Production Summary widgets together, uses only Core-rendered
-declarative primitives, and declares package-owned themes, source-scoped binding
-slots, stale-data thresholds, history interactions, and Core card replacements.
-
-The Python suite includes vendor-response normalization, quota-conscious service
-lifecycle and history behavior, a real Runtime SDK delivery through TestKit's
-mock Core, deterministic signed experience packaging, accessibility metadata,
-and direct PiPhi Core contract validation when Core is checked out alongside it.
-
-## Run
-
-```bash
-pdm run uvicorn solar_edge.main:app --reload --port 8090
-```
-
-The runtime exposes `/health`, `/diagnostics`, `/discover`, `/config`, `/config/sync`, `/deconfigure`, `/ui-config`, `/state`, `/contract`, `/entities`, `/events`, `/telemetry/example`, and `/command`.
-
-## Docker
-
-```bash
-docker build -t piphinetwork/piphi-network-solaredge:0.2.2 .
-docker run --rm -p 8090:8090 piphinetwork/piphi-network-solaredge:0.2.2
-```
-
-The container runs as a non-root user, persists the Runtime SDK automation
-ledger under `/var/lib/piphi`, and exposes an image health check.
+Simulator success is not live qualification. No credentials or live sites were
+used; marketplace qualification remains `unverified`.

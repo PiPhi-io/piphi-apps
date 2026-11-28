@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 
 import pytest
 from piphi_runtime_kit_python import create_runtime_starter
@@ -35,7 +36,7 @@ class TestKitSolarEdgeClient:
 async def test_runtime_sdk_delivers_widget_metrics_to_testkit_core(mock_core) -> None:
     starter = create_runtime_starter(
         integration_id="piphi-network-solaredge", integration_name="SolarEdge",
-        version="0.2.2", core_base_url=mock_core.base_url,
+        version="0.3.0", core_base_url=mock_core.base_url,
     )
     starter.runtime.auth.update(container_id="runtime-test", internal_token="test-token")
     service = SolarEdgeRuntimeService(
@@ -50,7 +51,8 @@ async def test_runtime_sdk_delivers_widget_metrics_to_testkit_core(mock_core) ->
     config = DeviceConfig(
         id="site-one", config_id="site-one", device_id="solaredge-1234567",
         container_id="runtime-test", integration_id="piphi-network-solaredge",
-        site_id=1234567, api_key="fake-test-key", poll_interval_seconds=3600,
+        site_id=1234567, access_token="fake-access-token", refresh_token="fake-refresh-token",
+        token_expires_at=dt.datetime(2026, 11, 28, tzinfo=dt.timezone.utc), poll_interval_seconds=3600,
     )
 
     await service.configure(config, entry)
