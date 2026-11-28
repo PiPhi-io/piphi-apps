@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-solaredge",
   "name": "SolarEdge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Read-only SolarEdge site power and production monitoring through the supported V2 OAuth API.",
   "marketplace": {
     "brand_domain": "solaredge.com",
@@ -119,7 +119,7 @@
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-solaredge:0.3.0",
+  "image": "ghcr.io/piphi-io/piphi-network-solaredge:0.3.1",
   "platforms": [
     "linux"
   ],
@@ -127,7 +127,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-solaredge:0.3.0",
+        "image": "ghcr.io/piphi-io/piphi-network-solaredge:0.3.1",
         "ports": [
           {
             "container": 8090,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-11-28
+
+- Corrected managed-release build arguments so immutable images carry the
+  source revision and release version labels supplied by the workflow.
+- Made exact-digest verification inspect each pulled platform image so Docker
+  healthcheck metadata is verified without lossy OCI normalization.
+
 ## 0.3.0 — 2026-11-28
 
 - Replace query-key access with supported SolarEdge V2 Site Access OAuth,

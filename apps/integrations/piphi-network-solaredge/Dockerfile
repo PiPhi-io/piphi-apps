@@ -1,11 +1,11 @@
 FROM python:3.12-slim
-ARG VERSION=0.3.0
-ARG REVISION=unknown
+ARG RELEASE_VERSION=0.3.1
+ARG SOURCE_REVISION=unknown
 ARG MANIFEST_SHA256=unknown
 ARG BEHAVIORS_SHA256=unknown
 LABEL org.opencontainers.image.title="PiPhi SolarEdge" \
-      org.opencontainers.image.version=$VERSION \
-      org.opencontainers.image.revision=$REVISION \
+      org.opencontainers.image.version=$RELEASE_VERSION \
+      org.opencontainers.image.revision=$SOURCE_REVISION \
       io.piphi.manifest.sha256=$MANIFEST_SHA256 \
       io.piphi.behaviors.sha256=$BEHAVIORS_SHA256
 WORKDIR /app

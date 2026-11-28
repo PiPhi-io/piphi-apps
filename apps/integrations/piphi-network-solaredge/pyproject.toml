@@ -1,6 +1,6 @@
 [project]
 name = "piphi-network-solaredge"
-version = "0.3.0"
+version = "0.3.1"
 description = "PiPhi Network integration for SolarEdge V2 OAuth sites."
 requires-python = ">=3.11"
 dependencies = [
