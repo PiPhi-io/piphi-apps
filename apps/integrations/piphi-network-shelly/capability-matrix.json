@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "sources": {
+    "home_assistant": "https://github.com/home-assistant/core/tree/caed1d35c8939e89e5a4431cb4e0efb5429eefca/homeassistant/components/shelly",
+    "home_assistant_tests": "https://github.com/home-assistant/core/tree/caed1d35c8939e89e5a4431cb4e0efb5429eefca/tests/components/shelly",
+    "aioshelly": "https://github.com/home-assistant-libs/aioshelly/tree/1491f38014676e1c09537e2ab8b91557e115ef6b",
+    "shelly_rpc": "https://shelly-api-docs.shelly.cloud/gen2/General/RPCProtocol/",
+    "shelly_auth": "https://shelly-api-docs.shelly.cloud/gen2/General/Authentication/"
+  },
+  "components": [
+    {"type": "switch", "scope": "static IDs 0-31", "status": "implemented", "state": ["on", "power_w", "voltage_v", "current_a", "energy_wh", "temperature_c"], "events": [], "actions": ["set_switch"], "gate": "component present; Switch.Set listed; channel explicitly allowlisted"},
+    {"type": "input", "scope": "static IDs 0-31", "status": "implemented", "state": ["input_state"], "events": ["shelly.input.event"], "actions": [], "gate": "component present"},
+    {"type": "pm1", "scope": "static IDs 0-31", "status": "implemented", "state": ["power_w", "voltage_v", "current_a", "energy_wh", "temperature_c"], "events": [], "actions": [], "gate": "component present"},
+    {"type": "em1", "scope": "static IDs 0-31", "status": "implemented", "state": ["power_w", "voltage_v", "current_a", "energy_wh"], "events": [], "actions": [], "gate": "component present"},
+    {"type": "em", "scope": "static IDs 0-31", "status": "implemented", "state": ["phase_current_a", "phase_voltage_v", "phase_power_w", "power_w"], "events": [], "actions": [], "gate": "component present"},
+    {"type": "cover", "status": "excluded", "reason": "bounded v1 exclusion"},
+    {"type": "light", "status": "excluded", "reason": "bounded v1 exclusion"},
+    {"type": "thermostat/climate", "status": "excluded", "reason": "bounded v1 exclusion"},
+    {"type": "camera/media/IR", "status": "excluded", "reason": "bounded v1 exclusion"},
+    {"type": "script", "status": "excluded", "reason": "arbitrary code and RPC are forbidden"},
+    {"type": "dynamic IDs 200-299", "status": "excluded", "reason": "virtual, BTHome, LNM, and other dynamic components are out of scope"},
+    {"type": "BLE proxy/range extender", "status": "excluded", "reason": "bounded v1 exclusion"},
+    {"type": "OTA", "status": "excluded", "reason": "administrative mutation is out of scope"},
+    {"type": "Gen1/CoIoT", "status": "excluded", "reason": "only RPC generations 2, 3, and 4 are accepted"},
+    {"type": "battery sleeper", "status": "excluded", "reason": "bounded WebSocket availability semantics require mains power"},
+    {"type": "arbitrary RPC", "status": "excluded", "reason": "only Shelly.GetDeviceInfo/GetStatus/GetConfig/ListMethods and Switch.Set are reachable"}
+  ],
+  "actions": [
+    {"id": "refresh", "status": "implemented", "idempotent": true, "timeout_seconds": 10, "retry": "caller may retry", "read_after_write": false},
+    {"id": "set_switch", "status": "implemented", "idempotent": true, "timeout_seconds": 15, "retry": "never automatically retry an unknown outcome", "read_after_write": true, "allowlist": "allowed_switches"}
+  ]
+}

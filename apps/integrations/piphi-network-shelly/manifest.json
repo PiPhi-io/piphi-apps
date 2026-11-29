@@ -1,0 +1,116 @@
+{
+  "$schema": "./schema/piphi-manifest.schema.json",
+  "manifest_version": "1.0",
+  "id": "piphi-network-shelly",
+  "name": "Shelly Gen2+",
+  "version": "0.1.0",
+  "description": "Local push monitoring and allowlisted switch control for mains-powered Shelly Gen2, Gen3, and Gen4 devices.",
+  "metadata": {
+    "generator": "piphi-network-create",
+    "scaffold_version": "0.4.0",
+    "generator_package": "@piphi-network/cli@0.6.0",
+    "preset": "actuator-device",
+    "domain": "local-device",
+    "preset_summary": "Local actuator starter with command and safety-oriented controls."
+  },
+  "maintainer": {"name": "PiPhi Network", "website": "https://piphi.io"},
+  "license": "Apache-2.0",
+  "image": "ghcr.io/piphi-io/piphi-network-shelly:0.1.0",
+  "platforms": ["linux"],
+  "runtime": {
+    "linux": {
+      "type": "container",
+      "container": {
+        "image": "ghcr.io/piphi-io/piphi-network-shelly:0.1.0",
+        "ports": [{"container": 8090}],
+        "environment": {
+          "LOG_LEVEL": "info",
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/app/data/automation-actions.sqlite3"
+        },
+        "volumes": [
+          {"host": "/var/lib/piphi/shelly", "container": "/app/data", "mode": "rw"},
+          {"host": "/etc/piphi/certs", "container": "/app/certs", "mode": "ro"}
+        ],
+        "privileged": false,
+        "read_only": true,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges:true"],
+        "restart_policy": {"name": "unless-stopped", "maximum_retry_count": 0}
+      },
+      "discovery": {"method": "mdns"}
+    }
+  },
+  "onboarding": {"mode": "discovery"},
+  "runtime_contract": {"version": 1, "port_binding": "core_allocated", "port_env": "PORT"},
+  "api": {
+    "required": ["health", "entities", "command", "config", "ui_config"],
+    "endpoints": {
+      "health": "/health", "diagnostics": "/diagnostics", "discover": "/discover",
+      "entities": "/entities", "state": "/state", "config": "/config",
+      "config_sync": "/config/sync", "deconfigure": "/deconfigure",
+      "ui_config": "/ui-config", "events": "/events", "command": "/command"
+    }
+  },
+  "config": {
+    "source": "endpoint", "endpoint": "/ui-config", "required": true,
+    "editable_fields": ["host", "port", "scheme", "alias", "password", "custom_ca_path", "allowed_switches", "reconcile_interval_seconds", "stale_after_seconds"],
+    "runtime_fields": ["id", "config_id", "container_id", "device_id"],
+    "identity_fields": ["host", "port"]
+  },
+  "identity": {"fields": ["host", "port"]},
+  "capabilities": {
+    "connected": {"kind": "sensor", "unit": "bool"},
+    "available": {"kind": "sensor", "unit": "bool"},
+    "on": {"kind": "sensor", "unit": "bool"},
+    "input_state": {"kind": "sensor", "unit": "bool"},
+    "power_w": {"kind": "sensor", "unit": "W"},
+    "voltage_v": {"kind": "sensor", "unit": "V"},
+    "current_a": {"kind": "sensor", "unit": "A"},
+    "energy_wh": {"kind": "sensor", "unit": "Wh"},
+    "temperature_c": {"kind": "sensor", "unit": "°C"},
+    "refresh": {"kind": "action"},
+    "set_switch": {"kind": "action"}
+  },
+  "commands": {
+    "refresh": {"description": "Read an immediate HTTP device snapshot.", "timeout_ms": 10000},
+    "set_switch": {"description": "Set an explicitly allowlisted switch and read back state.", "timeout_ms": 15000}
+  },
+  "entities": [{
+    "id": "shelly-device", "name": "Shelly device", "device_id": "shelly-device",
+    "entity_type": "switch",
+    "capabilities": ["connected", "available", "on", "input_state", "power_w", "voltage_v", "current_a", "energy_wh", "temperature_c", "refresh", "set_switch"],
+    "available_commands": [
+      {"id": "refresh", "label": "Refresh", "kind": "action"},
+      {"id": "set_switch", "label": "Set switch", "kind": "action"}
+    ],
+    "dashboard": {"allowed_widgets": ["tile", "stat", "button"], "default_widget": "tile"}
+  }],
+  "ui": {"experience_packages": []},
+  "marketplace": {
+    "metadata_version": 2,
+    "display_name": "Shelly Gen2+",
+    "summary": "Monitor and control explicitly allowed local Shelly switches with local push updates.",
+    "category": "smart_home",
+    "regions": ["WW"], "languages": ["en"],
+    "publisher": {
+      "name": "PiPhi Network", "website_url": "https://piphi.io",
+      "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+      "security_contact": "support@piphi.io"
+    },
+    "access": [
+      {"id": "local_network", "label": "Local network", "reason": "Discovers and communicates with configured Shelly devices on the local network.", "required": true},
+      {"id": "device_password", "label": "Device password", "reason": "Authenticates with devices that have local digest authentication enabled.", "required": false},
+      {"id": "persistent_action_ledger", "label": "Action ledger", "reason": "Prevents an idempotency key from silently repeating after restart.", "required": true}
+    ],
+    "compatibility": [{"brand": "Shelly", "model": "Mains-powered Gen2, Gen3, and Gen4 devices exposing switch, input, PM1, EM1, or EM components"}],
+    "documentation_url": "https://github.com/PiPhi-io/piphi-apps/tree/main/apps/integrations/piphi-network-shelly",
+    "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+    "changelog_url": "https://github.com/PiPhi-io/piphi-apps/releases",
+    "quality_tier": "unrated",
+    "governance": {"schema_version": 1, "publication_status": "draft", "rollout_percent": 0, "lifecycle_status": "active", "qualification": {"status": "unverified"}},
+    "device_types": ["switch", "input", "energy meter"],
+    "protocols": ["Shelly Gen2+ JSON-RPC over HTTP and WebSocket", "mDNS"],
+    "discovery_methods": ["mDNS", "manual local host"],
+    "connectivity": "local", "offline_support": "full"
+  }
+}

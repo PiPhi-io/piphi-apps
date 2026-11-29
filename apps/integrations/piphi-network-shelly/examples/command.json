@@ -1,0 +1,13 @@
+{
+  "contract_version": "automation.runtime.command.v1",
+  "command": "set_switch",
+  "target": {
+    "config_id": "utility-room-shelly",
+    "device_id": "shelly-aabbccddeeff",
+    "entity_id": "shelly-aabbccddeeff:switch:0"
+  },
+  "params": {"channel": 0, "on": true},
+  "capability": "action.set_switch",
+  "capability_requirements": ["action.set_switch"],
+  "idempotency_key": "utility-room-switch-0-on-20261129"
+}

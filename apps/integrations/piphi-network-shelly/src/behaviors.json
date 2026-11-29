@@ -1,0 +1,61 @@
+{
+  "behaviorSchemaVersion": "integration.behaviors.v2",
+  "templates": [],
+  "devices": [{
+    "id": "shelly_device",
+    "name": "Shelly Gen2+ device",
+    "description": "Bounded local Shelly switch, input, and meter behavior metadata.",
+    "deviceClass": "actuator_device",
+    "entityType": "device",
+    "capabilities": ["connected", "available", "on", "input_state", "power_w", "voltage_v", "current_a", "energy_wh", "temperature_c", "refresh", "set_switch"],
+    "targeting": {
+      "scopes": ["config", "selection"],
+      "fanout": {"supported": false, "defaultMode": "config", "allowedModes": ["config", "selection"]}
+    },
+    "freshness": {"maxAgeSeconds": 180, "staleDataMode": "block"},
+    "ui": {"icon": "power", "category": "local-device"},
+    "triggers": [{
+      "id": "input_event", "label": "Input event",
+      "description": "Start when a static Shelly input reports an event.",
+      "capability": "input_state",
+      "runtime": {"event": "shelly.input.event", "source": "integration"},
+      "freshness": {"maxAgeSeconds": 180, "staleDataMode": "block"},
+      "ui": {"group": "when"}
+    }],
+    "intents": [{"id": "control_switch", "label": "Control a switch", "description": "Control one explicitly allowed switch channel."}],
+    "conditions": [{
+      "id": "switch_is_on", "label": "Switch is on", "description": "Only run when the reconciled switch state is on.",
+      "type": "boolean", "capability": "on", "operators": ["eq"],
+      "runtime": {"source": "state", "field": "on", "operator": "eq"},
+      "freshness": {"maxAgeSeconds": 180, "staleDataMode": "block"},
+      "ui": {"group": "only_if"},
+      "params": [{"name": "value", "label": "On", "type": "boolean", "required": true}]
+    }],
+    "actions": [
+      {
+        "id": "refresh", "label": "Refresh", "description": "Read an immediate HTTP snapshot.",
+        "capability": "device.refresh", "capabilityRequirements": ["device.refresh"],
+        "runtime": {"command": "refresh", "endpoint": "/command", "method": "POST", "timeoutSeconds": 10},
+        "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true},
+        "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["config", "selection"]},
+        "failure": {"strategy": "fail_fast", "retry": {"maxAttempts": 1, "delaySeconds": 0, "backoff": "fixed"}, "timeoutSeconds": 10, "continueOnPartialFailure": false, "idempotent": true},
+        "ui": {"group": "do_this"}
+      },
+      {
+        "id": "set_switch", "label": "Set switch", "description": "Set one explicitly allowlisted channel and read back its state.",
+        "capability": "action.set_switch", "capabilityRequirements": ["action.set_switch"],
+        "runtime": {"command": "set_switch", "endpoint": "/command", "method": "POST", "timeoutSeconds": 15},
+        "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true},
+        "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["config", "selection"]},
+        "failure": {"strategy": "fail_fast", "retry": {"maxAttempts": 1, "delaySeconds": 0, "backoff": "fixed"}, "timeoutSeconds": 15, "continueOnPartialFailure": false, "idempotent": true},
+        "ui": {"group": "do_this"},
+        "params": [
+          {"name": "channel", "label": "Channel", "type": "number", "required": true},
+          {"name": "on", "label": "On", "type": "boolean", "required": true}
+        ]
+      }
+    ],
+    "stop": [],
+    "manualOverride": [{"id": "continue", "label": "Keep running"}]
+  }]
+}
