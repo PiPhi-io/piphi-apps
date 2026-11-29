@@ -7,12 +7,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from piphi_runtime_kit_python import runtime_lifespan
 
-from .state import poll_manual_schedules, runtime
+from .state import poll_manual_schedules, restore_configs, runtime
 
 
 async def startup_sync(_runtime, _client) -> None:
-    # Real integrations can fetch an existing config snapshot from Core here.
-    return None
+    await restore_configs()
 
 
 @asynccontextmanager

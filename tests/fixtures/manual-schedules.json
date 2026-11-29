@@ -1,0 +1,16 @@
+{
+  "provenance": {
+    "kind": "synthetic_project_fixture",
+    "created": "2026-11-29",
+    "source": "PiPhi manual schedule contract; no municipality, provider, scraper, or imported calendar",
+    "license": "CC0-1.0",
+    "frozen": true
+  },
+  "timezone": "Europe/London",
+  "streams": [
+    {"id": "refuse", "waste_type": "General waste", "recurrence": {"frequency": "weekly", "interval": 1, "start_date": "2026-12-28"}},
+    {"id": "recycling", "waste_type": "Recycling", "recurrence": {"frequency": "weekly", "interval": 2, "start_date": "2026-12-21"}},
+    {"id": "glass", "waste_type": "Glass", "recurrence": {"frequency": "monthly", "interval": 1, "start_date": "2026-01-31"}},
+    {"id": "garden", "waste_type": "Garden", "dates": ["2026-03-29", "2026-10-25"], "exceptions": [{"date": "2026-10-25", "action": "reschedule", "replacement_date": "2026-10-26"}]}
+  ]
+}

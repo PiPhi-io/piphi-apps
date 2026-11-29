@@ -1,8 +1,14 @@
 {
-  "id": "demo-device",
-  "host": "127.0.0.1",
-  "alias": "Demo Device",
-  "base_url": "https://api.vendor.example",
-  "api_key": "change-me",
-  "poll_interval_seconds": 15
+  "id": "home",
+  "alias": "Home collections",
+  "schedule_timezone": "Europe/London",
+  "streams": [
+    {
+      "id": "refuse",
+      "waste_type": "General waste",
+      "recurrence": {"frequency": "weekly", "interval": 2, "start_date": "2027-01-04"},
+      "dates": [],
+      "exceptions": []
+    }
+  ]
 }

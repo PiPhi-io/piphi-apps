@@ -3,11 +3,11 @@ from __future__ import annotations
 import os
 
 INTEGRATION_ID = "piphi-network-waste-collection"
-INTEGRATION_NAME = "Piphi Network Waste Collection"
-INTEGRATION_VERSION = "0.1.0"
+INTEGRATION_NAME = "PiPhi Network Waste Collection"
+INTEGRATION_VERSION = "0.2.0"
 PROJECT_KIND = "integration"
-PROJECT_PRESET = "cloud-polling-api"
-PROJECT_DOMAIN = "cloud-api"
+PROJECT_PRESET = "sensor-device"
+PROJECT_DOMAIN = "local-data"
 DEFAULT_PORT = 4205
 
 

@@ -1,66 +1,71 @@
-# Piphi Network Waste Collection
+# PiPhi Network Waste Collection
 
-Generated PiPhi integration runtime.
+Provider-independent, homeowner-maintained waste collection schedules.
 
-## Run locally
+## Scope
+
+One configuration can contain up to 32 stable collection streams. Each stream
+supports weekly, fortnightly or monthly recurrence, explicit one-off dates, and
+skip or reschedule exceptions. Dates are evaluated as all-day calendar entries
+in an IANA time zone. An exhausted schedule is marked stale and never receives
+a fabricated future date.
+
+This integration does **not** look up a municipality, scrape websites,
+synchronize a provider, or import a calendar. `source_status=manual` means only
+that validated local configuration was evaluated; it is not provider
+confirmation.
+
+## Configuration
+
+```json
+{
+  "id": "home",
+  "alias": "Home collections",
+  "schedule_timezone": "Europe/London",
+  "streams": [{
+    "id": "refuse",
+    "waste_type": "General waste",
+    "recurrence": {
+      "frequency": "weekly",
+      "interval": 2,
+      "start_date": "2027-01-04"
+    },
+    "dates": [],
+    "exceptions": [{
+      "date": "2027-12-27",
+      "action": "reschedule",
+      "replacement_date": "2027-12-28"
+    }]
+  }]
+}
+```
+
+Keep each stream `id` stable. Renaming `waste_type` does not change entity
+identity. Dates use `YYYY-MM-DD`; time zones use IANA database names.
+
+## Development
 
 ```bash
-pdm install -G dev
-pdm run uvicorn piphi_network_waste_collection.main:app --reload --port 4205
+pdm install -G dev --frozen-lockfile
 pdm run pytest
+pdm run ruff check src tests scripts
 pdm run python scripts/validate.py
+pdm run python scripts/check_release.py v0.2.0
 ```
 
-The runtime listens on port `4205` by default and exposes the common PiPhi runtime route contract:
+Tests use controlled clocks, frozen synthetic fixtures with provenance, failure
+injection, migration/restart scenarios, and property-based recurrence checks.
+These are project gates, not Home Assistant certification or PiPhi
+qualification claims.
 
-- `GET /health`
-- `GET /diagnostics`
-- `POST /discover`
-- `POST /config`
-- `POST /config/sync`
-- `POST /deconfigure`
-- `POST /deconfigure/{config_id}`
-- `GET /state`
-- `GET /contract`
-- `GET /entities`
-- `GET /events`
-- `POST /events/device/{config_id}/example`
-- `POST /telemetry/example`
-- `POST /telemetry/device/{config_id}/example`
-- `POST /command`
-
-## Capability coverage
-
-The first live widget is a manual next-pickup countdown. Configure a collection
-type, ISO date (`YYYY-MM-DD`), and optional IANA time zone. The runtime
-recalculates days remaining, shows today's pickup as zero, and stops reporting
-the schedule as live after that date passes. This is user-maintained data:
-no municipal provider is queried or implied to have confirmed the date.
-
-`capability-catalog.json` inventories the reviewed upstream state, events,
-conditions, and actions. Every entry is classified as implemented, planned, or
-excluded with its source, scope, and rationale. Contract tests enforce that
-only implemented entries appear in the manifest, entities, commands, and
-behavior contract.
-
-Provider-specific schedule syncing remains planned until source adapters,
-normalization, polling behavior, and executable tests exist. Provider-side
-schedule mutation and unsafe arbitrary fetch or template execution are outside
-this integration's boundary.
-
-## Manifest
-
-`manifest.json` is a starter manifest. Before publishing, update:
-
-- `image`
-- `version`
-- capabilities and commands
-- config fields and identity fields
-- entity metadata
-
-## Docker
+## Container
 
 ```bash
-docker build -t docker.io/piphinetwork/piphi-network-waste-collection:0.1.0 .
-docker run --rm -p 4205:4205 docker.io/piphinetwork/piphi-network-waste-collection:0.1.0
+docker build -t ghcr.io/piphi-io/piphi-network-waste-collection:0.2.0 .
+docker run --rm --read-only --tmpfs /tmp --tmpfs /app/data \
+  -e PIPHI_INTEGRATION_INTERNAL_TOKEN=change-me \
+  -p 4205:4205 ghcr.io/piphi-io/piphi-network-waste-collection:0.2.0
 ```
+
+Only `/health` is public. Other routes require
+`X-PiPhi-Integration-Token`; an unset production token fails closed.
