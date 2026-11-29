@@ -119,15 +119,19 @@
   "devices": [
     {
       "id": "piphi_network_waste_collection_device",
-      "name": "Piphi Network Waste Collection",
-      "description": "Automation metadata for Piphi Network Waste Collection.",
+      "name": "PiPhi Network Waste Collection",
+      "description": "Automation metadata for user-maintained collection schedules.",
       "deviceClass": "sensor_device",
       "entityType": "sensor",
       "capabilities": [
         "connected",
+        "source_status",
+        "schedule_stale",
         "next_collection_date",
         "next_collection_type",
         "days_until_collection",
+        "previous_collection_date",
+        "previous_collection_type",
         "refresh"
       ],
       "targeting": {
@@ -168,7 +172,7 @@
       },
       "ui": {
         "icon": "activity",
-        "category": "cloud-api"
+        "category": "local-data"
       },
       "triggers": [
         {

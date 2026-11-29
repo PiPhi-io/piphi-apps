@@ -46,8 +46,11 @@
       "status": 200,
       "body": {
         "id": "demo-device",
-        "host": "127.0.0.1",
-        "alias": "Demo Device"
+        "alias": "Fixture schedule",
+        "schedule_timezone": "UTC",
+        "streams": [
+          {"id": "refuse", "waste_type": "Refuse", "dates": ["2099-01-01"]}
+        ]
       },
       "required_any_keys": [
         [
@@ -80,7 +83,7 @@
         "contract_version": "automation.runtime.command.v1",
         "command": "refresh",
         "target": {
-          "device_id": "demo-device",
+          "device_id": "demo-device:refuse",
           "config_id": "demo-device"
         },
         "params": {},

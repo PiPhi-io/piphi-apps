@@ -1,103 +1,115 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import ValidationError
 
-from piphi_network_waste_collection import state
-from piphi_network_waste_collection.contract import CONFIG_SCHEMA
-from piphi_network_waste_collection.manual_schedule import resolve_manual_pickup
-from piphi_network_waste_collection.routes.discovery import discover
-from piphi_network_waste_collection.routes.entities import entities
-from piphi_network_waste_collection.schemas import DeviceConfig
+from piphi_network_waste_collection.manual_schedule import (
+    evaluate_schedule,
+    evaluate_stream,
+)
+from piphi_network_waste_collection.schemas import DeviceConfig, ScheduleStream
 
-ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 9, 19, 12, tzinfo=UTC)
+ROOT = Path(__file__).parents[1]
+FIXTURE = json.loads((ROOT / "tests/fixtures/manual-schedules.json").read_text())
 
 
-def test_manual_pickup_countdown_respects_timezone_and_today() -> None:
-    pickup = resolve_manual_pickup(
-        "2026-09-20", "Recycling", "America/Los_Angeles", now=NOW
+def stream(**updates) -> ScheduleStream:
+    payload = {"id": "refuse", "waste_type": "Refuse", "dates": ["2026-09-20"]}
+    payload.update(updates)
+    return ScheduleStream.model_validate(payload)
+
+
+def test_frozen_fixture_has_truthful_provenance_and_multiple_waste_types() -> None:
+    assert FIXTURE["provenance"]["frozen"] is True
+    assert "no municipality" in FIXTURE["provenance"]["source"]
+    streams = [ScheduleStream.model_validate(item) for item in FIXTURE["streams"]]
+    snapshots = evaluate_schedule(streams, FIXTURE["timezone"], now=datetime(2026, 12, 31, 12, tzinfo=UTC))
+    assert {item.waste_type for item in snapshots} == {"General waste", "Recycling", "Glass", "Garden"}
+
+
+@pytest.mark.parametrize(
+    ("frequency", "interval", "expected"),
+    [("weekly", 1, "2027-01-04"), ("weekly", 2, "2027-01-11"), ("monthly", 1, "2027-01-31")],
+)
+def test_recurrence_and_year_rollover(frequency: str, interval: int, expected: str) -> None:
+    start = "2026-12-28" if frequency == "weekly" else "2026-12-31"
+    item = stream(dates=[], recurrence={"frequency": frequency, "interval": interval, "start_date": start})
+    snapshot = evaluate_stream(item, "UTC", now=datetime(2027, 1, 1, tzinfo=UTC))
+    assert snapshot.next_collection_date == expected
+
+
+def test_monthly_schedule_never_fabricates_short_month_date() -> None:
+    item = stream(dates=[], recurrence={"frequency": "monthly", "start_date": "2026-01-31"})
+    assert evaluate_stream(item, "UTC", now=datetime(2026, 2, 1, tzinfo=UTC)).next_collection_date == "2026-03-31"
+
+
+def test_explicit_dates_skip_and_reschedule_are_applied() -> None:
+    item = stream(
+        dates=["2026-09-20", "2026-09-27", "2026-10-04"],
+        exceptions=[
+            {"date": "2026-09-20", "action": "skip"},
+            {"date": "2026-09-27", "action": "reschedule", "replacement_date": "2026-09-28"},
+        ],
     )
-    assert pickup.collection_type == "Recycling"
-    assert pickup.collection_date == "2026-09-20"
-    assert pickup.days_until_collection == 1
-    today = resolve_manual_pickup("2026-09-19", "Waste", now=NOW)
-    assert today.days_until_collection == 0
+    snapshot = evaluate_stream(item, "UTC", now=datetime(2026, 9, 20, 8, tzinfo=UTC))
+    assert snapshot.next_collection_date == "2026-09-28"
+    assert snapshot.days_until_collection == 8
 
 
-def test_invalid_or_expired_manual_dates_do_not_show_as_live() -> None:
-    for date, kind, zone in (
-        ("2026-09-18", "Waste", "UTC"),
-        ("20260920", "Waste", "UTC"),
-        ("2026-09-20", "", "UTC"),
-        ("2026-09-20", "Waste", "Not/A_Timezone"),
+def test_next_includes_local_today_and_previous_is_strictly_earlier_across_dst() -> None:
+    item = stream(dates=["2026-03-28", "2026-03-29", "2026-03-30"])
+    snapshot = evaluate_stream(item, "Europe/London", now=datetime(2026, 3, 29, 23, 30, tzinfo=UTC))
+    assert snapshot.previous_collection_date == "2026-03-29"
+    assert snapshot.next_collection_date == "2026-03-30"
+    assert snapshot.days_until_collection == 0
+
+
+def test_same_day_boundary_uses_configured_timezone() -> None:
+    item = stream(dates=["2026-09-19", "2026-09-20"])
+    before_midnight = evaluate_stream(item, "America/Los_Angeles", now=datetime(2026, 9, 20, 6, 59, tzinfo=UTC))
+    after_midnight = evaluate_stream(item, "America/Los_Angeles", now=datetime(2026, 9, 20, 7, 0, tzinfo=UTC))
+    assert before_midnight.next_collection_date == "2026-09-19"
+    assert after_midnight.previous_collection_date == "2026-09-19"
+    assert after_midnight.next_collection_date == "2026-09-20"
+
+
+def test_exhausted_explicit_schedule_is_stale_without_fabricated_next_date() -> None:
+    snapshot = evaluate_stream(stream(dates=["2026-01-01"]), "UTC", now=datetime(2026, 2, 1, tzinfo=UTC))
+    assert snapshot.previous_collection_date == "2026-01-01"
+    assert snapshot.next_collection_date is None
+    assert snapshot.days_until_collection is None
+    assert snapshot.schedule_stale is True
+
+
+def test_setup_validation_rejects_duplicates_bad_dates_timezones_and_empty_streams() -> None:
+    base = {"id": "home", "schedule_timezone": "UTC", "streams": [{"id": "waste", "waste_type": "Waste", "dates": ["2026-01-01"]}]}
+    DeviceConfig.model_validate(base)
+    for update in (
+        {"streams": base["streams"] * 2},
+        {"schedule_timezone": "Not/A_Zone"},
+        {"streams": [{"id": "waste", "waste_type": "Waste", "dates": ["2026-02-30"]}]},
+        {"streams": [{"id": "waste", "waste_type": "Waste"}]},
     ):
-        with pytest.raises(ValueError):
-            resolve_manual_pickup(date, kind, zone, now=NOW)
+        with pytest.raises((ValidationError, ValueError)):
+            DeviceConfig.model_validate({**base, **update})
 
 
-@pytest.mark.anyio
-async def test_runtime_publishes_user_supplied_date_not_provider_confirmation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    delivered: list[dict] = []
-    monkeypatch.setattr(
-        state, "schedule_telemetry_delivery", lambda **kwargs: delivered.append(kwargs)
-    )
-    config = DeviceConfig(
-        id="manual-collection-test",
-        next_collection_date="2099-01-01",
-        collection_type="Recycling",
-        api_key="ignored-secret",
-    )
-    entry = state.make_entry(config)
-    state.registry.set(entry["config_id"], entry)
-    try:
-        result = await state.refresh_entry(entry)
-        assert result["connected"] is True
-        assert result["next_collection_type"] == "Recycling"
-        assert result["days_until_collection"] > 0
-        assert delivered[0]["metrics"]["next_collection_date"] == "2099-01-01"
-        assert "ignored-secret" not in json.dumps(entry)
-    finally:
-        state.registry.remove(entry["config_id"])
-
-
-@pytest.mark.anyio
-async def test_missing_manual_date_fails_closed() -> None:
-    config = DeviceConfig(id="manual-missing-test")
-    entry = state.make_entry(config)
-    state.registry.set(entry["config_id"], entry)
-    try:
-        assert await state.refresh_entry(entry) == {
-            "connected": False,
-            "reason": "manual_schedule_unavailable",
-        }
-    finally:
-        state.registry.remove(entry["config_id"])
-
-
-@pytest.mark.anyio
-async def test_unconfigured_schedule_does_not_advertise_demo_device() -> None:
-    assert not (await discover()).devices
-    assert "demo-device" not in json.dumps(await entities())
-
-
-def test_setup_and_widget_only_expose_manual_schedule() -> None:
-    schema = CONFIG_SCHEMA["schema"]
-    assert schema["required"] == ["next_collection_date", "collection_type"]
-    assert not {"host", "api_key", "base_url"} & set(schema["properties"])
-    manifest = json.loads((ROOT / "manifest.json").read_text())
-    package = json.loads((ROOT / "experiences/next/package.source.json").read_text())
-    assert manifest["ui"]["experience_packages"][0]["registry_id"] == (
-        "io.piphi.waste-next-collection"
-    )
-    assert package["owning_integration_id"] == manifest["id"]
-    (widget,) = package["widgets"]
-    assert {slot["capability_requirements"][0] for slot in widget["binding_slots"]} == {
-        "days_until_collection",
-        "next_collection_type",
-    }
+@given(
+    start=st.dates(min_value=date(2000, 1, 1), max_value=date(2090, 12, 31)),
+    weeks=st.integers(min_value=0, max_value=500),
+    interval=st.integers(min_value=1, max_value=8),
+)
+def test_weekly_property_never_returns_non_occurrence(start: date, weeks: int, interval: int) -> None:
+    today = start + timedelta(weeks=weeks)
+    item = stream(dates=[], recurrence={"frequency": "weekly", "interval": interval, "start_date": start.isoformat()})
+    snapshot = evaluate_stream(item, "UTC", now=datetime.combine(today, datetime.min.time(), tzinfo=UTC))
+    assert snapshot.next_collection_date is not None
+    returned = date.fromisoformat(snapshot.next_collection_date)
+    assert returned >= today
+    assert (returned - start).days % (7 * interval) == 0

@@ -3,7 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from piphi_network_waste_collection.contract import COMMANDS, ENDPOINTS, REQUIRED_ENDPOINTS
+from piphi_network_waste_collection.contract import (
+    COMMANDS,
+    ENDPOINTS,
+    REQUIRED_ENDPOINTS,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 manifest = json.loads((ROOT / "manifest.json").read_text())
