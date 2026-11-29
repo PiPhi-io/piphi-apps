@@ -21,12 +21,13 @@ def create_app() -> FastAPI:
     ) -> Response:
         expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
         allow_unauthenticated = os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() == "true"
-        if request.url.path not in {"/health"} and not expected and not allow_unauthenticated:
+        public_paths = {"/health", "/ready"}
+        if request.url.path not in public_paths and not expected and not allow_unauthenticated:
             return JSONResponse(
                 status_code=503,
                 content={"detail": "runtime authentication is not configured"},
             )
-        if request.url.path not in {"/health"} and expected:
+        if request.url.path not in public_paths and expected:
             provided = request.headers.get("X-PiPhi-Integration-Token", "")
             if not hmac.compare_digest(provided, expected):
                 return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})

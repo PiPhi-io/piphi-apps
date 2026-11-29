@@ -160,8 +160,10 @@ async def test_discovery_success_and_failure(monkeypatch) -> None:
 async def test_lifecycle_restores_and_stops_sessions(monkeypatch) -> None:
     restore = AsyncMock()
     stop_all = AsyncMock()
+    rehydrate = AsyncMock()
     monkeypatch.setattr(manager, "restore", restore)
     monkeypatch.setattr(manager, "stop_all", stop_all)
+    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", rehydrate)
 
     @asynccontextmanager
     async def fake_runtime_lifespan(_runtime, *, on_startup):
@@ -171,7 +173,36 @@ async def test_lifecycle_restores_and_stops_sessions(monkeypatch) -> None:
     monkeypatch.setattr(lifecycle, "runtime_lifespan", fake_runtime_lifespan)
     async with lifecycle.lifespan(FastAPI()):
         restore.assert_awaited_once()
+        rehydrate.assert_awaited_once()
     stop_all.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_startup_applies_core_snapshot_after_local_restore(
+    fake_knx, monkeypatch
+) -> None:
+    manager.persistence_path.write_text(
+        '{"schema_version":1,"configs":[]}', encoding="utf-8"
+    )
+
+    async def fake_rehydrate(**kwargs):
+        from piphi_runtime_kit_python import RuntimeConfigSnapshot
+
+        snapshot = RuntimeConfigSnapshot.model_validate(
+            {
+                "container_id": "core-container",
+                "generation": 7,
+                "configs": [CONFIG],
+            }
+        )
+        await kwargs["apply_snapshot"](snapshot)
+
+    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", fake_rehydrate)
+    await lifecycle.startup_sync(SimpleNamespace(), SimpleNamespace())
+    assert set(manager.sessions) == {"office"}
+    assert manager.startup_complete is True
+    assert manager.persistence_path.exists()
+    await manager.stop_staleness_monitor()
 
 
 @pytest.mark.anyio

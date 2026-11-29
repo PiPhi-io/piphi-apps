@@ -4,6 +4,7 @@ from typing import Any
 
 ENDPOINTS = {
     "health": "/health",
+    "readiness": "/ready",
     "diagnostics": "/diagnostics",
     "discover": "/discover",
     "entities": "/entities",
@@ -59,6 +60,10 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "enum": ["automatic", "tunneling_udp", "tunneling_tcp"],
                 "default": "tunneling_udp",
             },
+            "local_ip": {
+                "type": "string",
+                "title": "Local private or link-local bind address",
+            },
             "allow_writes": {
                 "type": "boolean",
                 "title": "Enable writes to explicitly writable datapoints",
@@ -70,6 +75,34 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "default": 10,
                 "minimum": 1,
                 "maximum": 60,
+            },
+            "reconnect_backoff_seconds": {
+                "type": "integer",
+                "title": "Reconnect backoff seconds",
+                "default": 3,
+                "minimum": 1,
+                "maximum": 60,
+            },
+            "queue_size": {
+                "type": "integer",
+                "title": "Maximum queued telegrams",
+                "default": 64,
+                "minimum": 1,
+                "maximum": 512,
+            },
+            "connect_timeout_seconds": {
+                "type": "number",
+                "title": "Connection timeout seconds",
+                "default": 10,
+                "minimum": 1,
+                "maximum": 60,
+            },
+            "command_timeout_seconds": {
+                "type": "number",
+                "title": "Command timeout seconds",
+                "default": 5,
+                "minimum": 1,
+                "maximum": 30,
             },
             "datapoints": {
                 "type": "array",
@@ -90,6 +123,12 @@ CONFIG_SCHEMA: dict[str, Any] = {
                         "command_address": {"type": "string", "title": "Command group address"},
                         "writable": {"type": "boolean", "default": False},
                         "read_on_init": {"type": "boolean", "default": True},
+                        "stale_after_seconds": {
+                            "type": "integer",
+                            "default": 3600,
+                            "minimum": 30,
+                            "maximum": 86400,
+                        },
                     },
                 },
             },

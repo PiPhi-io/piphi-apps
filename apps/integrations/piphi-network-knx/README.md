@@ -2,7 +2,7 @@
 
 A monitoring-first KNX/IP integration built on the pinned `xknx==4.1.1` protocol stack.
 
-Version 0.2.4 deliberately supports a smaller surface than Home Assistant KNX, but applies production safety and lifecycle rules to that surface. It owns one exclusive KNX/IP tunnel per configuration, exposes only explicitly reviewed group addresses, and never accepts a caller-supplied address or raw telegram.
+Version 0.2.5 deliberately supports a smaller surface than Home Assistant KNX, but applies production safety and lifecycle rules to that surface. It owns one exclusive KNX/IP tunnel per configuration, exposes only explicitly reviewed group addresses, and never accepts a caller-supplied address or raw telegram.
 
 ## Supported
 
@@ -16,9 +16,12 @@ Version 0.2.4 deliberately supports a smaller surface than Home Assistant KNX, b
 - Typed reads and opt-in writes with explicit per-datapoint allowlisting
 - Bounded xknx rate, bounded outgoing queue, write timeout with unknown-outcome reporting, and no automatic write retry
 - Atomic reconfiguration, duplicate endpoint rejection, orderly shutdown, and durable configuration replay
-- Runtime-token authentication for every operational endpoint; only `/health` is public
+- Standalone persistence followed by authoritative PiPhi Core snapshot rehydration on restart
+- Private/link-local unicast tunnel trust boundaries; public, loopback, unspecified, reserved, and multicast endpoints are rejected
+- Stable topology-redacted entity identities derived from configuration, group address, and DPT
+- Runtime-token authentication for every operational endpoint; only `/health` and `/ready` are public
 
-## Intentionally unsupported in 0.2.4
+## Intentionally unsupported in 0.2.5
 
 - KNX IP Secure, KNX Data Secure, routing, or secure routing
 - ETS `.knxproj` or `.knxkeys` import
@@ -75,7 +78,7 @@ Use a dedicated tunnel endpoint. Verify every group address, DPT, and read/write
 
 ## Operations
 
-PiPhi Core must inject `PIPHI_INTEGRATION_INTERNAL_TOKEN`. Without it, operational routes fail closed with 503. `PIPHI_ALLOW_UNAUTHENTICATED=true` exists only for isolated tests and local development.
+PiPhi Core must inject `PIPHI_INTEGRATION_INTERNAL_TOKEN`. Without it, operational routes fail closed with 503. `PIPHI_ALLOW_UNAUTHENTICATED=true` exists only for isolated tests and local development. `/health` reports process liveness and `/ready` reports completion of restart rehydration without exposing configuration or topology.
 
 Persistent state is stored under `/app/data`, mounted from `/var/lib/piphi/knx`. Back up this directory before replacement. Removal stops the tunnel and removes the persisted config.
 
@@ -98,6 +101,6 @@ pdm run python scripts/validate.py
 docker build -t piphi-network-knx:test .
 ```
 
-The test suite covers strict config validation, DPT codecs and bounds, adapter lifecycle, discovery normalization, initialization reads, feedback, allowlisted writes, unknown outcomes, authentication, persistence, and contract/catalog synchronization. Physical gateway qualification remains separately tracked; this package does not claim KNX product certification.
+The test suite covers strict config and endpoint-trust validation, frozen xknx-provenance fixtures, property-tested DPT codecs, network-disabled tunnel sequence/session fakes, adapter lifecycle, discovery normalization, initialization reads, feedback, allowlisted writes, unknown outcomes, authentication, persistence, Core restart restoration, concurrency/backpressure, and contract/catalog synchronization. Physical gateway qualification remains separately tracked; this package does not claim KNX product certification.
 
 An opt-in [virtual qualification](docs/virtual-qualification.md) connects the production client through a pinned `knxd` dummy bus over UDP and TCP. It verifies real KNXnet/IP transport and feedback behavior without changing the honest physical-hardware boundary. Community or lab testers can report reproducible physical evidence using the [hardware qualification template](docs/hardware-qualification-template.md).

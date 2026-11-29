@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-knx",
   "name": "KNX",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Connect a KNX/IP tunnel and expose explicitly reviewed, typed datapoints.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -17,7 +17,7 @@
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-knx:0.2.4",
+  "image": "ghcr.io/piphi-io/piphi-network-knx:0.2.5",
   "platforms": [
     "linux"
   ],
@@ -25,7 +25,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-knx:0.2.4",
+        "image": "ghcr.io/piphi-io/piphi-network-knx:0.2.5",
         "ports": [
           {
             "container": 4223,
@@ -64,6 +64,7 @@
     ],
     "endpoints": {
       "health": "/health",
+      "readiness": "/ready",
       "diagnostics": "/diagnostics",
       "discover": "/discover",
       "entities": "/entities",
@@ -88,6 +89,7 @@
       "local_ip",
       "rate_limit",
       "queue_size",
+      "reconnect_backoff_seconds",
       "connect_timeout_seconds",
       "command_timeout_seconds",
       "allow_writes",

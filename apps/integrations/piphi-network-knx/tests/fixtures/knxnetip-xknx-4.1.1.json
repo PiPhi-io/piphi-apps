@@ -1,0 +1,31 @@
+{
+  "provenance": {
+    "upstream": "XKNX/xknx",
+    "version": "4.1.1",
+    "commit": "e3d8212777160af85ea2ecb4e5b9c01d7e600b03",
+    "surfaces": [
+      "xknx.knxip.KNXIPFrame",
+      "xknx.knxip.TunnellingRequest",
+      "xknx.io.data_connection.IncomingSequenceCounter",
+      "xknx.dpt.dpt_1.DPTSwitch",
+      "xknx.dpt.dpt_5.DPTScaling",
+      "xknx.dpt.dpt_9.DPTTemperature"
+    ],
+    "method": "Serialized once with the pinned upstream classes and frozen for regression use; no network capture or physical-device claim."
+  },
+  "tunnel_frames": [
+    {"sequence": 0, "channel": 7, "raw_cemi_hex": "2900bc", "frame_hex": "06100420000d040700002900bc"},
+    {"sequence": 1, "channel": 7, "raw_cemi_hex": "2900bc", "frame_hex": "06100420000d040701002900bc"},
+    {"sequence": 255, "channel": 7, "raw_cemi_hex": "2900bc", "frame_hex": "06100420000d0407ff002900bc"}
+  ],
+  "dpt_vectors": [
+    {"dpt": "1.001", "value": false, "payload": false},
+    {"dpt": "1.001", "value": true, "payload": true},
+    {"dpt": "5.001", "value": 0, "payload_hex": "00"},
+    {"dpt": "5.001", "value": 50, "payload_hex": "80"},
+    {"dpt": "5.001", "value": 100, "payload_hex": "ff"},
+    {"dpt": "9.001", "value": -20, "payload_hex": "8030"},
+    {"dpt": "9.001", "value": 21.5, "payload_hex": "0c33"},
+    {"dpt": "9.001", "value": 100, "payload_hex": "1ce2"}
+  ]
+}

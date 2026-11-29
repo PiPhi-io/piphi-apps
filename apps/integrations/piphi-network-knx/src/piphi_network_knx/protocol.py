@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import math
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -16,10 +18,18 @@ from xknx.io import ConnectionConfig, ConnectionType, GatewayScanner
 from xknx.telegram import GroupAddress, Telegram
 from xknx.telegram.apci import GroupValueRead, GroupValueResponse, GroupValueWrite
 
-from .schemas import DatapointConfig, DeviceConfig, DptType, TransportMode
+from .schemas import (
+    DatapointConfig,
+    DeviceConfig,
+    DptType,
+    TransportMode,
+    is_trusted_local_unicast,
+)
 
 ValueCallback = Callable[[str, Any], None]
 ConnectionCallback = Callable[[bool], None]
+MonotonicClock = Callable[[], float]
+Sleep = Callable[[float], Awaitable[None]]
 
 
 class KnxNotSentError(RuntimeError):
@@ -64,9 +74,11 @@ def encode_value(dpt: DptType, value: Any) -> DPTArray | DPTBinary:
         isinstance(value, bool) or not isinstance(value, (int, float))
     ):
         raise ValueError(f"DPT {dpt} requires a number")
+    if dpt in {DptType.SCALING, DptType.TEMPERATURE} and not math.isfinite(float(value)):
+        raise ValueError(f"DPT {dpt} requires a finite number")
     if dpt == DptType.SCALING and not 0 <= float(value) <= 100:
         raise ValueError("DPT 5.001 must be between 0 and 100")
-    if dpt == DptType.TEMPERATURE and not -273 <= float(value) <= 670760:
+    if dpt == DptType.TEMPERATURE and not -273 <= float(value) <= 670433.28:
         raise ValueError("DPT 9.001 temperature is outside the supported range")
     return _DPT_CLASSES[dpt].to_knx(value)
 
@@ -86,10 +98,15 @@ class XknxClient:
         config: DeviceConfig,
         on_value: ValueCallback,
         on_connection: ConnectionCallback,
+        *,
+        monotonic: MonotonicClock = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
     ) -> None:
         self._config = config
         self._on_value = on_value
         self._on_connection = on_connection
+        self._monotonic = monotonic
+        self._sleep = sleep
         self._datapoints = {item.state_address: item for item in config.datapoints}
         connection_type = {
             TransportMode.AUTOMATIC: ConnectionType.AUTOMATIC,
@@ -103,6 +120,7 @@ class XknxClient:
                 gateway_port=config.port,
                 local_ip=config.local_ip,
                 auto_reconnect=True,
+                auto_reconnect_wait=config.reconnect_backoff_seconds,
             ),
             # Outgoing telegrams use the bounded adapter queue below. Rate limiting
             # is applied there so xknx's unbounded outgoing queues are never used.
@@ -174,13 +192,13 @@ class XknxClient:
                 if operation.completed.cancelled():
                     continue
                 minimum_interval = 1 / self._config.rate_limit
-                delay = minimum_interval - (time.monotonic() - self._last_send_started_at)
+                delay = minimum_interval - (self._monotonic() - self._last_send_started_at)
                 if delay > 0:
-                    await asyncio.sleep(delay)
+                    await self._sleep(delay)
                 if operation.completed.cancelled():
                     continue
                 operation.started = True
-                self._last_send_started_at = time.monotonic()
+                self._last_send_started_at = self._monotonic()
                 await self._xknx.telegram_queue.process_telegram_outgoing(operation.telegram)
                 if not operation.completed.done():
                     operation.completed.set_result(None)
@@ -206,10 +224,17 @@ class XknxClient:
 
 
 async def discover_gateways(local_ip: str | None = None) -> list[dict[str, Any]]:
+    if local_ip is not None:
+        local_address = ipaddress.ip_address(local_ip)
+        if not is_trusted_local_unicast(local_address):
+            raise ValueError("local_ip must be a private or link-local unicast address")
     xknx = XKNX()
     scanner = GatewayScanner(xknx, local_ip=local_ip, timeout_in_seconds=3.0)
     gateways: list[dict[str, Any]] = []
     async for gateway in scanner.async_scan():
+        gateway_address = ipaddress.ip_address(str(gateway.ip_addr))
+        if not is_trusted_local_unicast(gateway_address):
+            continue
         gateways.append(
             {
                 "id": f"knx-ip-{gateway.serial_number}",

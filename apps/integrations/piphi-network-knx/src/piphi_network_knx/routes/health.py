@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response, status
 
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
 from ..settings import PROJECT_KIND
@@ -14,6 +14,16 @@ router = APIRouter(tags=["health"])
 @router.get("/health")
 async def health() -> Any:
     return starter.health_response(metadata={"scope": "liveness"})
+
+
+@router.get("/ready")
+async def readiness(response: Response) -> Any:
+    if not manager.startup_complete:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return {
+        "status": "ready" if manager.startup_complete else "starting",
+        "metadata": {"scope": "readiness"},
+    }
 
 
 @router.get("/diagnostics")
