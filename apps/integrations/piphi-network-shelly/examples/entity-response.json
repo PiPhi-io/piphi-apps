@@ -1,0 +1,16 @@
+{
+  "entities": [{
+    "id": "shelly-aabbccddeeff:switch:0",
+    "name": "Utility room switch:0",
+    "config_id": "utility-room-shelly",
+    "device_id": "shelly-aabbccddeeff",
+    "entity_type": "switch",
+    "component": "switch:0",
+    "capabilities": ["connected", "available", "refresh", "on", "power_w", "voltage_v", "current_a", "energy_wh", "temperature_c", "set_switch"],
+    "available_commands": [
+      {"id": "refresh", "label": "Refresh", "kind": "action"},
+      {"id": "set_switch", "label": "Set switch", "kind": "action"}
+    ],
+    "dashboard": {"allowed_widgets": ["tile", "stat", "button"], "default_widget": "tile"}
+  }]
+}

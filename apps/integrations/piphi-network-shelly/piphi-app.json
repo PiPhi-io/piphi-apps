@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "$schema": "../../../contracts/piphi-app.schema.json",
+  "slug": "piphi-network-shelly",
+  "source": {"imported_from": "https://github.com/PiPhi-io/piphi-apps"},
+  "languages": ["python"],
+  "toolchains": {"python": "3.12"},
+  "ci": {
+    "enforcement": "full",
+    "commands": [
+      "pdm install --check",
+      "pdm run ruff check src tests",
+      "pdm run pytest --cov=piphi_network_shelly --cov-fail-under=80",
+      "pdm run python scripts/validate.py"
+    ],
+    "build_container": true
+  },
+  "packages": [{
+    "id": "piphi-network-shelly", "type": "integration", "version": "0.1.0",
+    "manifest": "manifest.json",
+    "release": {"tag": "apps/{package_id}/v{version}", "commands": []},
+    "artifact": {"kind": "oci", "context": ".", "dockerfile": "Dockerfile", "platforms": ["linux/amd64", "linux/arm64"]},
+    "publishing": {"mode": "piphi_managed", "environment": "release-ghcr-io", "primary": {"registry": "ghcr.io", "repository": "piphi-io/piphi-network-shelly"}, "mirrors": []}
+  }]
+}

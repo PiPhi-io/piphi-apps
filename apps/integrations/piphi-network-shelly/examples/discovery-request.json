@@ -1,0 +1,7 @@
+{
+  "inputs": {
+    "host": "shelly2pmg3-aabbccddeeff.local",
+    "port": 80,
+    "alias": "Utility room"
+  }
+}

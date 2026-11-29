@@ -1,0 +1,10 @@
+{
+  "id": "utility-room-shelly",
+  "host": "shelly2pmg3-aabbccddeeff.local",
+  "port": 80,
+  "scheme": "http",
+  "alias": "Utility room",
+  "allowed_switches": [0],
+  "reconcile_interval_seconds": 60,
+  "stale_after_seconds": 180
+}
