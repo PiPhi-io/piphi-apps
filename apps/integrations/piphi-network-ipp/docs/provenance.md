@@ -25,3 +25,7 @@ It was preceded by the same command with `--dry-run --print-tree`. No nested wor
 - IPP/2.0 Fourth Edition PDF SHA-256: `2fbe4e474f4391b2997a2f66c1f3783ce456dd2028696217d683479047acc04c`
 
 HA patterns adapted for PiPhi include fixtures, config/discovery flow, UUID identity, optional entity creation, availability, malformed response classification, diagnostics, reconfigure, and unload. HA framework internals were not copied.
+
+The anonymized raw response fixtures under `tests/fixtures/ipp/` are adapted from
+the pinned Home Assistant IPP fixture shape or are synthetic edge cases. They are
+parsed by `aioipp` rather than treated as pre-normalized PiPhi state.

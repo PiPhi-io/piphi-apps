@@ -1,4 +1,5 @@
 from __future__ import annotations
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -7,12 +8,13 @@ from piphi_network_ipp import state
 from piphi_network_ipp.main import app
 from piphi_network_ipp.schemas import DeviceConfig
 
-from .helpers import FakeClient, snapshot
+from .helpers import FakeClient, ipp_fixture
 
 
 @pytest.mark.anyio
 async def test_config_entities_state_refresh_and_unload(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = FakeClient([snapshot(), snapshot(state="printing")])
+    initial = ipp_fixture("full.json")
+    fake = FakeClient([initial, replace(initial, state="printing")])
     monkeypatch.setattr(state, "client_factory", lambda _config: fake)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:

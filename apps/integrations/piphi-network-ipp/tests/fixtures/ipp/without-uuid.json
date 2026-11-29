@@ -1,0 +1,13 @@
+{
+  "printer-state": "idle",
+  "printer-name": "Test Printer Without UUID",
+  "printer-make-and-model": "Test HA-1000 Series",
+  "printer-device-id": "MFG:TEST;MDL:HA-1000 Series;SN:555534593035345555;",
+  "printer-uri-supported": ["ipp://192.168.1.31:631/ipp/print"],
+  "marker-names": ["Black ink"],
+  "marker-types": ["ink-cartridge"],
+  "marker-colors": ["#000000"],
+  "marker-levels": [58],
+  "marker-low-levels": [10],
+  "marker-high-levels": [100]
+}

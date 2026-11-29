@@ -3,7 +3,6 @@ from __future__ import annotations
 from aiohttp import web
 import pytest
 from pyipp import IPPParseError
-from pyipp import IPPParseError
 
 from piphi_network_ipp.client import IPPPrinterClient
 from piphi_network_ipp.schemas import DeviceConfig

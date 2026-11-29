@@ -5,19 +5,28 @@ import struct
 from pathlib import Path
 from typing import Any
 
+from pyipp import Printer
 from pyipp.enums import IppTag
 from pyipp.serializer import construct_attribute
 
-from piphi_network_ipp.client import PrinterSnapshot
+from piphi_network_ipp.client import PrinterSnapshot, normalize_printer
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def snapshot(**updates: Any) -> PrinterSnapshot:
-    payload = json.loads((Path(__file__).parent / "fixtures" / "printer.json").read_text())
+    payload = json.loads((FIXTURES / "printer.json").read_text())
     payload.update(updates)
     payload["reasons"] = tuple(payload["reasons"])
     payload["markers"] = tuple(payload["markers"])
     payload["supported_counters"] = tuple(payload["supported_counters"])
     return PrinterSnapshot(**payload)
+
+
+def ipp_fixture(name: str) -> PrinterSnapshot:
+    """Parse an anonymized Get-Printer-Attributes fixture through aioipp."""
+    payload = json.loads((FIXTURES / "ipp" / name).read_text())
+    return normalize_printer(Printer.from_dict(payload))
 
 
 TAGS = {

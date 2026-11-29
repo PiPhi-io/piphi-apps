@@ -41,6 +41,13 @@ def normalize_printer(printer: Printer) -> PrinterSnapshot:
         "monochrome_impressions_completed": printer.counters.impressions_completed_col.get("monochrome"),
         "color_impressions_completed": printer.counters.impressions_completed_col.get("full-color"),
     }
+    supported_counters = list(printer.counters.supported)
+    for source, capability in (
+        ("monochrome", "monochrome_impressions_completed"),
+        ("full-color", "color_impressions_completed"),
+    ):
+        if source in printer.counters.impressions_completed_col:
+            supported_counters.append(capability)
     markers = tuple(
         {
             "id": marker.marker_id,
@@ -58,7 +65,8 @@ def normalize_printer(printer: Printer) -> PrinterSnapshot:
         manufacturer=printer.info.manufacturer, model=printer.info.model,
         firmware=printer.info.version, state=str(printer.state.printer_state),
         reasons=normalized_reasons, message=printer.state.message,
-        markers=markers, counters=counters, supported_counters=printer.counters.supported,
+        markers=markers, counters=counters,
+        supported_counters=tuple(dict.fromkeys(supported_counters)),
     )
 
 

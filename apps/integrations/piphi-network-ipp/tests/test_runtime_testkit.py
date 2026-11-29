@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ from piphi_runtime_testkit_python import MockCoreServer, assert_entities_respons
 from piphi_network_ipp import state
 from piphi_network_ipp.main import app
 
-from .helpers import FakeClient, snapshot
+from .helpers import FakeClient, ipp_fixture
 
 ORIGINAL_SCHEDULE_TELEMETRY = state._schedule_telemetry
 
@@ -31,7 +32,8 @@ async def test_testkit_config_entities_telemetry_event_and_command(monkeypatch: 
     old_event_url = state.events.core_base_url
     state.telemetry.core_base_url = core.base_url
     state.events.core_base_url = core.base_url
-    fake = FakeClient([snapshot(), snapshot(state="printing")])
+    initial = ipp_fixture("full.json")
+    fake = FakeClient([initial, replace(initial, state="printing")])
     monkeypatch.setattr(state, "client_factory", lambda _config: fake)
     monkeypatch.setattr(state, "_schedule_telemetry", ORIGINAL_SCHEDULE_TELEMETRY)
 
