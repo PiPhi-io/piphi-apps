@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "id": "piphi-software-readiness-v1",
+  "title": "PiPhi software readiness rubric",
+  "total_points": 100,
+  "score_model": "binary-per-criterion",
+  "qualification_boundary": "Software readiness is not physical-device, RF, field, vendor-account, or live-service qualification.",
+  "categories": [
+    {
+      "id": "contract_capability",
+      "title": "Contract and capability",
+      "points": 20,
+      "criteria": [
+        {"id": "capability_inventory", "points": 5, "requirement": "A machine-readable catalog accounts for implemented, planned, and excluded scope."},
+        {"id": "stable_identity", "points": 5, "requirement": "Stable identity and normalized state schemas are explicit and executable."},
+        {"id": "contract_alignment", "points": 5, "requirement": "Manifest, runtime endpoints, entities, capabilities, commands, and tests agree."},
+        {"id": "truthful_scope", "points": 5, "requirement": "Unsupported and unsafe surfaces are excluded without overclaiming compatibility or qualification."}
+      ]
+    },
+    {
+      "id": "lifecycle_recovery",
+      "title": "Lifecycle and recovery",
+      "points": 20,
+      "criteria": [
+        {"id": "transactional_configuration", "points": 4, "requirement": "Configuration and reconfiguration are validated before atomic replacement and rollback safely."},
+        {"id": "restart_persistence", "points": 4, "requirement": "Restart restoration, corrupt-state recovery, and persistence permissions are tested."},
+        {"id": "failure_recovery_freshness", "points": 4, "requirement": "Sequential failure, stale/last-good, and recovery semantics are deterministic."},
+        {"id": "concurrency_shutdown", "points": 4, "requirement": "Shutdown, removal, refresh, and reconfiguration races cannot resurrect or corrupt state."},
+        {"id": "background_task_isolation", "points": 4, "requirement": "Unexpected per-target and loop/task failures are isolated and reflected in availability/freshness."}
+      ]
+    },
+    {
+      "id": "security_privacy",
+      "title": "Security and privacy",
+      "points": 15,
+      "criteria": [
+        {"id": "runtime_auth", "points": 3, "requirement": "Runtime routes fail closed and authentication behavior is tested."},
+        {"id": "network_target_policy", "points": 4, "requirement": "SSRF policy and connection-time DNS/IP pinning prevent rebinding."},
+        {"id": "transport_secrets", "points": 3, "requirement": "TLS verification and secret handling are fail-closed and bounded."},
+        {"id": "redaction_privacy", "points": 3, "requirement": "Diagnostics, logs, state, events, and telemetry are recursively redacted and privacy-documented."},
+        {"id": "least_privilege", "points": 2, "requirement": "The runtime is non-root, capability-dropped, read-only, and narrowly writable."}
+      ]
+    },
+    {
+      "id": "test_architecture",
+      "title": "Test architecture",
+      "points": 15,
+      "criteria": [
+        {"id": "protocol_fixtures", "points": 3, "requirement": "Representative raw protocol fixtures exercise normalization and optional capability negotiation."},
+        {"id": "failure_transitions", "points": 3, "requirement": "Typed failures and sequential transitions are covered without physical dependencies."},
+        {"id": "public_seams", "points": 3, "requirement": "Runtime HTTP and TestKit tests exercise public seams and transport coverage."},
+        {"id": "race_restart", "points": 3, "requirement": "Race, restart, corruption, and task-death behavior has deterministic tests."},
+        {"id": "coverage_reproducibility", "points": 3, "requirement": "Locked dependencies and a coverage threshold provide supporting, not substitutive, evidence."}
+      ]
+    },
+    {
+      "id": "runtime_supply_chain",
+      "title": "Runtime and supply chain",
+      "points": 15,
+      "criteria": [
+        {"id": "version_consistency", "points": 3, "requirement": "Package, manifest, image, runtime, and release versions agree."},
+        {"id": "container_hardening", "points": 3, "requirement": "Container build and runtime restrictions are validated."},
+        {"id": "immutable_multiarch", "points": 3, "requirement": "The exact released digest contains all declared architectures."},
+        {"id": "sbom_provenance", "points": 3, "requirement": "The exact release has verifiable SBOM, provenance, and source revision evidence."},
+        {"id": "released_cli_gates", "points": 3, "requirement": "The required released CLI passes validate, inspect, publish-check, registry prepare, verify, and submit without fallback."}
+      ]
+    },
+    {
+      "id": "operational_evidence",
+      "title": "Operational evidence",
+      "points": 15,
+      "criteria": [
+        {"id": "diagnostics", "points": 3, "requirement": "Structured redacted diagnostics expose actionable lifecycle state."},
+        {"id": "exact_image_smoke", "points": 4, "requirement": "The immutable released image passes restart, read-only filesystem, and runtime-auth smoke checks."},
+        {"id": "release_record", "points": 3, "requirement": "Package-local evidence records exact artifact digest, manifests, checksums, and release URL."},
+        {"id": "registry_review", "points": 3, "requirement": "A reviewed registry change pins the digest and passes post-merge CI without governance promotion."},
+        {"id": "qualification_boundary", "points": 2, "requirement": "Software evidence explicitly disclaims physical/live qualification and preserves unverified governance."}
+      ]
+    }
+  ]
+}

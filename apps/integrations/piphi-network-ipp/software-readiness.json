@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "rubric_id": "piphi-software-readiness-v1",
+  "rubric_path": "docs/software-readiness-rubric.json",
+  "package_id": "piphi-network-ipp",
+  "package_version": "0.1.1",
+  "assessment_date": "2026-11-29",
+  "assessor": "PiPhi IPP rubric lead",
+  "claimed_score": 84,
+  "criteria": [
+    {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-catalog.json", "tests/test_contract.py::test_catalog_manifest_runtime_and_governance_agree"]},
+    {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_ipp/client.py", "tests/test_fixture_matrix.py::test_fixture_without_uuid_is_rejected_without_creating_runtime_state"]},
+    {"id": "contract_alignment", "status": "awarded", "points": 5, "evidence": ["manifest.json", "tests/test_contract.py"]},
+    {"id": "truthful_scope", "status": "awarded", "points": 5, "evidence": ["README.md", "capability-catalog.json"]},
+
+    {"id": "transactional_configuration", "status": "awarded", "points": 4, "evidence": ["tests/test_state.py::test_transactional_reconfigure_preserves_old_session_and_uuid", "tests/test_state.py::test_failed_persistence_rolls_back_reconfigure"]},
+    {"id": "restart_persistence", "status": "awarded", "points": 4, "evidence": ["tests/test_state.py::test_restart_restores_private_config_and_stale_last_good", "tests/test_state.py::test_corrupt_persistence_is_quarantined_and_startup_recovers"]},
+    {"id": "failure_recovery_freshness", "status": "awarded", "points": 4, "evidence": ["tests/test_state.py::test_stale_recovery_and_controlled_clock", "tests/test_fixture_matrix.py::test_update_error_matrix_preserves_last_good_fixture_state"]},
+    {"id": "concurrency_shutdown", "status": "awarded", "points": 4, "evidence": ["tests/test_state.py::test_reconfigure_waits_for_inflight_refresh_before_closing_client", "tests/test_state.py::test_shutdown_waits_for_inflight_refresh_and_detaches_client"]},
+    {"id": "background_task_isolation", "status": "awarded", "points": 4, "evidence": ["tests/test_state.py::test_poll_cycle_isolates_one_printers_unexpected_failure", "tests/test_state.py::test_poll_loop_isolates_refresh_implementation_exception", "tests/test_state.py::test_poll_task_death_marks_last_good_state_stale"]},
+
+    {"id": "runtime_auth", "status": "awarded", "points": 3, "evidence": ["tests/test_conformance.py::test_auth_fails_closed_except_health"]},
+    {"id": "network_target_policy", "status": "awarded", "points": 4, "evidence": ["tests/test_security.py::test_ssrf_policy_rejects_public_link_local_loopback_and_mixed_dns", "tests/test_client.py::test_connection_resolver_pins_initial_private_addresses_against_rebinding"]},
+    {"id": "transport_secrets", "status": "awarded", "points": 3, "evidence": ["tests/test_security.py::test_ipps_policy_has_no_insecure_fallback", "src/piphi_network_ipp/schemas.py"]},
+    {"id": "redaction_privacy", "status": "awarded", "points": 3, "evidence": ["docs/privacy.md", "tests/test_security.py::test_recursive_redaction_never_retains_secret", "tests/test_fixture_matrix.py::test_diagnostics_snapshot_is_structured_and_contains_no_credentials"]},
+    {"id": "least_privilege", "status": "awarded", "points": 2, "evidence": ["Dockerfile", "manifest.json"]},
+
+    {"id": "protocol_fixtures", "status": "awarded", "points": 3, "evidence": ["tests/fixtures/ipp", "tests/test_fixture_matrix.py"]},
+    {"id": "failure_transitions", "status": "awarded", "points": 3, "evidence": ["tests/test_fixture_matrix.py::test_update_error_matrix_preserves_last_good_fixture_state", "tests/test_state.py::test_stale_recovery_and_controlled_clock"]},
+    {"id": "public_seams", "status": "awarded", "points": 3, "evidence": ["tests/test_runtime_testkit.py", "tests/test_conformance.py", "tests/test_client.py::test_deterministic_fake_ipp_server_get_printer_attributes"]},
+    {"id": "race_restart", "status": "awarded", "points": 3, "evidence": ["tests/test_state.py::test_reconfigure_waits_for_inflight_refresh_before_closing_client", "tests/test_state.py::test_corrupt_persistence_is_quarantined_and_startup_recovers"]},
+    {"id": "coverage_reproducibility", "status": "awarded", "points": 3, "evidence": ["pyproject.toml", "pdm.lock", "pdm run pytest"]},
+
+    {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_ipp/settings.py", "Dockerfile"]},
+    {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/smoke_exact_image.py"]},
+    {"id": "immutable_multiarch", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "0.1.1 is not published yet."},
+    {"id": "sbom_provenance", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "0.1.1 is not published yet."},
+    {"id": "released_cli_gates", "status": "not_awarded", "points": 0, "evidence": ["npx --yes @piphi-network/cli@0.6.1 validate -C .", "npx --yes @piphi-network/cli@0.6.1 inspect -C .", "npx --yes @piphi-network/cli@0.6.1 publish-check -C .", "npx --yes @piphi-network/cli@0.6.1 registry prepare", "npx --yes @piphi-network/cli@0.6.1 registry verify"], "limitation": "Registry submit is intentionally deferred until the immutable 0.1.1 digest exists."},
+
+    {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_ipp/routes/health.py", "tests/test_fixture_matrix.py::test_diagnostics_snapshot_is_structured_and_contains_no_credentials"]},
+    {"id": "exact_image_smoke", "status": "not_awarded", "points": 0, "evidence": ["scripts/smoke_exact_image.py"], "limitation": "The script requires the unpublished 0.1.1 immutable digest."},
+    {"id": "release_record", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "0.1.1 is not published yet."},
+    {"id": "registry_review", "status": "awarded", "points": 3, "evidence": ["https://github.com/PiPhi-io/piphi-nework-registry/pull/165"]},
+    {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["README.md", "manifest.json", "docs/software-readiness-rubric.md"]}
+  ],
+  "limitations": [
+    "No physical printer, firmware/model matrix, network-environment, or soak qualification is claimed.",
+    "Release-only criteria remain unawarded until the exact 0.1.1 image and reviewed registry digest exist."
+  ],
+  "qualification": {
+    "software": "deterministic-fixture-qualified",
+    "physical_live": "unverified",
+    "claim": "This score does not establish physical or live-printer qualification."
+  }
+}

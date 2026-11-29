@@ -5,7 +5,7 @@ COPY pyproject.toml pdm.lock ./
 RUN pdm export --prod --output /requirements.txt
 
 FROM python:3.14.2-slim@sha256:1a3c6dbfd2173971abba880c3cc2ec4643690901f6ad6742d0827bae6cefc925
-ARG RELEASE_VERSION=0.1.0
+ARG RELEASE_VERSION=0.1.1
 ARG SOURCE_REVISION=unknown
 ARG SOURCE_REPOSITORY=https://github.com/PiPhi-io/piphi-apps
 ARG MANIFEST_SHA256=unknown

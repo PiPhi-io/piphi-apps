@@ -37,9 +37,10 @@ def parse_printer_uri(uri: str) -> tuple[str, str, int, str]:
 def validate_local_target(
     host: str,
     *,
-    resolver: Callable[..., list[tuple[Any, ...]]] = socket.getaddrinfo,
+    resolver: Callable[..., list[tuple[Any, ...]]] | None = None,
     allow_loopback: bool = False,
 ) -> tuple[str, ...]:
+    resolver = resolver or socket.getaddrinfo
     try:
         addresses = (str(ipaddress.ip_address(host.rstrip("."))),)
     except ValueError:

@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-ipp",
   "name": "IPP Printers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read-only monitoring of IPP Everywhere printers on the local network.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -16,13 +16,13 @@
   },
   "maintainer": {"name": "PiPhi Network", "website": "https://piphi.io"},
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-ipp:0.1.0",
+  "image": "ghcr.io/piphi-io/piphi-network-ipp:0.1.1",
   "platforms": ["linux"],
   "runtime": {
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-ipp:0.1.0",
+        "image": "ghcr.io/piphi-io/piphi-network-ipp:0.1.1",
         "ports": [{"container": 8090}],
         "environment": {"LOG_LEVEL": "info"},
         "restart_policy": {"name": "unless-stopped", "maximum_retry_count": 0},

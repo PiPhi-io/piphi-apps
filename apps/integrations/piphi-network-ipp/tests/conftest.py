@@ -14,7 +14,9 @@ def isolated_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path):
     state.registry.entries.clear()
     state.registry.state_snapshots.clear()
     state.registry.recent_events.clear()
+    state._entry_locks.clear()
     yield
     state.registry.entries.clear()
     state.registry.state_snapshots.clear()
     state.registry.recent_events.clear()
+    state._entry_locks.clear()

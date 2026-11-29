@@ -16,10 +16,23 @@ class RuntimeStore:
             return {"schema_version": 1, "entries": {}}
         if self.path.stat().st_mode & 0o077:
             raise PermissionError("IPP runtime state must not be group/world accessible")
-        payload = json.loads(self.path.read_text())
-        if not isinstance(payload, dict) or payload.get("schema_version") != 1 or not isinstance(payload.get("entries"), dict):
-            raise ValueError("Invalid persisted IPP runtime state")
+        try:
+            payload = json.loads(self.path.read_text())
+            if not isinstance(payload, dict) or payload.get("schema_version") != 1 or not isinstance(payload.get("entries"), dict):
+                raise ValueError("Invalid persisted IPP runtime state")
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            self._quarantine_corrupt()
+            return {"schema_version": 1, "entries": {}}
         return payload
+
+    def _quarantine_corrupt(self) -> Path:
+        destination = self.path.with_name(f"{self.path.name}.corrupt")
+        suffix = 0
+        while destination.exists():
+            suffix += 1
+            destination = self.path.with_name(f"{self.path.name}.corrupt.{suffix}")
+        os.replace(self.path, destination)
+        return destination
 
     def save(self, entries: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

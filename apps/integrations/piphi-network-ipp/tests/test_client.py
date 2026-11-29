@@ -1,13 +1,41 @@
 from __future__ import annotations
 
+import socket
+
 from aiohttp import web
 import pytest
 from pyipp import IPPParseError
 
-from piphi_network_ipp.client import IPPPrinterClient
+from piphi_network_ipp import client as client_module
+from piphi_network_ipp.client import IPPPrinterClient, PinnedResolver
 from piphi_network_ipp.schemas import DeviceConfig
 
 from .helpers import DEFAULT_IPP_ATTRIBUTES, ipp_response
+
+
+@pytest.mark.anyio
+async def test_connection_resolver_pins_initial_private_addresses_against_rebinding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    resolutions = iter(
+        (
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 0))],
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.10", 0))],
+        )
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: next(resolutions))
+
+    addresses = client_module.validate_local_target("printer.local")
+    pinned = PinnedResolver("printer.local", addresses)
+    first = await pinned.resolve("printer.local", 631)
+
+    assert [item["host"] for item in first] == ["192.168.1.20"]
+    assert socket.getaddrinfo("printer.local", 631)[0][4][0] == "203.0.113.10"
+    assert [item["host"] for item in await pinned.resolve("printer.local", 631)] == [
+        "192.168.1.20"
+    ]
+    with pytest.raises(OSError, match="unexpected hostname"):
+        await pinned.resolve("attacker.example", 631)
 
 
 @pytest.mark.anyio
