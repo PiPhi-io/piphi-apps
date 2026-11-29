@@ -1,0 +1,36 @@
+{
+  "behaviorSchemaVersion": "integration.behaviors.v2",
+  "templates": [],
+  "devices": [
+    {
+      "id": "wled_light",
+      "name": "WLED light",
+      "description": "Controls one configured WLED master light or one of its existing segments.",
+      "deviceClass": "light",
+      "entityType": "light",
+      "capabilities": ["connected", "stale", "power", "brightness", "rgb_color", "white_channel", "color_temperature", "effect", "palette", "effect_speed", "effect_intensity", "preset", "refresh", "set_power", "set_brightness", "set_color", "set_effect", "set_palette", "set_effect_speed", "set_effect_intensity", "activate_preset"],
+      "targeting": {"scopes": ["config", "selection"], "fanout": {"supported": false, "defaultMode": "selection", "allowedModes": ["selection"]}},
+      "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"},
+      "triggers": [
+        {"id": "unavailable", "label": "WLED unavailable", "capability": "connected", "runtime": {"event": "wled.unavailable", "source": "integration"}},
+        {"id": "recovered", "label": "WLED recovered", "capability": "connected", "runtime": {"event": "wled.recovered", "source": "integration"}},
+        {"id": "topology_changed", "label": "Segments changed", "capability": "runtime.configuration", "runtime": {"event": "wled.topology_changed", "source": "integration"}}
+      ],
+      "intents": [],
+      "conditions": [],
+      "actions": [
+        {"id": "refresh", "label": "Refresh", "description": "Read WLED now.", "capability": "device.refresh", "capabilityRequirements": ["device.refresh"], "runtime": {"command": "refresh", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_power", "label": "Set power", "description": "Set master or segment power.", "capability": "action.set_power", "capabilityRequirements": ["action.set_power"], "runtime": {"command": "set_power", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_brightness", "label": "Set brightness", "description": "Set brightness from 0 to 255.", "capability": "action.set_brightness", "capabilityRequirements": ["action.set_brightness"], "runtime": {"command": "set_brightness", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_color", "label": "Set color", "description": "Set a segment color supported by its LED outputs.", "capability": "action.set_color", "capabilityRequirements": ["action.set_color"], "runtime": {"command": "set_color", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_effect", "label": "Set effect", "description": "Select a device-advertised effect.", "capability": "action.set_effect", "capabilityRequirements": ["action.set_effect"], "runtime": {"command": "set_effect", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_palette", "label": "Set palette", "description": "Select a device-advertised palette when the current effect supports it.", "capability": "action.set_palette", "capabilityRequirements": ["action.set_palette"], "runtime": {"command": "set_palette", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_effect_speed", "label": "Set effect speed", "description": "Set speed when the current effect advertises that control.", "capability": "action.set_effect_speed", "capabilityRequirements": ["action.set_effect_speed"], "runtime": {"command": "set_effect_speed", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "set_effect_intensity", "label": "Set effect intensity", "description": "Set intensity when the current effect advertises that control.", "capability": "action.set_effect_intensity", "capabilityRequirements": ["action.set_effect_intensity"], "runtime": {"command": "set_effect_intensity", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}},
+        {"id": "activate_preset", "label": "Activate preset", "description": "Activate an existing device-advertised preset.", "capability": "action.activate_preset", "capabilityRequirements": ["action.activate_preset"], "runtime": {"command": "activate_preset", "endpoint": "/command", "method": "POST", "timeoutSeconds": 12}, "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true}, "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["selection"]}, "failure": {"strategy": "fail", "timeoutSeconds": 12, "continueOnPartialFailure": false, "idempotent": true}}
+      ],
+      "stop": [],
+      "manualOverride": []
+    }
+  ]
+}

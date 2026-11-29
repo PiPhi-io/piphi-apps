@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from piphi_network_wled.contract import CAPABILITIES, COMMANDS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_catalog_is_unique_and_contract_representations_agree() -> None:
+    catalog = json.loads((ROOT / "capability-catalog.json").read_text())["entries"]
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    behaviors = json.loads((ROOT / "src" / "behaviors.json").read_text())
+    identifiers = [item["id"] for item in catalog]
+    assert len(identifiers) == len(set(identifiers))
+    implemented = {item["id"] for item in catalog if item["status"] == "implemented"}
+    excluded = {item["id"] for item in catalog if item["status"] == "excluded"}
+    assert implemented == set(CAPABILITIES) == set(manifest["capabilities"])
+    assert excluded.isdisjoint(manifest["capabilities"])
+    action_ids = {item["id"] for item in behaviors["devices"][0]["actions"]}
+    assert action_ids == set(COMMANDS) == set(manifest["commands"])
+
+
+def test_exact_release_contract_and_governance() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    app = json.loads((ROOT / "piphi-app.json").read_text())
+    package = app["packages"][0]
+    assert manifest["version"] == package["version"] == "0.1.0"
+    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-wled:0.1.0"
+    assert manifest["runtime"]["linux"]["container"]["image"] == manifest["image"]
+    assert package["artifact"]["platforms"] == ["linux/amd64", "linux/arm64"]
+    governance = manifest["marketplace"]["governance"]
+    assert governance == {
+        "schema_version": 1,
+        "publication_status": "draft",
+        "rollout_percent": 0,
+        "lifecycle_status": "active",
+        "qualification": {"status": "unverified"},
+    }
+    assert manifest["marketplace"]["quality_tier"] == "unrated"

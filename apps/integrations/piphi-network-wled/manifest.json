@@ -1,0 +1,301 @@
+{
+  "$schema": "./schema/piphi-manifest.schema.json",
+  "manifest_version": "1.0",
+  "id": "piphi-network-wled",
+  "name": "WLED",
+  "version": "0.1.0",
+  "description": "Local control and monitoring for WLED 0.14+ lights and their existing segments.",
+  "metadata": {
+    "generator": "piphi-network-create",
+    "scaffold_version": "0.4.0",
+    "preset": "actuator-device",
+    "domain": "local-device",
+    "preset_summary": "Local actuator starter with command and safety-oriented controls.",
+    "upstream_client": "wled==1.1.1"
+  },
+  "maintainer": {
+    "name": "PiPhi Network",
+    "website": "https://piphi.io"
+  },
+  "license": "Apache-2.0",
+  "image": "ghcr.io/piphi-io/piphi-network-wled:0.1.0",
+  "platforms": [
+    "linux"
+  ],
+  "runtime": {
+    "linux": {
+      "type": "container",
+      "container": {
+        "image": "ghcr.io/piphi-io/piphi-network-wled:0.1.0",
+        "ports": [
+          {
+            "container": 8090
+          }
+        ],
+        "environment": {
+          "LOG_LEVEL": "info",
+          "PIPHI_STATE_SNAPSHOT_PATH": "/var/lib/piphi/wled-state.json"
+        },
+        "restart_policy": {
+          "name": "unless-stopped",
+          "maximum_retry_count": 0
+        },
+        "read_only": true,
+        "run_as_user": 10001,
+        "volumes": [
+          {
+            "host": "/var/lib/piphi/wled",
+            "container": "/var/lib/piphi",
+            "mode": "rw"
+          }
+        ]
+      },
+      "discovery": {
+        "method": "passive",
+        "service": "_wled._tcp.local."
+      }
+    }
+  },
+  "onboarding": {
+    "mode": "discovery"
+  },
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
+  "api": {
+    "required": [
+      "health",
+      "entities",
+      "command",
+      "config",
+      "ui_config"
+    ],
+    "endpoints": {
+      "health": "/health",
+      "diagnostics": "/diagnostics",
+      "discover": "/discover",
+      "entities": "/entities",
+      "state": "/state",
+      "config": "/config",
+      "config_sync": "/config/sync",
+      "deconfigure": "/deconfigure",
+      "ui_config": "/ui-config",
+      "events": "/events",
+      "command": "/command"
+    }
+  },
+  "config": {
+    "source": "endpoint",
+    "endpoint": "/ui-config",
+    "required": true,
+    "editable_fields": [
+      "host",
+      "alias",
+      "poll_interval_seconds",
+      "reconciliation_interval_seconds"
+    ],
+    "runtime_fields": [
+      "id",
+      "config_id",
+      "container_id",
+      "device_id"
+    ],
+    "identity_fields": [
+      "mac"
+    ]
+  },
+  "identity": {
+    "fields": [
+      "mac"
+    ]
+  },
+  "capabilities": {
+    "connected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "stale": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "power": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "brightness": {
+      "kind": "sensor",
+      "unit": "0-255"
+    },
+    "rgb_color": {
+      "kind": "sensor",
+      "unit": "rgb"
+    },
+    "white_channel": {
+      "kind": "sensor",
+      "unit": "0-255"
+    },
+    "color_temperature": {
+      "kind": "sensor",
+      "unit": "wled-cct"
+    },
+    "effect": {
+      "kind": "sensor",
+      "unit": "name"
+    },
+    "palette": {
+      "kind": "sensor",
+      "unit": "name"
+    },
+    "effect_speed": {
+      "kind": "sensor",
+      "unit": "0-255"
+    },
+    "effect_intensity": {
+      "kind": "sensor",
+      "unit": "0-255"
+    },
+    "preset": {
+      "kind": "sensor",
+      "unit": "name"
+    },
+    "refresh": {
+      "kind": "action"
+    },
+    "set_power": {
+      "kind": "action"
+    },
+    "set_brightness": {
+      "kind": "action"
+    },
+    "set_color": {
+      "kind": "action"
+    },
+    "set_effect": {
+      "kind": "action"
+    },
+    "set_palette": {
+      "kind": "action"
+    },
+    "set_effect_speed": {
+      "kind": "action"
+    },
+    "set_effect_intensity": {
+      "kind": "action"
+    },
+    "activate_preset": {
+      "kind": "action"
+    }
+  },
+  "commands": {
+    "refresh": {
+      "description": "Refresh WLED state.",
+      "timeout_ms": 12000
+    },
+    "set_power": {
+      "description": "Set master or segment power.",
+      "timeout_ms": 12000
+    },
+    "set_brightness": {
+      "description": "Set brightness from 0 to 255.",
+      "timeout_ms": 12000
+    },
+    "set_color": {
+      "description": "Set a supported RGB, RGBW, or CCT color.",
+      "timeout_ms": 12000
+    },
+    "set_effect": {
+      "description": "Select a device-advertised effect.",
+      "timeout_ms": 12000
+    },
+    "set_palette": {
+      "description": "Select a device-advertised palette.",
+      "timeout_ms": 12000
+    },
+    "set_effect_speed": {
+      "description": "Set effect speed from 0 to 255.",
+      "timeout_ms": 12000
+    },
+    "set_effect_intensity": {
+      "description": "Set effect intensity from 0 to 255.",
+      "timeout_ms": 12000
+    },
+    "activate_preset": {
+      "description": "Activate an existing WLED preset.",
+      "timeout_ms": 12000
+    }
+  },
+  "entities": [],
+  "runtime_requirements": [
+    "local_network",
+    "persistent_state"
+  ],
+  "marketplace": {
+    "metadata_version": 2,
+    "display_name": "WLED",
+    "summary": "Control WLED lights and their existing segments on the local network.",
+    "category": "lighting",
+    "regions": [
+      "WW"
+    ],
+    "languages": [
+      "en"
+    ],
+    "publisher": {
+      "name": "PiPhi Network",
+      "website_url": "https://piphi.io",
+      "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+      "security_contact": "support@piphi.io"
+    },
+    "access_declared": true,
+    "access": [
+      {
+        "id": "local_network",
+        "label": "Local network access",
+        "reason": "Discovers and controls configured WLED devices over local HTTP and WebSocket connections.",
+        "required": true
+      },
+      {
+        "id": "persistent_storage",
+        "label": "Private runtime state storage",
+        "reason": "Stores stable MAC identity and the last good normalized state for restart recovery.",
+        "required": true
+      }
+    ],
+    "compatibility": [
+      {
+        "brand": "WLED",
+        "model": "WLED firmware 0.14 and later"
+      }
+    ],
+    "documentation_url": "https://github.com/PiPhi-io/piphi-apps/tree/main/apps/integrations/piphi-network-wled",
+    "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+    "changelog_url": "https://github.com/PiPhi-io/piphi-apps/releases",
+    "quality_tier": "unrated",
+    "governance": {
+      "schema_version": 1,
+      "publication_status": "draft",
+      "rollout_percent": 0,
+      "lifecycle_status": "active",
+      "qualification": {
+        "status": "unverified"
+      }
+    },
+    "device_types": [
+      "LED light",
+      "LED controller"
+    ],
+    "protocols": [
+      "WLED JSON API",
+      "WLED WebSocket",
+      "mDNS"
+    ],
+    "discovery_methods": [
+      "mDNS",
+      "manual host"
+    ],
+    "connectivity": "local",
+    "offline_support": "partial"
+  }
+}

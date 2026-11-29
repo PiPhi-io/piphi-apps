@@ -1,0 +1,54 @@
+{
+  "version": "1.0",
+  "cases": [
+    {
+      "id": "health",
+      "method": "GET",
+      "path": "/health",
+      "status": 200,
+      "required_any_keys": [
+        [
+          "ok",
+          "status"
+        ]
+      ]
+    },
+    {
+      "id": "ui_config",
+      "method": "GET",
+      "path": "/ui-config",
+      "status": 200,
+      "required_keys": [
+        "schema",
+        "uiSchema"
+      ]
+    },
+    {
+      "id": "contract",
+      "method": "GET",
+      "path": "/contract",
+      "status": 200,
+      "required_keys": [
+        "integration_id",
+        "name",
+        "version",
+        "kind",
+        "preset",
+        "domain",
+        "endpoints",
+        "required"
+      ]
+    },
+    {
+      "id": "entities",
+      "method": "GET",
+      "path": "/entities",
+      "status": 200,
+      "required_keys": [
+        "entities",
+        "capabilities",
+        "commands"
+      ]
+    }
+  ]
+}
