@@ -4,7 +4,7 @@ import os
 
 INTEGRATION_ID = "piphi-network-met-no"
 INTEGRATION_NAME = "MET Norway Locationforecast"
-INTEGRATION_VERSION = "0.1.1"
+INTEGRATION_VERSION = "0.1.2"
 PROJECT_KIND = "integration"
 PROJECT_PRESET = "cloud-polling-api"
 PROJECT_DOMAIN = "cloud-api"
