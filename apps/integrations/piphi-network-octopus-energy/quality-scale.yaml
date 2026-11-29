@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "standard": "Home Assistant Integration Quality Scale",
+  "standard_url": "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/",
+  "reviewed_at": "2026-11-28",
+  "marketplace_quality_tier": "unrated",
+  "certification_claim": false,
+  "qualification_status": "unverified",
+  "claim": "Package-local PiPhi evidence mapping only; not Home Assistant certification, not Home Assistant inclusion, and not a PiPhi governance promotion.",
+  "adaptation": "Home Assistant setup, coordinator, time-bound state, diagnostics, unload, and invariant-testing philosophy is adopted only where it matches this PiPhi public-tariff runtime.",
+  "rules": {
+    "setup-validation": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/schemas.py", "tests/test_rates.py"]},
+    "unique-config-entry": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/state.py", "tests/test_rates.py"]},
+    "test-before-configure": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/state.py", "tests/test_rates.py"]},
+    "transactional-reconfigure": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/state.py", "tests/test_rates.py"]},
+    "unload-removal": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/state.py", "tests/test_rates.py"]},
+    "appropriate-polling": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/state.py", "tests/test_hardening.py"]},
+    "runtime-data-restoration": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/persistence.py", "tests/test_rates.py"]},
+    "diagnostics-redaction": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/routes/health.py", "tests/test_hardening.py"]},
+    "time-and-interval-correctness": {"status": "done", "evidence": ["src/piphi_network_octopus_energy/tariffs.py", "tests/test_rates.py"]},
+    "statistics-semantics": {"status": "done", "evidence": ["manifest.json", "tests/test_rates.py"]},
+    "unsupported-account-products": {"status": "exempt", "comment": "Account, billing, meter, standing-charge, gas, export, and multi-register surfaces are intentionally excluded."}
+  }
+}

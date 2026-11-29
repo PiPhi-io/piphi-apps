@@ -6,7 +6,9 @@ from pathlib import Path
 import httpx
 import pytest
 
+from piphi_network_octopus_energy import state
 from piphi_network_octopus_energy.main import app
+from piphi_network_octopus_energy.tariffs import TariffRates
 
 
 ROOT = Path(__file__).parents[1]
@@ -28,7 +30,7 @@ def _by_status(status: str, role: str) -> set[str]:
 
 
 def test_catalog_is_reviewable_and_has_no_duplicate_role_entries() -> None:
-    assert CATALOG["catalog_version"] == "1.0"
+    assert CATALOG["catalog_version"] == "2.0"
     assert CATALOG["integration_id"] == MANIFEST["id"]
     assert CATALOG["coverage_mode"]
     assert CATALOG["sources"]
@@ -113,14 +115,23 @@ def test_implemented_behavior_events_and_conditions_are_declared() -> None:
 
 
 @pytest.mark.anyio
-async def test_config_apply_emits_the_implemented_behavior_event() -> None:
+async def test_config_apply_emits_the_implemented_behavior_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_fetch(*_args, **_kwargs):
+        return TariffRates(12.5, None, "2026-11-28T12:30:00+00:00", "2026-11-28T12:00:00+00:00", fetched_at="2026-11-28T12:15:00+00:00")
+
+    monkeypatch.setattr(state, "fetch_rates", fake_fetch)
     transport = httpx.ASGITransport(app=app)
     config_id = "capability-catalog-test"
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         try:
             response = await client.post(
                 "/config",
-                json={"id": config_id, "host": "127.0.0.1", "alias": "Coverage Test"},
+                json={
+                    "id": config_id,
+                    "alias": "Coverage Test",
+                    "product_code": "AGILE-FLEX-22-11-25",
+                    "tariff_code": "E-1R-AGILE-FLEX-22-11-25-A"
+                },
             )
             assert response.status_code == 200
             events = (await client.get("/events")).json()["events"]

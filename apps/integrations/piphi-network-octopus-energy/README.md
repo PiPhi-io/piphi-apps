@@ -42,18 +42,20 @@ its stale age. State includes fetch time and source validity intervals. This
 slice rejects account credentials and endpoint overrides. See the
 [Octopus API endpoint guide](https://developer.octopus.energy/guides/rest/api-endpoints/).
 
-This is a public-price integration, not an account integration. It does not show
-the user's actual tariff agreement, consumption, bills, taxes, network charges,
-export, or tariff-switching controls.
+This is a public-price integration, not an account integration. Its supported
+scope is one VAT-inclusive standard unit-rate stream for an explicitly supplied
+GB single-register electricity product/tariff/region code. It does not show or
+infer the user's agreement, account, consumption, billing, smart-meter data,
+standing charge, gas, export, multi-register rates, or tariff-switching controls.
 
 `capability-catalog.json` inventories accounts, properties, meters,
 consumption, export, costs, products, tariffs, rates, Intelligent dispatches,
 optional programmes, polling health, events, conditions, and safe operations.
 Contract tests enforce that only implemented entries are advertised.
 
-Account, meter, region, agreement, tariff, and feature permissions must be
-negotiated before those entities expose their precise capability set. API keys,
-billing details, tariff switching, and arbitrary API requests are excluded.
+Those unsupported product areas are excluded rather than planned release
+capabilities. API keys, billing details, tariff switching, and arbitrary API
+requests are rejected at the configuration boundary.
 
 ## Manifest
 
@@ -68,6 +70,9 @@ billing details, tariff switching, and arbitrary API requests are excluded.
 ## Docker
 
 ```bash
-docker build -t ghcr.io/piphi-io/piphi-network-octopus-energy:0.1.1 .
-docker run --rm -p 4212:4212 ghcr.io/piphi-io/piphi-network-octopus-energy:0.1.1
+docker build -t ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0 .
+docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  -v piphi-octopus-energy-data:/var/lib/piphi/octopus -p 4212:4212 \
+  ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0
 ```

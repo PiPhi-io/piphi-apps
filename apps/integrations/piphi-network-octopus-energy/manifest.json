@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-octopus-energy",
   "name": "Octopus Energy",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Monitor current and upcoming Octopus Energy electricity tariff rates.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -17,7 +17,7 @@
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-octopus-energy:0.1.1",
+  "image": "ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0",
   "platforms": [
     "linux"
   ],
@@ -25,7 +25,19 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-octopus-energy:0.1.1",
+        "image": "ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0",
+        "read_only": true,
+        "privileged": false,
+        "cap_drop": [
+          "ALL"
+        ],
+        "volumes": [
+          {
+            "source": "piphi-octopus-energy-data",
+            "target": "/var/lib/piphi/octopus",
+            "read_only": false
+          }
+        ],
         "ports": [
           {
             "container": 4212,
@@ -33,7 +45,9 @@
           }
         ],
         "environment": {
-          "LOG_LEVEL": "info"
+          "LOG_LEVEL": "info",
+          "PIPHI_OCTOPUS_STATE_PATH": "/var/lib/piphi/octopus/runtime.json",
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/var/lib/piphi/octopus/automation-actions.sqlite3"
         },
         "restart_policy": {
           "name": "unless-stopped",
@@ -102,12 +116,14 @@
     "current_rate": {
       "kind": "sensor",
       "value_kind": "numeric",
-      "unit": "p/kWh"
+      "unit": "p/kWh",
+      "state_class": "measurement"
     },
     "next_rate": {
       "kind": "sensor",
       "value_kind": "numeric",
-      "unit": "p/kWh"
+      "unit": "p/kWh",
+      "state_class": "measurement"
     },
     "refresh": {
       "kind": "action"
@@ -121,10 +137,10 @@
   },
   "entities": [
     {
-      "id": "demo-device",
-      "name": "Demo Device",
-      "device_id": "demo-device",
-      "entity_type": "energy_account",
+      "id": "configured-tariff",
+      "name": "Configured electricity tariff",
+      "device_id": "configured-tariff",
+      "entity_type": "electricity_tariff",
       "capabilities": [
         "connected",
         "current_rate",
@@ -210,6 +226,6 @@
     "privacy_url": "https://github.com/PiPhi-io/piphi-network-octopus-energy/blob/main/docs/privacy.md"
   },
   "onboarding": {
-    "mode": "account"
+    "mode": "manual"
   }
 }

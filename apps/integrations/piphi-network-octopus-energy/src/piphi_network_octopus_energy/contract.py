@@ -23,8 +23,8 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "kind": "sensor",
         "unit": "bool"
     },
-    "current_rate": {"kind": "sensor", "value_kind": "numeric", "unit": "p/kWh"},
-    "next_rate": {"kind": "sensor", "value_kind": "numeric", "unit": "p/kWh"},
+    "current_rate": {"kind": "sensor", "value_kind": "numeric", "unit": "p/kWh", "state_class": "measurement"},
+    "next_rate": {"kind": "sensor", "value_kind": "numeric", "unit": "p/kWh", "state_class": "measurement"},
     "refresh": {
         "kind": "action"
     }
@@ -52,7 +52,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
             "poll_interval_seconds": {
                 "type": "integer",
                 "title": "Poll Interval Seconds",
-                "minimum": 15
+                "minimum": 60,
+                "maximum": 3600
             }
         }
     },
@@ -69,10 +70,10 @@ CONFIG_SCHEMA: dict[str, Any] = {
 }
 
 FALLBACK_ENTITY: dict[str, Any] = {
-    "id": "demo-device",
-    "name": "Demo Device",
-    "device_id": "demo-device",
-    "entity_type": "energy_account",
+    "id": "configured-tariff",
+    "name": "Configured electricity tariff",
+    "device_id": "configured-tariff",
+    "entity_type": "electricity_tariff",
     "capabilities": [
         "connected",
         "current_rate",

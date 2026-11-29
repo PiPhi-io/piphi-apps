@@ -1,6 +1,6 @@
 [project]
 name = "piphi-network-octopus-energy"
-version = "0.1.1"
+version = "0.2.0"
 description = "Piphi Network Octopus Energy PiPhi integration runtime."
 requires-python = ">=3.11"
 dependencies = [
@@ -12,6 +12,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+  "hypothesis>=6.130.0",
+  "piphi-runtime-testkit-python>=0.2.0,<1.0.0",
   "pytest>=8.0.0",
 ]
 
