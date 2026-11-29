@@ -9,8 +9,8 @@ ROOT = Path(__file__).parents[1]
 def test_release_contracts_and_governance_are_exact() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     app = json.loads((ROOT / "piphi-app.json").read_text())
-    assert manifest["version"] == app["packages"][0]["version"] == "0.1.1"
-    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-shelly:0.1.1"
+    assert manifest["version"] == app["packages"][0]["version"] == "0.1.2"
+    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-shelly:0.1.2"
     assert manifest["marketplace"]["category"] == "energy"
     assert app["packages"][0]["artifact"]["platforms"] == ["linux/amd64", "linux/arm64"]
     governance = manifest["marketplace"]["governance"]
@@ -31,6 +31,9 @@ def test_container_is_non_root_read_only_and_no_nested_workflow() -> None:
     assert container["read_only"] is True
     assert container["cap_drop"] == ["ALL"]
     dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "ARG RELEASE_VERSION=0.1.2" in dockerfile
+    assert "org.opencontainers.image.version=$RELEASE_VERSION" in dockerfile
+    assert "org.opencontainers.image.revision=$SOURCE_REVISION" in dockerfile
     assert "USER 10001:10001" in dockerfile
     assert not (ROOT / ".github" / "workflows").exists()
 
