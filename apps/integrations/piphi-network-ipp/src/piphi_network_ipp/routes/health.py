@@ -27,7 +27,7 @@ async def diagnostics():
         }
         for config_id, entry in registry.entries.items()
     }
-    return redact(starter.diagnostics_response(
+    response = starter.diagnostics_response(
         diagnostics={
             "active_config_ids": registry.ids(),
             "recent_event_count": len(registry.recent_events),
@@ -38,4 +38,5 @@ async def diagnostics():
             },
             "entries": entries,
         }
-    ))
+    )
+    return redact(response.model_dump(mode="json"))

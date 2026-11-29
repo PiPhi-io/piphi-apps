@@ -1,0 +1,14 @@
+{
+  "printer-uuid": "urn:uuid:52e813a7-0b9c-4937-94ad-69bb00648a62",
+  "printer-state": "idle",
+  "printer-state-reasons": ["media-needed", "marker-supply-low-warning"],
+  "printer-name": "Sparse Office Printer",
+  "printer-make-and-model": "Fixture Sparse 2000",
+  "printer-device-id": "MFG:FIXTURE;MDL:Sparse 2000;SN:SPARSE-001;",
+  "printer-pages-completed": null,
+  "printer-impressions-completed": null,
+  "printer-impressions-completed-col": {
+    "monochrome": 4,
+    "full-color": null
+  }
+}

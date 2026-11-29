@@ -1,0 +1,13 @@
+{
+  "printer-uuid": "urn:uuid:c6f8d5b0-7021-4dd8-bae2-c7f6c31311cc",
+  "printer-state": "stopped",
+  "printer-state-reasons": ["marker-supply-empty-error"],
+  "printer-name": "Marker Edge Printer",
+  "printer-make-and-model": "Fixture Marker Edge",
+  "marker-names": ["Unknown supply", "Overfull supply"],
+  "marker-types": ["toner-cartridge", "waste-toner"],
+  "marker-colors": ["none", "#000000"],
+  "marker-levels": [-1, 101],
+  "marker-low-levels": [-1, 10],
+  "marker-high-levels": [-1, 100]
+}

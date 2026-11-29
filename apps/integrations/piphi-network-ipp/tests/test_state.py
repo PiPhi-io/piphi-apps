@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,12 +12,16 @@ from piphi_network_ipp import state
 from piphi_network_ipp.persistence import RuntimeStore
 from piphi_network_ipp.schemas import DeviceConfig
 
-from .helpers import FakeClient, snapshot
+from .helpers import FakeClient, ipp_fixture, snapshot
 
 
 @pytest.mark.anyio
 async def test_optional_attribute_matrix_negotiates_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
-    sparse = snapshot(markers=(), counters={"pages_completed": None, "impressions_completed": 12, "media_sheets_completed": None, "monochrome_impressions_completed": None, "color_impressions_completed": None})
+    sparse = snapshot(
+        markers=(),
+        counters={"pages_completed": None, "impressions_completed": 12, "media_sheets_completed": None, "monochrome_impressions_completed": None, "color_impressions_completed": None},
+        supported_counters=("impressions_completed",),
+    )
     monkeypatch.setattr(state, "client_factory", lambda _config: FakeClient([sparse]))
     await state.apply_config(DeviceConfig(id="sparse", uri="ipp://printer.local:631/ipp/print"))
     capabilities = state.registry.get("sparse")["supported_capabilities"]
@@ -26,8 +32,8 @@ async def test_optional_attribute_matrix_negotiates_capabilities(monkeypatch: py
 
 @pytest.mark.anyio
 async def test_transactional_reconfigure_preserves_old_session_and_uuid(monkeypatch: pytest.MonkeyPatch) -> None:
-    old = FakeClient([snapshot()])
-    replacement = FakeClient([snapshot(uuid="different-uuid")])
+    old = FakeClient([ipp_fixture("full.json")])
+    replacement = FakeClient([ipp_fixture("sparse-supported.json")])
     clients = iter((old, replacement))
     monkeypatch.setattr(state, "client_factory", lambda _config: next(clients))
     config = DeviceConfig(id="one", uri="ipp://printer.local:631/ipp/print")
@@ -84,3 +90,41 @@ def test_restart_restores_private_config_and_stale_last_good(monkeypatch: pytest
     assert entry["client"] is None
     restored = state.registry.state_snapshots["restored"]["state"]
     assert restored["available"] is False and restored["stale"] is True
+
+
+@pytest.mark.anyio
+async def test_poll_cycle_isolates_one_printers_unexpected_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = ipp_fixture("full.json")
+    second = ipp_fixture("sparse-supported.json")
+    clients = iter(
+        (
+            FakeClient([first, RuntimeError("unexpected fixture failure")]),
+            FakeClient([second, replace(second, state="processing")]),
+        )
+    )
+    monkeypatch.setattr(state, "client_factory", lambda _config: next(clients))
+    await state.apply_config(DeviceConfig(id="failing", uri="ipp://first.local:631/ipp/print"))
+    await state.apply_config(DeviceConfig(id="healthy", uri="ipp://second.local:631/ipp/print"))
+    for entry in state.registry.entries.values():
+        entry["next_poll_at"] = 0
+
+    sleep_count = 0
+
+    async def one_cycle(_seconds: float) -> None:
+        nonlocal sleep_count
+        sleep_count += 1
+        if sleep_count > 1:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(state.asyncio, "sleep", one_cycle)
+    with pytest.raises(asyncio.CancelledError):
+        await state.poll_printers()
+
+    healthy = state.registry.state_snapshots["healthy"]["state"]
+    failing = state.registry.state_snapshots["failing"]["state"]
+    assert healthy["available"] is True
+    assert healthy["printer_state"] == "processing"
+    assert failing["available"] is False
+    assert failing["failure_category"] == "RuntimeError"

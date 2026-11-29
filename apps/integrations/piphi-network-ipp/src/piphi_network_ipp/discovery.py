@@ -26,6 +26,9 @@ class _Collector(ServiceListener):
         path = "/" + properties.get("rp", "ipp/print").lstrip("/")
         uri = f"{scheme}://{info.server.rstrip('.')}:{info.port}{path}"
         identity = properties.get("UUID") or uri
+        existing = self.items.get(identity)
+        if existing and existing["uri"].startswith("ipps://") and scheme == "ipp":
+            return
         self.items[identity] = {
             "id": identity, "device_id": identity, "uri": uri,
             "alias": properties.get("ty") or name.removesuffix(f".{service_type}"),

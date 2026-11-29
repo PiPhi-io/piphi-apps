@@ -104,7 +104,9 @@ def _supported_capabilities(snapshot: PrinterSnapshot) -> list[str]:
     ]
     if snapshot.markers:
         supported.append("markers")
-    supported.extend(name for name, value in snapshot.counters.items() if value is not None)
+    supported.extend(
+        name for name in snapshot.supported_counters if name in snapshot.counters
+    )
     return supported
 
 
@@ -247,7 +249,12 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             snapshot = await (await _ensure_client(entry)).fetch()
         if snapshot.uuid != entry["uuid"]:
             raise ValueError("Printer UUID changed")
-    except (IPPError, OSError, ValueError, TimeoutError) as exc:
+    except Exception as exc:
+        if not isinstance(exc, (IPPError, OSError, ValueError, TimeoutError)):
+            logger.exception(
+                "ipp_poll_unexpected_failure config_id=%s",
+                entry["config_id"],
+            )
         config = DeviceConfig.model_validate(entry["config_private"])
         entry["next_poll_at"] = time.monotonic() + config.poll_interval_seconds
         last_success = previous.get("last_success_at")
