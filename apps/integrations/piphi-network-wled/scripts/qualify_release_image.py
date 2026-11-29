@@ -87,6 +87,30 @@ def start_fixture(name: str, network: str) -> str:
     ).strip()
 
 
+def start_runtime(name: str, network: str, volume: str, token: str, port: int, reference: str) -> str:
+    return run(
+        "docker",
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "--network",
+        network,
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,noexec,size=16m",
+        "--mount",
+        f"type=volume,src={volume},dst=/var/lib/piphi",
+        "-e",
+        f"PIPHI_INTEGRATION_INTERNAL_TOKEN={token}",
+        "-p",
+        f"127.0.0.1:{port}:8090",
+        reference,
+    ).strip()
+
+
 def inspect_supply_chain(reference: str, version: str, revision: str) -> list[str]:
     index = json.loads(run("docker", "buildx", "imagetools", "inspect", "--raw", reference))
     manifests = index.get("manifests", [])
@@ -146,27 +170,7 @@ def qualify_runtime(reference: str, port: int) -> None:
     run("docker", "volume", "create", volume)
     try:
         start_fixture(fixture, network)
-        run(
-            "docker",
-            "run",
-            "--detach",
-            "--name",
-            runtime,
-            "--network",
-            network,
-            "--read-only",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--tmpfs",
-            "/tmp:rw,nosuid,nodev,noexec,size=16m",
-            "--mount",
-            f"type=volume,src={volume},dst=/var/lib/piphi",
-            "-e",
-            f"PIPHI_INTEGRATION_INTERNAL_TOKEN={token}",
-            "-p",
-            f"127.0.0.1:{port}:8090",
-            reference,
-        )
+        start_runtime(runtime, network, volume, token, port, reference)
         base = f"http://127.0.0.1:{port}"
         wait_for(f"{base}/health", None, lambda payload: bool(payload))
         if request_json(f"{base}/entities")[0] != 401:
@@ -210,6 +214,23 @@ def qualify_runtime(reference: str, port: int) -> None:
             "python",
             "-c",
             "import json,pathlib; json.loads(pathlib.Path('/state/wled-state.json').read_text())",
+        )
+        run("docker", "rm", "--force", runtime)
+        start_runtime(runtime, network, volume, token, port, reference)
+        wait_for(f"{base}/health", None, lambda payload: bool(payload))
+        if request_json(f"{base}/entities")[0] != 401:
+            raise SystemExit("restarted runtime did not preserve fail-closed authentication")
+        status, configured = request_json(
+            f"{base}/config",
+            token,
+            {"id": "exact-image", "host": "wled-fixture.lan", "poll_interval_seconds": 15},
+        )
+        if status != 200:
+            raise SystemExit(f"restart reconfiguration failed: {configured}")
+        wait_for(
+            f"{base}/state",
+            token,
+            lambda payload: contains_state(payload, connected=True, stale=False),
         )
     finally:
         run("docker", "rm", "--force", runtime, fixture, check=False)

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "rubric_id": "piphi-software-readiness-v1",
+  "rubric_path": "docs/software-readiness-rubric.json",
+  "package_id": "piphi-network-wled",
+  "package_version": "0.1.1",
+  "assessment_date": "2026-11-29",
+  "assessor": "PiPhi WLED rubric lead",
+  "claimed_score": 73,
+  "criteria": [
+    {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-catalog.json", "tests/test_capability_catalog.py::test_catalog_is_unique_and_contract_representations_agree"]},
+    {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_wled/state.py", "tests/test_wled_runtime.py::test_dhcp_identity_mismatch_rolls_back", "tests/test_hardening.py::test_rgb_rgbw_normalization_property", "tests/test_hardening.py::test_cct_normalization_property"]},
+    {"id": "contract_alignment", "status": "awarded", "points": 5, "evidence": ["manifest.json", "tests/test_contract.py", "tests/test_conformance.py", "tests/test_runtime_testkit.py"]},
+    {"id": "truthful_scope", "status": "awarded", "points": 5, "evidence": ["README.md", "capability-catalog.json", "docs/0.1.1-hardening-evidence.md"]},
+
+    {"id": "transactional_configuration", "status": "not_awarded", "points": 0, "evidence": ["tests/test_hardening.py::test_reconfigure_waits_for_command_and_retires_old_entry"], "limitation": "Validated reconfiguration is serialized, but persistence-write failure rollback is not yet executable evidence."},
+    {"id": "restart_persistence", "status": "awarded", "points": 4, "evidence": ["tests/test_hardening.py::test_offline_restart_keeps_recovery_poll_and_corrupt_state_is_ignored", "tests/test_wled_runtime.py::test_restart_restores_last_good_while_offline", "scripts/qualify_release_image.py"]},
+    {"id": "failure_recovery_freshness", "status": "awarded", "points": 4, "evidence": ["tests/test_wled_runtime.py::test_stale_recovery_and_transition_deduplication", "tests/test_hardening.py::test_websocket_disconnect_reconciles_http_gap", "tests/test_wled_runtime.py::test_out_of_order_snapshot_is_ignored"]},
+    {"id": "concurrency_shutdown", "status": "awarded", "points": 4, "evidence": ["tests/test_hardening.py::test_reconfigure_waits_for_command_and_retires_old_entry", "tests/test_routes_and_lifecycle.py::test_startup_sync_and_lifespan_cleanup", "tests/test_wled_runtime.py::test_tasks_are_bounded_and_unload_disconnects"]},
+    {"id": "background_task_isolation", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "Expected transport failures are isolated, but unexpected poll-task death is not independently surfaced and tested."},
+
+    {"id": "runtime_auth", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_wled/app.py", "tests/test_runtime_testkit.py::test_runtime_auth_fails_closed", "scripts/qualify_release_image.py"]},
+    {"id": "network_target_policy", "status": "awarded", "points": 4, "evidence": ["src/piphi_network_wled/wled_client.py", "tests/test_wled_runtime.py::test_private_dns_policy_rejects_rebinding", "tests/test_wled_runtime.py::test_ssrf_policy_fails_closed", "tests/test_routes_and_lifecycle.py::test_safe_client_replaces_client_when_pinned_address_changes"]},
+    {"id": "transport_secrets", "status": "awarded", "points": 3, "evidence": ["README.md", "src/piphi_network_wled/schemas.py", "tests/test_wled_runtime.py::test_config_rejects_secrets_and_redaction_is_recursive", "tests/test_runtime_testkit.py::test_runtime_auth_fails_closed"]},
+    {"id": "redaction_privacy", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_wled/privacy.py", "src/piphi_network_wled/state.py", "README.md", "tests/test_wled_runtime.py::test_config_rejects_secrets_and_redaction_is_recursive"]},
+    {"id": "least_privilege", "status": "awarded", "points": 2, "evidence": ["Dockerfile", "README.md", "scripts/qualify_release_image.py"]},
+
+    {"id": "protocol_fixtures", "status": "awarded", "points": 3, "evidence": ["tests/fixtures", "tests/test_hardening.py::test_official_shape_architecture_fixture_families", "tests/test_hardening.py::test_custom_and_missing_capability_metadata_fail_closed"]},
+    {"id": "failure_transitions", "status": "awarded", "points": 3, "evidence": ["tests/test_hardening.py::test_websocket_disconnect_reconciles_http_gap", "tests/test_hardening.py::test_ambiguous_timeout_is_confirmed_only_by_readback", "tests/test_hardening.py::test_missing_read_after_write_postcondition_fails"]},
+    {"id": "public_seams", "status": "awarded", "points": 3, "evidence": ["tests/test_runtime_testkit.py", "tests/test_conformance.py", "tests/test_routes_and_lifecycle.py"]},
+    {"id": "race_restart", "status": "awarded", "points": 3, "evidence": ["tests/test_hardening.py::test_reconfigure_waits_for_command_and_retires_old_entry", "tests/test_hardening.py::test_offline_restart_keeps_recovery_poll_and_corrupt_state_is_ignored", "tests/test_routes_and_lifecycle.py::test_startup_sync_and_lifespan_cleanup"]},
+    {"id": "coverage_reproducibility", "status": "awarded", "points": 3, "evidence": ["piphi-app.json", "pdm.lock", "pdm run pytest --cov=piphi_network_wled --cov-branch --cov-fail-under=90"]},
+
+    {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_wled/settings.py", "Dockerfile", "tests/test_capability_catalog.py::test_exact_release_contract_and_governance"]},
+    {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/qualify_release_image.py", "docker build --build-arg RELEASE_VERSION=0.1.1 -t piphi-network-wled:hardening ."]},
+    {"id": "immutable_multiarch", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 image is not published yet."},
+    {"id": "sbom_provenance", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 image is not published yet."},
+    {"id": "released_cli_gates", "status": "not_awarded", "points": 0, "evidence": ["npx --yes @piphi-network/cli@0.6.1 validate -C .", "npx --yes @piphi-network/cli@0.6.1 inspect -C .", "npx --yes @piphi-network/cli@0.6.1 publish-check -C ."], "limitation": "Registry prepare, verify, and submit require the immutable 0.1.1 digest."},
+
+    {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_wled/state.py", "src/piphi_network_wled/routes/health.py", "tests/test_wled_runtime.py::test_huge_catalog_diagnostics_are_bounded", "tests/test_wled_runtime.py::test_config_rejects_secrets_and_redaction_is_recursive"]},
+    {"id": "exact_image_smoke", "status": "not_awarded", "points": 0, "evidence": ["scripts/qualify_release_image.py"], "limitation": "The runtime probe passes locally, but the immutable 0.1.1 digest does not exist yet."},
+    {"id": "release_record", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 release does not exist yet."},
+    {"id": "registry_review", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 digest-pinning registry change must follow the release."},
+    {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["README.md", "manifest.json", "docs/0.1.1-hardening-evidence.md", "docs/software-readiness-rubric.md"]}
+  ],
+  "limitations": [
+    "No physical WLED controller, firmware/model matrix, Wi-Fi or mDNS environment, LED electrical behavior, or soak qualification is claimed.",
+    "Persistence-write rollback and unexpected background-task death remain visibly unawarded.",
+    "Release-only criteria remain unawarded until the exact 0.1.1 image and reviewed registry digest exist."
+  ],
+  "qualification": {
+    "software": "deterministic-fixture-qualified",
+    "physical_live": "unverified",
+    "claim": "This score does not establish physical WLED, firmware, network-environment, or live-device qualification."
+  }
+}

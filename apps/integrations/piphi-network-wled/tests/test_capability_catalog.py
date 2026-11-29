@@ -6,6 +6,7 @@ from pathlib import Path
 from piphi_network_wled.contract import CAPABILITIES, COMMANDS
 
 ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = ROOT.parents[2]
 
 
 def test_catalog_is_unique_and_contract_representations_agree() -> None:
@@ -39,3 +40,28 @@ def test_exact_release_contract_and_governance() -> None:
         "qualification": {"status": "unverified"},
     }
     assert manifest["marketplace"]["quality_tier"] == "unrated"
+
+
+def test_software_readiness_score_recomputes_from_shared_rubric() -> None:
+    rubric = json.loads((REPOSITORY / "docs" / "software-readiness-rubric.json").read_text())
+    evidence = json.loads((ROOT / "software-readiness.json").read_text())
+    criteria = {
+        criterion["id"]: criterion for category in rubric["categories"] for criterion in category["criteria"]
+    }
+    claims = {claim["id"]: claim for claim in evidence["criteria"]}
+
+    assert rubric["total_points"] == 100
+    assert sum(category["points"] for category in rubric["categories"]) == 100
+    assert set(claims) == set(criteria)
+    assert all(
+        sum(item["points"] for item in category["criteria"]) == category["points"]
+        for category in rubric["categories"]
+    )
+    for criterion_id, claim in claims.items():
+        maximum = criteria[criterion_id]["points"]
+        assert claim["status"] in {"awarded", "not_awarded"}
+        assert claim["points"] == (maximum if claim["status"] == "awarded" else 0)
+        if claim["status"] == "awarded":
+            assert claim["evidence"]
+    assert sum(claim["points"] for claim in claims.values()) == evidence["claimed_score"]
+    assert evidence["qualification"]["physical_live"] == "unverified"
