@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "notes": "Only health is unauthenticated. Authenticated lifecycle coverage uses Runtime TestKit builders in test_runtime.py with a network-disabled provider fixture.",
+  "cases": [{
+    "id": "health",
+    "method": "GET",
+    "path": "/health",
+    "status": 200,
+    "required_any_keys": [["ok", "status"]]
+  }]
+}

@@ -1,0 +1,32 @@
+{
+  "behaviorSchemaVersion": "integration.behaviors.v2",
+  "templates": [],
+  "devices": [{
+    "id": "piphi_network_met_no_location",
+    "name": "MET Norway forecast",
+    "description": "Read-only Locationforecast current conditions and forecasts.",
+    "deviceClass": "weather_service",
+    "entityType": "weather",
+    "capabilities": ["connected", "data_stale", "temperature_c", "pressure_hpa", "humidity_percent", "wind_speed_m_s", "wind_direction_deg", "wind_gust_m_s", "cloud_cover_percent", "dew_point_c", "uv_index", "condition", "hourly_forecast", "daily_forecast", "refresh"],
+    "targeting": {"scopes": ["config", "selection"], "fanout": {"supported": false, "defaultMode": "selection", "allowedModes": ["config", "selection"]}},
+    "freshness": {"maxAgeSeconds": 21600, "staleDataMode": "block"},
+    "ui": {"icon": "cloud-sun", "category": "weather"},
+    "triggers": [],
+    "intents": [],
+    "conditions": [],
+    "actions": [{
+      "id": "refresh",
+      "label": "Refresh forecast",
+      "description": "Revalidate the forecast only when the provider cache deadline permits.",
+      "capability": "device.refresh",
+      "capabilityRequirements": ["device.refresh"],
+      "runtime": {"command": "refresh", "endpoint": "/command", "method": "POST", "timeoutSeconds": 30},
+      "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true},
+      "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["config", "selection"]},
+      "failure": {"strategy": "fail_fast", "retry": {"maxAttempts": 0, "delaySeconds": 0, "backoff": "fixed"}, "timeoutSeconds": 30, "continueOnPartialFailure": false, "idempotent": true},
+      "ui": {"group": "do_this"}
+    }],
+    "stop": [],
+    "manualOverride": []
+  }]
+}

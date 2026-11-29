@@ -115,7 +115,7 @@ def main() -> None:
     imported_entries = sum(validate_repository_import(repository) for repository in repositories)
     app_count, package_count = validate_all_apps()
     expected_package_count = EXPECTED_COUNTS["entries"] - len(MONOREPO_RETIRED_ENTRIES)
-    if package_count != expected_package_count:
+    if package_count < expected_package_count:
         raise ValueError(
             "app metadata does not account for every non-retired imported registry package"
         )

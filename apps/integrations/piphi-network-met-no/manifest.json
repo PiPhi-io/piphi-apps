@@ -1,0 +1,157 @@
+{
+  "$schema": "./schema/piphi-manifest.schema.json",
+  "manifest_version": "1.0",
+  "id": "piphi-network-met-no",
+  "name": "MET Norway Locationforecast",
+  "version": "0.1.0",
+  "description": "Current conditions and hourly/daily forecasts for one configured location from MET Norway Locationforecast.",
+  "metadata": {
+    "generator": "piphi-network-create",
+    "scaffold_version": "0.4.0",
+    "preset": "cloud-polling-api",
+    "domain": "cloud-api",
+    "preset_summary": "Cloud API starter with vendor endpoint and token-oriented configuration."
+  },
+  "maintainer": {"name": "PiPhi Integrations Team", "website": "https://github.com/PiPhi-io"},
+  "license": "Apache-2.0",
+  "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.0",
+  "runtime_requirements": ["internet_access", "persistent_app_data"],
+  "platforms": [
+    "linux"
+  ],
+  "runtime": {
+    "linux": {
+      "type": "container",
+      "container": {
+        "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.0",
+        "read_only": true,
+        "privileged": false,
+        "cap_drop": ["ALL"],
+        "ports": [
+          {
+            "container": 8090
+          }
+        ],
+        "environment": {
+          "LOG_LEVEL": "info"
+        },
+        "restart_policy": {
+          "name": "unless-stopped",
+          "maximum_retry_count": 0
+        }
+      },
+      "discovery": {"method": "direct", "inputs": [
+        {"name": "latitude", "label": "Latitude", "type": "number", "required": true},
+        {"name": "longitude", "label": "Longitude", "type": "number", "required": true},
+        {"name": "elevation_m", "label": "Ground elevation (m)", "type": "number", "required": true}
+      ]}
+    }
+  },
+  "onboarding": {
+    "mode": "manual"
+  },
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
+  "api": {
+    "required": [
+      "health",
+      "entities",
+      "command",
+      "config",
+      "ui_config"
+    ],
+    "endpoints": {
+      "health": "/health",
+      "diagnostics": "/diagnostics",
+      "discover": "/discover",
+      "entities": "/entities",
+      "state": "/state",
+      "config": "/config",
+      "config_sync": "/config/sync",
+      "deconfigure": "/deconfigure",
+      "ui_config": "/ui-config",
+      "events": "/events",
+      "command": "/command"
+    }
+  },
+  "config": {
+    "source": "endpoint",
+    "endpoint": "/ui-config",
+    "required": true,
+    "editable_fields": [
+      "latitude",
+      "longitude",
+      "elevation_m",
+      "timezone",
+      "alias",
+      "poll_interval_seconds"
+    ],
+    "runtime_fields": [
+      "id",
+      "config_id",
+      "container_id",
+      "device_id"
+    ],
+    "identity_fields": [
+      "latitude", "longitude", "elevation_m"
+    ]
+  },
+  "identity": {
+    "fields": [
+      "latitude", "longitude", "elevation_m"
+    ]
+  },
+  "capabilities": {
+    "connected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "data_stale": {"kind": "sensor", "unit": "bool"},
+    "temperature_c": {"kind": "sensor", "unit": "°C"},
+    "pressure_hpa": {"kind": "sensor", "unit": "hPa"},
+    "humidity_percent": {"kind": "sensor", "unit": "%"},
+    "wind_speed_m_s": {"kind": "sensor", "unit": "m/s"},
+    "wind_direction_deg": {"kind": "sensor", "unit": "°"},
+    "wind_gust_m_s": {"kind": "sensor", "unit": "m/s"},
+    "cloud_cover_percent": {"kind": "sensor", "unit": "%"},
+    "dew_point_c": {"kind": "sensor", "unit": "°C"},
+    "uv_index": {"kind": "sensor", "unit": "1"},
+    "condition": {"kind": "sensor", "unit": "code"},
+    "hourly_forecast": {"kind": "state", "unit": "forecast[]"},
+    "daily_forecast": {"kind": "state", "unit": "forecast[]"},
+    "refresh": {"kind": "action"}
+  },
+  "commands": {
+    "refresh": {
+      "description": "Refresh the device state.",
+      "timeout_ms": 30000
+    }
+  },
+  "entities": [],
+  "marketplace": {
+    "metadata_version": 2,
+    "brand_domain": "met.no",
+    "display_name": "MET Norway Weather",
+    "summary": "Current conditions and forecasts for one configured location.",
+    "category": "weather",
+    "device_types": ["weather_service"],
+    "protocols": ["met_no_locationforecast_v2"],
+    "regions": ["WW"],
+    "languages": ["en"],
+    "discovery_methods": ["direct"],
+    "connectivity": "cloud",
+    "offline_support": "stale_last_good",
+    "publisher": {"name": "PiPhi Integrations Team", "website_url": "https://github.com/PiPhi-io", "support_url": "https://github.com/PiPhi-io/piphi-apps/issues", "security_contact": "support@piphi.io"},
+    "access": [{"id": "external_cloud", "label": "MET Norway cloud access", "reason": "Reads Locationforecast data for the explicitly configured coordinates.", "required": true}],
+    "compatibility": [{"brand": "MET Norway", "model": "Locationforecast 2.0 complete", "regions": ["WW"]}],
+    "documentation_url": "https://github.com/PiPhi-io/piphi-apps/tree/main/apps/integrations/piphi-network-met-no",
+    "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+    "changelog_url": "https://github.com/PiPhi-io/piphi-apps/releases",
+    "privacy_url": "https://github.com/PiPhi-io/piphi-apps/blob/main/apps/integrations/piphi-network-met-no/docs/privacy.md",
+    "quality_tier": "unrated",
+    "governance": {"schema_version": 1, "publication_status": "draft", "rollout_percent": 0, "lifecycle_status": "active", "qualification": {"status": "unverified"}}
+  }
+}

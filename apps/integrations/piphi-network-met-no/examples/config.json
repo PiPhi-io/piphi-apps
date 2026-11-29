@@ -1,0 +1,9 @@
+{
+  "id": "oslo-home",
+  "latitude": 59.9139,
+  "longitude": 10.7522,
+  "elevation_m": 23,
+  "timezone": "Europe/Oslo",
+  "alias": "Oslo home",
+  "poll_interval_seconds": 10800
+}

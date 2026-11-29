@@ -1,0 +1,14 @@
+{
+  "contract_version": "automation.runtime.command.v1",
+  "command": "refresh",
+  "target": {
+    "config_id": "oslo-home",
+    "device_id": "met-no-9c48fdb48a23e156",
+    "entity_id": null
+  },
+  "params": {},
+  "capability": "device.refresh",
+  "capability_requirements": [
+    "device.refresh"
+  ]
+}
