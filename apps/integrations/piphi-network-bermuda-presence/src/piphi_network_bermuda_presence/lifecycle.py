@@ -4,14 +4,24 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from piphi_runtime_kit_python import runtime_lifespan
+from piphi_runtime_kit_python import rehydrate_runtime_configs, runtime_lifespan
 
-from .state import coordinators, runtime
+from .schemas import DeviceConfig
+from .state import apply_config_snapshot, coordinators, restore_runtime_state, runtime
 
 
-async def startup_sync(_runtime, _client) -> None:
-    # Real integrations can fetch an existing config snapshot from Core here.
-    return None
+async def startup_sync(runtime_context, client) -> None:
+    await restore_runtime_state()
+
+    async def apply_snapshot(snapshot) -> None:
+        await apply_config_snapshot(snapshot, restored=True)
+
+    await rehydrate_runtime_configs(
+        runtime_context=runtime_context,
+        client=client,
+        apply_snapshot=apply_snapshot,
+        config_model=DeviceConfig,
+    )
 
 
 @asynccontextmanager

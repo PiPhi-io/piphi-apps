@@ -41,4 +41,18 @@ async def test_cursor_gap_and_secret_redacted_errors() -> None:
     with pytest.raises(CursorGap, match="cursor gap"):
         await client.observations("c", after=1)
     await client.close()
+
+
+@pytest.mark.anyio
+async def test_gateway_rejects_oversized_pages_for_backpressure() -> None:
+    rows = [{
+        "schema_version": "piphi.ble.observation.v1", "sequence": index,
+        "device_handle": "ble_00000000000000000000000000000001", "receiver_id": "proxy-1",
+        "observed_monotonic_ms": index, "ingested_at": "2026-01-01T00:00:00Z", "rssi": -60,
+    } for index in range(257)]
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"cursor": 257, "observations": rows}))
+    client = BleGatewayClient("https://gateway.test", "secret", transport=transport)
+    with pytest.raises(GatewayError, match="invalid observations response"):
+        await client.observations("consumer", after=0)
+    await client.close()
     assert "secret" not in str(GatewayError("gateway authentication failed"))

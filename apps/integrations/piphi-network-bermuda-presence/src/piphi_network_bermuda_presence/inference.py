@@ -44,6 +44,7 @@ class DeviceState:
     estimated_distance_m: float | None = None
     raw_distance_m: float | None = None
     pairs: dict[str, PairState] = field(default_factory=dict)
+    last_good_presence: str = "unknown"
 
 
 class PresenceEngine:
@@ -120,6 +121,7 @@ class PresenceEngine:
         if device.presence != "home":
             device.presence = "home"
             self._emit("presence.arrived", device)
+        device.last_good_presence = "home"
         self.evaluate(now=now)
         return True
 
@@ -147,6 +149,7 @@ class PresenceEngine:
                 if device.presence != "away":
                     device.presence = "away"
                     self._emit("presence.left", device)
+                device.last_good_presence = "away"
                 device.area_id = device.area_name = device.nearest_receiver_id = None
                 device.estimated_distance_m = device.raw_distance_m = None
                 device.area_switch_reason = "consider_home_expired"
@@ -190,11 +193,31 @@ class PresenceEngine:
             "coverage_degraded": self.coverage_degraded,
             "topology_revision": self.topology_revision,
             "devices": [
-                {"handle": f"opaque:{index + 1}", "presence": d.presence, "area_id": d.area_id,
+                {"handle": f"opaque:{index + 1}", "presence": d.presence,
                  "freshness_seconds": None if d.last_seen_at is None else max(0, (now - d.last_seen_at).total_seconds())}
                 for index, d in enumerate(self.devices.values())
             ],
         }
+
+    def restore_last_good(self, records: dict[str, dict[str, Any]], identity: Callable[[str], str]) -> None:
+        """Restore only secret-free last-good availability; never restore room assignment."""
+        for handle, device in self.devices.items():
+            record = records.get(identity(handle), {})
+            presence = record.get("last_good_presence")
+            if presence in {"home", "away"}:
+                device.last_good_presence = presence
+            raw_seen = record.get("last_seen_at")
+            if isinstance(raw_seen, str):
+                try:
+                    seen = datetime.fromisoformat(raw_seen)
+                except ValueError:
+                    continue
+                if seen.tzinfo is not None:
+                    device.last_seen_at = seen.astimezone(UTC)
+            device.presence = "unknown"
+            device.area_id = device.area_name = device.nearest_receiver_id = None
+            device.estimated_distance_m = device.raw_distance_m = None
+            device.area_switch_reason = "restored_last_good_unavailable"
 
     def _distance(self, rssi: float, tx_power: int | None) -> float:
         reference = tx_power if tx_power is not None else self.reference_power_dbm

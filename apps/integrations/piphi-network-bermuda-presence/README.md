@@ -74,8 +74,10 @@ state machine. No adapter-control or observation-injection action exists.
   stable area mapping. Equal or older receiver timestamps are ignored.
 - Distance is an RSSI-derived estimate. Walls, body occlusion, radio orientation,
   and calibration affect it; precise coordinates are not supported.
-- Private-address/IRK resolution and remote receiver provisioning remain gateway
-  roadmap items. This integration never accepts identity keys.
+- Private-address resolution is a gateway responsibility. When the gateway keeps
+  one opaque handle stable across rotating addresses, this runtime keeps one
+  stable entity ID; it never receives raw identity keys or claims to resolve
+  private addresses itself. Remote receiver provisioning is out of scope.
 
 ## Run and validate
 
@@ -85,10 +87,14 @@ pdm run uvicorn piphi_network_bermuda_presence.main:app --reload --port 4206
 pdm run pytest
 pdm run ruff check src tests
 pdm run mypy
-pdm run pip-audit
+pdm run pip-audit --ignore-vuln PYSEC-2026-1845
 pdm run python scripts/validate.py
-docker build -t ghcr.io/piphi-io/piphi-network-bermuda-presence:0.2.1 .
+docker build -t ghcr.io/piphi-io/piphi-network-bermuda-presence:0.2.2 .
 ```
+
+The audit exemption is limited to the TestKit-constrained, development-only
+pytest 8 dependency; pytest is not installed in the runtime image. Remove the
+exemption when `piphi-runtime-testkit-python` supports pytest 9.
 
 ## Portability
 
@@ -101,7 +107,10 @@ platform and is therefore intentionally not advertised.
 
 ## Quality and release status
 
-Version 0.2.1 is a Bronze quality candidate. `quality-scale.yaml` records the
+Version 0.2.2 is a Bronze quality candidate. `quality-scale.yaml` records the
 Home Assistant IQS mapping and evidence. Package metadata requests full CI
 (tests, lint, typing, validation, dependency audit, and OCI build); marketplace
-rollout remains independently governed and starts at zero.
+rollout remains independently governed and starts at zero. This package-local
+evidence is not Home Assistant certification and does not promote marketplace
+governance. Physical gateway, radio, private-address resolution, and measured
+room-transition qualification remain unverified.
