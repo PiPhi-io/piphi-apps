@@ -347,23 +347,6 @@
       ]
     },
     {
-      "source_url": "https://github.com/PiPhi-io/piphi-network-eufy-security",
-      "import": {
-        "mode": "repository",
-        "destination": "apps/integrations/piphi-network-eufy-security"
-      },
-      "status": "pending",
-      "entries": [
-        {
-          "id": "piphi-network-eufy-security",
-          "type": "integration",
-          "version": "0.1.0",
-          "ref": null,
-          "manifest_path": "manifest.json"
-        }
-      ]
-    },
-    {
       "source_url": "https://github.com/PiPhi-io/piphi-network-huawei-solar",
       "import": {
         "mode": "repository",

@@ -16,6 +16,11 @@ The seven package names do not represent seven comparable integrations.
 
 The strongest supported slices are Aqara's signed regional API plus bounded switch/dimmer/cover control, ThinQConnect's profile-driven appliance model plus polling/push fallback, and Tuya's broad TinyTuya LAN path. Their largest gaps are credential/privacy hardening, explicit reauthentication/reconfiguration behavior, mutation safety, and real-account/hardware evidence.
 
+**Post-audit retirement (2026-11-29).** The Eufy package was first changed to a
+fail-closed authorization quarantine and then removed from the monorepo by
+product decision. The historical scorecard below remains an accurate
+description of the pinned 2026-11-16 revision, not a current package claim.
+
 ## Method and interpretation
 
 This is a static portfolio audit, not a device certification. It reviewed package source, manifests, capability catalogs, tests, central CI/release workflows, and repository history at the revision above. Comparators are current first-party Home Assistant documentation plus official vendor or owning-library sources appropriate to each architecture. Where no matching first-party Home Assistant integration exists, this report says so rather than treating a similarly named integration as equivalent.
@@ -74,6 +79,11 @@ Ratings in the scorecard mean:
 **Missing vertical slice.** No account login, two-factor/captcha challenge handling, region/session lifecycle, station/device identity, event channel, camera stream, or command dispatch exists. Security mutations—arm/disarm, lock/unlock, alarm, and privacy-affecting camera controls—need stronger confirmation, authorization, auditing, and test requirements than ordinary appliance writes.
 
 **Comparator boundary.** Home Assistant's `eufy`/EufyHome material concerns a different product/API surface and is not Eufy Security parity. There is no matching first-party Home Assistant Eufy Security integration to score against; any owning custom sidecar or library is architectural guidance only.
+
+**Current disposition.** The monorepo package is retired. It must not be
+restored without a provider-issued agreement/API contract, resolved package
+licensing, and a new security and governance review. See
+[`eufy-security-retirement.md`](eufy-security-retirement.md).
 
 ### ThinQConnect
 
