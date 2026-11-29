@@ -18,10 +18,11 @@ MAX_RETRY_SECONDS = 3_600
 
 
 class ProviderError(RuntimeError):
-    def __init__(self, kind: str, status: int | None = None) -> None:
+    def __init__(self, kind: str, status: int | None = None, headers: Mapping[str, str] | None = None) -> None:
         super().__init__(kind)
         self.kind = kind
         self.status = status
+        self.headers = dict(headers or {})
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,7 @@ def retry_deadline(headers: Mapping[str, str], now: datetime, failures: int, jit
     else:
         explicit = _http_date(retry)
     base = min(MAX_RETRY_SECONDS, 60 * 2 ** min(max(failures - 1, 0), 6))
-    bounded = now + timedelta(seconds=base + jitter(0, base * 0.1))
+    bounded = now + timedelta(seconds=MIN_POLL_SECONDS + base + jitter(0, base * 0.1))
     return max(bounded, explicit or now, _http_date(headers.get("Expires")) or now)
 
 
@@ -107,29 +108,51 @@ class MetNoClient:
             headers["If-None-Match"] = str(cached["etag"])
         if cached and cached.get("last_modified"):
             headers["If-Modified-Since"] = str(cached["last_modified"])
-        try:
-            response = await self.client.get(ENDPOINT, params={"lat": lat, "lon": lon, "altitude": altitude}, headers=headers)
-        except httpx.HTTPError as exc:
-            raise ProviderError("transport") from exc
+        response = await self._get({"lat": lat, "lon": lon, "altitude": altitude}, headers)
         if response.status_code == 304:
             if not cached or not isinstance(cached.get("payload"), dict):
-                raise ProviderError("cold_304", 304)
+                response = await self._get(
+                    {"lat": lat, "lon": lon, "altitude": altitude},
+                    {key: value for key, value in headers.items() if not key.startswith("If-")},
+                )
+                if response.status_code == 304:
+                    raise ProviderError("cold_304", 304, response.headers)
+                payload, not_modified = self._payload_from_full_response(response)
+                return self._result(response, payload, cached, now, not_modified)
             try:
                 payload = validate_payload(cached["payload"])
-            except ProviderError as exc:
-                raise ProviderError("cold_304", 304) from exc
+            except ProviderError:
+                response = await self._get(
+                    {"lat": lat, "lon": lon, "altitude": altitude},
+                    {key: value for key, value in headers.items() if not key.startswith("If-")},
+                )
+                if response.status_code == 304:
+                    raise ProviderError("cold_304", 304, response.headers)
+                payload, not_modified = self._payload_from_full_response(response)
+                return self._result(response, payload, cached, now, not_modified)
             not_modified = True
-        elif response.status_code in (200, 203):
-            try:
-                payload = validate_payload(response.json())
-            except (ValueError, UnicodeError) as exc:
-                raise ProviderError("malformed_json", response.status_code) from exc
-            not_modified = False
         else:
+            payload, not_modified = self._payload_from_full_response(response)
+        return self._result(response, payload, cached, now, not_modified)
+
+    async def _get(self, params: dict[str, str], headers: dict[str, str]) -> httpx.Response:
+        try:
+            return await self.client.get(ENDPOINT, params=params, headers=headers)
+        except httpx.HTTPError as exc:
+            raise ProviderError("transport") from exc
+
+    @staticmethod
+    def _payload_from_full_response(response: httpx.Response) -> tuple[dict[str, Any], bool]:
+        if response.status_code not in (200, 203):
             kind = "rate_limited" if response.status_code == 429 else "forbidden" if response.status_code == 403 else "bad_request" if response.status_code == 400 else "server_error" if response.status_code >= 500 else "http_error"
-            error = ProviderError(kind, response.status_code)
-            error.headers = dict(response.headers)
-            raise error
+            raise ProviderError(kind, response.status_code, response.headers)
+        try:
+            return validate_payload(response.json()), False
+        except (ValueError, UnicodeError) as exc:
+            raise ProviderError("malformed_json", response.status_code) from exc
+
+    @staticmethod
+    def _result(response: httpx.Response, payload: dict[str, Any], cached: dict[str, Any] | None, now: datetime, not_modified: bool) -> FetchResult:
         floor = now + timedelta(seconds=MIN_POLL_SECONDS)
         next_fetch = max(floor, _http_date(response.headers.get("Expires")) or now)
         return FetchResult(payload, response.headers.get("ETag") or (cached or {}).get("etag"), response.headers.get("Last-Modified") or (cached or {}).get("last_modified"), next_fetch, not_modified, response.status_code == 203)

@@ -10,10 +10,20 @@ PiPhi cloud-polling integration for configured latitude, longitude, ground eleva
 - Coordinates are limited to four decimal places; elevation is whole metres.
 - Identical requests wait at least three hours and honor later `Expires` and `Retry-After` deadlines.
 - `ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since`, and `304` reuse are supported.
-- Retry uses bounded exponential backoff with positive jitter; concurrent refreshes and background deliveries are bounded.
+- Failed identical requests retain the three-hour floor, add bounded exponential backoff with positive jitter, and honor later quota/expiry deadlines; concurrent refreshes and background deliveries are bounded.
 - Valid last-good data survives provider failures and restarts as explicitly stale data.
+- A corrupt cached body followed by `304` is recovered with one unconditional request; another `304` fails closed as `cold_304`.
 
-No live-provider qualification is claimed. Tests use deterministic, network-disabled fixtures with provenance in `tests/fixtures/locationforecast-complete.json`.
+No live-provider qualification is claimed. Tests use deterministic, network-disabled fixtures. The compatibility matrices in `tests/fixtures/` cover schema drift, unknown fields, partial series, DST transitions, non-hour timezone offsets, cache revalidation, quota/error transitions, and recovery.
+
+Provider status handling preserves last-good state as stale:
+
+| Status | Runtime state | Next identical request |
+| --- | --- | --- |
+| `400` | `bad_request` | Three-hour floor plus bounded backoff |
+| `403` | `forbidden` | Three-hour floor plus bounded backoff |
+| `429` | `rate_limited` | Later of the floor/backoff and `Retry-After`/`Expires` |
+| `5xx` | `server_error` | Later of the floor/backoff and `Retry-After`/`Expires` |
 
 ## Scope
 
@@ -26,8 +36,9 @@ Excluded from v1: alerts, radar/maps/nowcast, geocoding, historical data, arbitr
 ```bash
 PDM_IGNORE_ACTIVE_VENV=1 pdm install -G dev
 PDM_IGNORE_ACTIVE_VENV=1 pdm run pytest
-npx --yes @piphi-network/cli@0.6.0 validate -C .
-npx --yes @piphi-network/cli@0.6.0 inspect -C .
+npx --yes @piphi-network/cli@0.6.1 validate -C .
+npx --yes @piphi-network/cli@0.6.1 inspect -C .
+npx --yes @piphi-network/cli@0.6.1 publish-check -C .
 ```
 
 Non-health endpoints fail closed unless Core provides `PIPHI_INTEGRATION_INTERNAL_TOKEN`. For local non-production tests only, set `PIPHI_ALLOW_UNAUTHENTICATED=true`.
@@ -40,5 +51,7 @@ The manifest requires a read-only, all-capabilities-dropped container and persis
 docker build -t piphi-network-met-no:0.1.1 .
 pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.1 --version 0.1.1 --revision "$(git rev-parse HEAD)"
 ```
+
+Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume, verifies restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak.
 
 Scaffold and upstream reference provenance is recorded in `docs/provenance.md`.
