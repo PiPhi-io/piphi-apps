@@ -12,9 +12,9 @@ from app_tooling import validate_all_apps
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY_PATH = ROOT / "migration" / "inventory.json"
 EXPECTED_COUNTS = {
-    "entries": 64,
+    "entries": 65,
     "repositories": 60,
-    "integrations": 43,
+    "integrations": 44,
     "platform_services": 11,
     "widgets": 10,
 }

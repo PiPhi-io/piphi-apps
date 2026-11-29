@@ -1,0 +1,37 @@
+{
+  "$schema": "./schema/piphi-manifest.schema.json",
+  "manifest_version": "1.0",
+  "id": "piphi-network-nut",
+  "name": "Network UPS Tools",
+  "version": "0.1.0",
+  "description": "Read-only local monitoring of one or more UPSes exposed by an existing NUT upsd server.",
+  "metadata": {"generator": "piphi-network-create", "cli_version": "0.6.0", "scaffold_version": "0.4.0", "preset": "sensor-device", "domain": "local-device", "preset_summary": "Local device starter with polling cadence and device diagnostics hooks."},
+  "maintainer": {"name": "PiPhi Integrations Team", "website": "https://github.com/PiPhi-io"},
+  "license": "Apache-2.0",
+  "image": "ghcr.io/piphi-io/piphi-network-nut:0.1.0",
+  "runtime_requirements": ["local_network_access", "secrets_or_api_tokens", "persistent_app_data"],
+  "platforms": ["linux"],
+  "runtime": {"linux": {"type": "container", "container": {"image": "ghcr.io/piphi-io/piphi-network-nut:0.1.0", "read_only": true, "ports": [{"container": 8090}], "environment": {"LOG_LEVEL": "info", "PIPHI_NUT_STATE_PATH": "/data/nut-state.json"}, "restart_policy": {"name": "unless-stopped", "maximum_retry_count": 0}}, "discovery": {"method": "direct", "inputs": [{"name": "host", "label": "upsd host", "type": "text", "required": true}, {"name": "port", "label": "upsd port", "type": "number", "required": true}]}}},
+  "onboarding": {"mode": "manual"},
+  "runtime_contract": {"version": 1, "port_binding": "core_allocated", "port_env": "PORT"},
+  "api": {"required": ["health", "entities", "command", "config", "ui_config"], "endpoints": {"health": "/health", "diagnostics": "/diagnostics", "discover": "/discover", "entities": "/entities", "state": "/state", "config": "/config", "config_sync": "/config/sync", "deconfigure": "/deconfigure", "ui_config": "/ui-config", "events": "/events", "command": "/command"}},
+  "config": {"source": "endpoint", "endpoint": "/ui-config", "required": true, "editable_fields": ["host", "port", "alias", "username", "password", "tls_policy", "custom_ca_path", "poll_interval_seconds", "stale_after_seconds"], "runtime_fields": ["id", "config_id", "container_id", "device_id"], "identity_fields": ["host", "port"]},
+  "identity": {"fields": ["host", "port"]},
+  "capabilities": {
+    "connected": {"kind": "sensor", "unit": "bool"}, "available": {"kind": "sensor", "unit": "bool"}, "stale": {"kind": "sensor", "unit": "bool"},
+    "online": {"kind": "sensor", "unit": "bool"}, "on_battery": {"kind": "sensor", "unit": "bool"}, "low_battery": {"kind": "sensor", "unit": "bool"},
+    "status_raw": {"kind": "sensor", "unit": "string"}, "alarms": {"kind": "sensor", "unit": "string"},
+    "battery_charge_percent": {"kind": "sensor", "unit": "%"}, "battery_runtime_seconds": {"kind": "sensor", "unit": "s"}, "load_percent": {"kind": "sensor", "unit": "%"},
+    "input_voltage_v": {"kind": "sensor", "unit": "V"}, "output_voltage_v": {"kind": "sensor", "unit": "V"}, "freshness_timestamp": {"kind": "sensor", "unit": "timestamp"}
+  },
+  "commands": {}, "entities": [],
+  "marketplace": {
+    "metadata_version": 2, "brand_domain": "networkupstools.org", "display_name": "Network UPS Tools", "summary": "Monitor UPS status from an existing local NUT server without controlling it.",
+    "category": "energy", "device_types": ["ups"], "protocols": ["nut_upsd"], "regions": ["WW"], "languages": ["en"], "discovery_methods": ["direct"], "connectivity": "local", "offline_support": "stale_last_good",
+    "publisher": {"name": "PiPhi Integrations Team", "website_url": "https://github.com/PiPhi-io", "support_url": "https://github.com/PiPhi-io/piphi-apps/issues", "security_contact": "support@piphi.io"},
+    "access": [{"id": "local_network", "label": "Local network", "reason": "Connects only to the configured private/local upsd endpoint.", "required": true}, {"id": "credentials", "label": "Optional read-only credentials", "reason": "Authenticates after verified STARTTLS when the server requires read access credentials.", "required": false}, {"id": "persistent_data", "label": "Persistent app data", "reason": "Restores transition baselines and stale last-good readings after restart.", "required": true}],
+    "compatibility": [{"brand": "Network UPS Tools", "model": "upsd protocol 1.1-1.3 compatible servers", "regions": ["WW"]}],
+    "documentation_url": "https://github.com/PiPhi-io/piphi-apps/tree/main/apps/integrations/piphi-network-nut", "support_url": "https://github.com/PiPhi-io/piphi-apps/issues", "changelog_url": "https://github.com/PiPhi-io/piphi-apps/releases",
+    "quality_tier": "unrated", "governance": {"schema_version": 1, "publication_status": "draft", "rollout_percent": 0, "lifecycle_status": "active", "qualification": {"status": "unverified"}}
+  }
+}
