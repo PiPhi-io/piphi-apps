@@ -3451,9 +3451,9 @@
       "type": "integration",
       "source": {
         "folder": "apps/integrations/piphi-network-waste-collection",
-        "source_version": "0.1.0",
+        "source_version": "0.2.0",
         "manifest_path": "manifest.json",
-        "manifest_image": "docker.io/piphinetwork/piphi-network-waste-collection:0.1.0",
+        "manifest_image": "ghcr.io/piphi-io/piphi-network-waste-collection:0.2.0",
         "imported_from": "https://github.com/PiPhi-io/piphi-network-waste-collection",
         "ci_enforcement": "legacy-static",
         "ci_build_container": false,
@@ -3468,34 +3468,45 @@
           "linux/amd64",
           "linux/arm64"
         ],
-        "publishing_mode": "piphi_managed",
+        "publishing_mode": "external",
         "publishing_target": {
           "registry": "ghcr.io",
           "repository": "piphi-io/piphi-network-waste-collection"
         },
-        "expected_tag": "apps/piphi-network-waste-collection/v0.1.0",
+        "expected_tag": "apps/piphi-network-waste-collection/v0.2.0",
         "tag_present_locally": false,
-        "registry_ref": null,
-        "registry_image": "docker.io/piphinetwork/piphi-network-waste-collection:0.1.0",
-        "image_digest": null,
-        "immutable_image": null,
-        "platforms_verified": false,
-        "oci_labels_verified": false,
-        "sbom_verified": false,
-        "provenance_verified": false,
-        "attestations_verified": false,
-        "non_root_verified": false
+        "registry_ref": "v0.2.0",
+        "registry_image": "ghcr.io/piphi-io/piphi-network-waste-collection:0.2.0",
+        "image_digest": "sha256:d885d1f91f81c178c8f28a83187bcbd913c132b6554f21df0f1bd80760d248fd",
+        "immutable_image": "ghcr.io/piphi-io/piphi-network-waste-collection@sha256:d885d1f91f81c178c8f28a83187bcbd913c132b6554f21df0f1bd80760d248fd",
+        "platforms_verified": true,
+        "oci_labels_verified": true,
+        "sbom_verified": true,
+        "provenance_verified": true,
+        "attestations_verified": true,
+        "non_root_verified": true,
+        "platform_digests": {
+          "linux/amd64": "sha256:dd3e684d96669e1c3d4a762d1372abf73b903e631c625c1738ff33e5a1b55e9a",
+          "linux/arm64": "sha256:22c22d66a0e4735bdf8858a555f47d003cfd1f6c029625c58cfc2fa568b9c728"
+        },
+        "source_revision": "75f097f65668fa926a733411e6ac18ca502e227c",
+        "registry_revision": "caae353667098f62631af112ca67cb2da312d5a9",
+        "release_url": "https://github.com/PiPhi-io/piphi-network-waste-collection/releases/tag/v0.2.0",
+        "release_workflow_url": "https://github.com/PiPhi-io/piphi-network-waste-collection/actions/runs/46274181294",
+        "source_pr_url": "https://github.com/PiPhi-io/piphi-network-waste-collection/pull/4",
+        "registry_pr_url": "https://github.com/PiPhi-io/piphi-nework-registry/pull/156",
+        "registry_ci_url": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46274851447",
+        "verified_at": "2026-11-29",
+        "verification_note": "Release workflow 46274181294 qualified the exact published digest with controlled clocks, IANA timezone data, frozen synthetic fixtures with provenance, injected persistence failures, migration/restart tests, Runtime TestKit helpers, and property tests. The multi-architecture index and platform manifests, OCI labels, SBOM, provenance, GitHub and OCI attestations, non-root read-only execution, health, and fail-closed runtime routes were verified. Scope remains provider-independent manual data: no municipality lookup, scraping, automatic provider sync, calendar import, Home Assistant certification, or PiPhi qualification is claimed; governance remains draft, 0% rollout, active, unrated, and qualification unverified."
       },
       "registry": {
-        "version": "0.1.0",
+        "version": "0.2.0",
         "repo_url": "https://github.com/PiPhi-io/piphi-network-waste-collection",
         "manifest_path": "manifest.json",
         "owner": "PiPhi-io",
         "trust_level": "official",
-        "risk_level": "moderate",
-        "runtime_requirements": [
-          "secrets_or_api_tokens"
-        ],
+        "risk_level": "low",
+        "runtime_requirements": [],
         "quality_tier": "unrated",
         "publication_status": "draft",
         "rollout_percent": 0,
@@ -3505,19 +3516,21 @@
       "consistency": {
         "source_registry_version_match": true,
         "source_registry_image_match": true,
-        "immutable_registry_image": false
+        "immutable_registry_image": true
       },
       "home_assistant": {
         "kind": "architecture",
-        "name": "Home Assistant ReCollect Waste and HA IQS",
+        "name": "Home Assistant calendar, entity, config-flow, and IQS patterns; no provider equivalence",
         "sources": [
-          "https://github.com/home-assistant/core/tree/dev/homeassistant/components/recollect_waste",
+          "https://developers.home-assistant.io/docs/core/entity/calendar/",
+          "https://developers.home-assistant.io/docs/config_entries_config_flow_handler/",
           "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"
         ]
       },
       "audit": {
         "status": "audited",
         "evidence": [
+          "apps/integrations/piphi-network-waste-collection/docs/contract.md",
           "docs/home-assistant-parity/ledger.md"
         ]
       }
