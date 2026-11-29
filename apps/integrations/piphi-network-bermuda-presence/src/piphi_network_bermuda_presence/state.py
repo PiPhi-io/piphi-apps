@@ -2,20 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import os
+from copy import deepcopy
 from typing import Any
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
     AutomationRegistry,
+    RuntimeConfigSnapshot,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
     build_runtime_identity,
+    build_sync_response,
     create_runtime_starter,
 )
 
 from .contract import CAPABILITIES, COMMANDS
 from .coordinator import PresenceCoordinator, entity_id
 from .gateway import GatewayError
+from .persistence import load_state, save_state
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -37,7 +41,12 @@ automations = AutomationRegistry(
 capabilities = CAPABILITIES
 commands = COMMANDS
 coordinators: dict[str, PresenceCoordinator] = {}
+_configs: dict[str, DeviceConfig] = {}
+_persisted_state: dict[str, dict[str, Any]] = {}
 _config_lock = asyncio.Lock()
+_persist_task: asyncio.Task[None] | None = None
+state_loader = load_state
+state_saver = save_state
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
@@ -94,65 +103,166 @@ def _reject_duplicate_target(entry: dict[str, Any]) -> None:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    async with _config_lock:
+        await _apply_config_unlocked(config)
+
+
+async def _apply_config_unlocked(config: DeviceConfig) -> None:
     entry = make_entry(config)
     config_id = str(entry["config_id"])
-    async with _config_lock:
-        _reject_duplicate_target(entry)
+    _reject_duplicate_target(entry)
 
-        def transition(event_type, device) -> None:
-            append_runtime_event(event_type, entry, {
-                "entity_id": entity_id(config_id, device.handle),
-                "presence": device.presence,
-                "area_id": device.area_id,
-            })
+    def transition(event_type, device) -> None:
+        append_runtime_event(event_type, entry, {
+            "entity_id": entity_id(config_id, device.handle),
+            "presence": device.presence,
+            "area_id": device.area_id,
+        })
 
-        coordinator = PresenceCoordinator(config, transition)
-        try:
-            await coordinator.start()
-        except (GatewayError, ValueError):
+    coordinator = PresenceCoordinator(config, transition, on_update=schedule_persist)
+    if engine := getattr(coordinator, "engine", None):
+        engine.restore_last_good(
+            (_persisted_state.get(config_id) or {}).get("devices", {}),
+            lambda handle: entity_id(config_id, handle),
+        )
+    old = coordinators.get(config_id)
+    try:
+        await coordinator.start()
+    except (GatewayError, ValueError):
+        same_remote_consumer = bool(
+            old is not None
+            and old.config.gateway_url.rstrip("/") == config.gateway_url.rstrip("/")
+            and old.consumer_id == coordinator.consumer_id
+        )
+        if same_remote_consumer:
+            await coordinator.stop(unregister=False)
+        else:
             await coordinator.stop()
-            raise
+        if same_remote_consumer and old is not None and old.client is not None:
+            await old.client.register(old.consumer_id, old.config.selected_device_handles)
+        raise
 
-        old = coordinators.get(config_id)
-        coordinators[config_id] = coordinator
-        registry.set(config_id, entry)
-        if old is not None:
-            same_remote_consumer = (
-                old.config.gateway_url.rstrip("/") == config.gateway_url.rstrip("/")
-                and old.consumer_id == coordinator.consumer_id
-            )
-            await old.stop(unregister=not same_remote_consumer)
-        registry.update_state(
-            config_id,
-            {
-                "connected": coordinator.gateway_available,
-                "coverage_degraded": True,
-                "tracking": coordinator.entity_states(),
-                "alias": config.alias,
-                "config_id": entry["config_id"],
-            },
-            device_id=entry["device_id"],
+    coordinators[config_id] = coordinator
+    _configs[config_id] = config
+    registry.set(config_id, entry)
+    if old is not None:
+        same_remote_consumer = (
+            old.config.gateway_url.rstrip("/") == config.gateway_url.rstrip("/")
+            and old.consumer_id == coordinator.consumer_id
         )
-        append_runtime_event(
-            "runtime.config.applied",
-            entry,
-            {"selected_device_count": len(config.selected_device_handles), "alias": config.alias},
-        )
+        await old.stop(unregister=not same_remote_consumer)
+    registry.update_state(
+        config_id,
+        {
+            "connected": coordinator.gateway_available,
+            "coverage_degraded": True,
+            "tracking": coordinator.entity_states(),
+            "alias": config.alias,
+            "config_id": entry["config_id"],
+        },
+        device_id=entry["device_id"],
+    )
+    append_runtime_event(
+        "runtime.config.applied",
+        entry,
+        {"selected_device_count": len(config.selected_device_handles), "alias": config.alias},
+    )
+    await persist_runtime_state()
 
 
 async def remove_config(config_id: str) -> bool:
+    async with _config_lock:
+        return await _remove_config_unlocked(config_id)
+
+
+async def _remove_config_unlocked(config_id: str) -> bool:
     coordinator = coordinators.pop(config_id, None)
     if coordinator:
         await coordinator.stop()
     entry = registry.remove(config_id)
+    _configs.pop(config_id, None)
     if entry is None:
         return False
     append_runtime_event(
         "runtime.config.removed",
         entry,
-        {"host": entry.get("host"), "alias": entry.get("alias")},
+        {"alias": entry.get("alias")},
     )
+    await persist_runtime_state()
     return True
+
+
+async def apply_config_snapshot(snapshot: RuntimeConfigSnapshot, *, restored: bool = False) -> dict[str, Any]:
+    """Apply one Core generation atomically, restoring remote registrations on failure."""
+    async with _config_lock:
+        if config_sync.is_stale(snapshot):
+            return config_sync.build_stale_response(snapshot=snapshot, active_config_ids=registry.ids())
+        incoming = {str(config.config_id or config.id): config for config in snapshot.configs}
+        if len(incoming) != len(snapshot.configs):
+            raise ValueError("configuration snapshot contains duplicate config IDs")
+        old_configs = dict(_configs)
+        old_events = deepcopy(registry.recent_events)
+        old_generation = config_sync.get_current_generation()
+        try:
+            # apply_config owns the same lock for standalone updates; release it
+            # while reconciling this already serialized generation.
+            for config in incoming.values():
+                await _apply_config_unlocked(config)
+            removed = [config_id for config_id in list(registry.ids()) if config_id not in incoming]
+            for config_id in removed:
+                await _remove_config_unlocked(config_id)
+            generation = config_sync.mark_generation(snapshot.generation)
+        except Exception:
+            for config_id in list(_configs):
+                if config_id not in old_configs:
+                    await _remove_config_unlocked(config_id)
+            for config in old_configs.values():
+                await _apply_config_unlocked(config)
+            registry.recent_events.clear()
+            registry.recent_events.extend(old_events)
+            runtime.process_state.current_generation = old_generation
+            raise
+        return build_sync_response(
+            status="synced", container_id=snapshot.container_id, reason=snapshot.reason,
+            generation=generation, applied=list(incoming), removed=removed,
+            active_config_ids=registry.ids(), metadata={"atomic": True, "restored": restored},
+        )
+def _persistable_entries() -> dict[str, dict[str, Any]]:
+    return {
+        config_id: {
+            "devices": {
+                entity_id(config_id, handle): {
+                    "last_good_presence": device.last_good_presence,
+                    "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
+                }
+                for handle, device in coordinator.engine.devices.items()
+            }
+        }
+        for config_id, coordinator in coordinators.items()
+        if hasattr(coordinator, "engine")
+    }
+
+
+async def persist_runtime_state() -> None:
+    records = _persistable_entries()
+    await asyncio.to_thread(state_saver, records)
+    _persisted_state.clear()
+    _persisted_state.update(deepcopy(records))
+
+
+def schedule_persist() -> None:
+    global _persist_task
+    if _persist_task is None or _persist_task.done():
+        _persist_task = asyncio.create_task(persist_runtime_state(), name="bermuda-presence-persist")
+
+
+async def restore_runtime_state() -> None:
+    try:
+        records = await asyncio.to_thread(state_loader)
+    except (OSError, TypeError, ValueError):
+        records = {}
+    _persisted_state.clear()
+    _persisted_state.update(records)
 
 
 def _register_automation_actions() -> None:
@@ -179,7 +289,9 @@ def _register_automation_actions() -> None:
             )
             coordinator = coordinators.get(config_id)
             if coordinator is not None and _command_name == "refresh":
-                asyncio.create_task(coordinator.refresh_once())
+                refresh_queued = coordinator.request_refresh()
+            else:
+                refresh_queued = False
             return {
                 "event": event,
                 "command": _command_name,
@@ -187,7 +299,7 @@ def _register_automation_actions() -> None:
                 "config_id": config_id,
                 "target": target,
                 "params": request.args,
-                "refresh_queued": coordinator is not None,
+                "refresh_queued": refresh_queued,
             }
 
         automations.action(

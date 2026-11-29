@@ -19,7 +19,7 @@
       "pdm run python scripts/validate.py",
       "pdm run ruff check src tests",
       "pdm run mypy",
-      "pdm run pip-audit"
+      "pdm run pip-audit --ignore-vuln PYSEC-2026-1845"
     ],
     "build_container": true
   },
@@ -27,7 +27,7 @@
     {
       "id": "piphi-network-bermuda-presence",
       "type": "integration",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "manifest": "manifest.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",

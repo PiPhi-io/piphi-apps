@@ -9,6 +9,7 @@ import httpx
 
 MAX_DATA_ITEMS = 32
 MAX_DATA_BYTES = 512
+MAX_OBSERVATIONS = 256
 
 
 class GatewayError(RuntimeError):
@@ -88,12 +89,18 @@ class Observation:
         uuids = raw.get("service_uuids", [])
         if not isinstance(uuids, list) or len(uuids) > 64 or not all(isinstance(v, str) and len(v) <= 64 for v in uuids):
             raise GatewayError("invalid service_uuids")
+        sequence = raw.get("sequence")
+        monotonic = raw.get("observed_monotonic_ms")
+        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
+            raise GatewayError("invalid sequence")
+        if not isinstance(monotonic, int) or isinstance(monotonic, bool) or monotonic < 0:
+            raise GatewayError("invalid observed_monotonic_ms")
         return cls(
-            sequence=int(raw["sequence"]),
+            sequence=sequence,
             device_handle=handle,
             receiver_id=receiver,
             receiver_kind=str(raw.get("receiver_kind", "unknown"))[:64],
-            observed_monotonic_ms=int(raw["observed_monotonic_ms"]),
+            observed_monotonic_ms=monotonic,
             ingested_at=_utc(raw.get("ingested_at")),
             replayed=bool(raw.get("replayed", False)),
             rssi=rssi,
@@ -148,10 +155,12 @@ class BleGatewayClient:
         if bool(payload.get("gap")):
             raise CursorGap("observation cursor gap")
         rows = payload.get("observations", payload.get("items", []))
-        if not isinstance(rows, list):
+        if not isinstance(rows, list) or len(rows) > min(limit, MAX_OBSERVATIONS):
             raise GatewayError("invalid observations response")
         observations = tuple(Observation.from_payload(row) for row in rows if isinstance(row, dict))
         cursor = int(payload.get("cursor", observations[-1].sequence if observations else after))
+        if cursor < after or any(item.sequence > cursor for item in observations):
+            raise GatewayError("invalid observation cursor")
         return ObservationPage(observations, cursor, receiver_healthy=payload.get("receiver_healthy") is True)
 
     async def snapshot(self, consumer_id: str) -> dict[str, Any]:

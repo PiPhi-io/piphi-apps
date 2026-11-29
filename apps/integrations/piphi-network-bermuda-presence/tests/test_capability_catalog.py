@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from piphi_runtime_testkit_python import build_runtime_headers
 
 from piphi_network_bermuda_presence.coordinator import PresenceCoordinator
 from piphi_network_bermuda_presence.main import app
@@ -116,6 +117,7 @@ async def test_config_apply_emits_the_implemented_behavior_event(monkeypatch) ->
 
     monkeypatch.setattr(PresenceCoordinator, "start", connected_start)
     transport = httpx.ASGITransport(app=app)
+    headers = build_runtime_headers(container_id="bermuda-test", internal_token="bermuda-test-token")
     config_id = "capability-catalog-test"
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         try:
@@ -130,22 +132,24 @@ async def test_config_apply_emits_the_implemented_behavior_event(monkeypatch) ->
                     "receivers": [{"receiver_id": "r1", "area_id": "lab", "area_name": "Lab"}],
                     "alias": "Coverage Test",
                 },
+                headers=headers,
             )
             assert response.status_code == 200
-            events = (await client.get("/events")).json()["events"]
+            events = (await client.get("/events", headers=headers)).json()["events"]
             assert any(
                 event["event_type"] == "runtime.config.applied"
                 and event["config_id"] == config_id
                 for event in events
             )
         finally:
-            await client.post(f"/deconfigure/{config_id}")
+            await client.post(f"/deconfigure/{config_id}", headers=headers)
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["set_power", "identify", "send_arbitrary_command"])
 async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
     transport = httpx.ASGITransport(app=app)
+    headers = build_runtime_headers(container_id="bermuda-test", internal_token="bermuda-test-token")
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.post(
             "/command",
@@ -155,6 +159,7 @@ async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> No
                 "target": {"device_id": "demo-device", "config_id": "demo-device"},
                 "params": {},
             },
+            headers=headers,
         )
     assert response.status_code == 400
     assert response.json()["detail"] == f"Unsupported command: {command}"
