@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import os
 from collections import deque
 from collections.abc import Callable
@@ -125,7 +126,10 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
 
 
 def _number(value: Any) -> float | None:
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def normalize_component(key: str, status: dict[str, Any]) -> dict[str, Any] | None:
@@ -468,7 +472,7 @@ async def _refresh(request: AutomationActionRequest) -> AutomationActionResult:
         snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
     except (ShellyClientError, RuntimeError, TimeoutError):
         return AutomationActionResult.failure("Shelly snapshot refresh failed.", retryable=True)
-    return AutomationActionResult.success({"status": "ok", "component_count": len(snapshot.status)})
+    return AutomationActionResult.success({"component_count": len(snapshot.status)})
 
 
 async def _set_switch(request: AutomationActionRequest) -> AutomationActionResult:
@@ -491,12 +495,14 @@ async def _set_switch(request: AutomationActionRequest) -> AutomationActionResul
         snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
     except (ShellyClientError, RuntimeError, TimeoutError):
         return AutomationActionResult.failure(
-            "Switch outcome is unknown; state reconciliation failed.", retryable=False
+            "Switch outcome is unknown; state reconciliation failed.",
+            retryable=False,
+            metadata={"delivery_status": "ambiguous"},
         )
     observed = snapshot.status.get(key, {}).get("output")
     if observed is not on:
         return AutomationActionResult.failure("Switch did not reach the requested state.", retryable=False)
-    return AutomationActionResult.success({"status": "ok", "channel": channel, "on": on})
+    return AutomationActionResult.success({"channel": channel, "on": on})
 
 
 automations.action("refresh", label="Refresh Shelly snapshot")(_refresh)

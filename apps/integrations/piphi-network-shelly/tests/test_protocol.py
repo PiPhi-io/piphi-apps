@@ -68,6 +68,20 @@ def test_partial_status_merge_ignores_unsupported_components() -> None:
     assert "switch:200" not in merged
 
 
+def test_non_finite_device_metrics_are_not_published() -> None:
+    snapshot = load_ha_fixture()
+    snapshot.status["switch:0"]["apower"] = float("nan")
+    snapshot.status["switch:0"]["voltage"] = float("inf")
+
+    components, metrics, units = normalize_snapshot(snapshot)
+
+    switch = next(item for item in components if item["key"] == "switch:0")
+    assert "power_w" not in switch
+    assert "voltage_v" not in switch
+    assert "switch_0_power_w" not in metrics
+    assert "switch_0_voltage_v" not in units
+
+
 @pytest.mark.anyio
 async def test_dns_rebinding_public_or_mixed_answers_fail_before_connect(monkeypatch) -> None:
     loop = asyncio.get_running_loop()
