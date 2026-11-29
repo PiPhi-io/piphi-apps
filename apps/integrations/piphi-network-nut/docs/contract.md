@@ -1,6 +1,6 @@
 # Runtime Contract
 
-- Integration: `piphi-network-nut` 0.1.0
+- Integration: `piphi-network-nut` 0.1.1
 - Kind/domain: Python integration / local device
 - Deployment: container, Core-assigned `PORT`, manual onboarding
 - Upstream: read-only TCP connection to an existing `upsd`
