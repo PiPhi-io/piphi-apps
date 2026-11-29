@@ -180,9 +180,13 @@ def test_discovery_returns_mixed_thinq_devices(monkeypatch) -> None:
                 "country_code": "US",
                 "client_id": "client-1",
             },
+            headers=build_runtime_headers(
+                container_id="runtime-discovery",
+                internal_token="discovery-token",
+            ),
         )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     payload = response.json()
     assert len(payload["devices"]) == 2
     assert payload["devices"][0]["device_type"] == "DEVICE_AIR_CONDITIONER"
@@ -190,14 +194,26 @@ def test_discovery_returns_mixed_thinq_devices(monkeypatch) -> None:
 
 
 def test_runtime_contract_declares_automation_endpoints() -> None:
+    reset_runtime_state()
+    runtime_context.auth.update(
+        container_id="runtime-contract",
+        internal_token="contract-token",
+    )
     with TestClient(app) as client:
-        response = client.get("/contract")
+        response = client.get(
+            "/contract",
+            headers=build_runtime_headers(
+                container_id="runtime-contract",
+                internal_token="contract-token",
+            ),
+        )
 
     assert response.status_code == 200
     payload = response.json()
     assert payload["integration_id"] == "lg-thinq-connect-api"
     assert payload["endpoints"] == {
         "health": "/health",
+        "accounts": "/accounts",
         "entities": "/entities",
         "events": "/events",
         "command": "/command",
@@ -207,6 +223,7 @@ def test_runtime_contract_declares_automation_endpoints() -> None:
     }
     assert set(payload["required"]) == {
         "health",
+        "accounts",
         "entities",
         "events",
         "command",
@@ -223,6 +240,10 @@ def test_discovery_simulation_needs_no_account_credentials() -> None:
         response = client.post(
             "/discover",
             json={"simulation_mode": True},
+            headers=build_runtime_headers(
+                container_id="runtime-simulator-discovery",
+                internal_token="simulator-discovery-token",
+            ),
         )
 
     assert response.status_code == 200
@@ -709,8 +730,8 @@ def test_runtime_surfaces_do_not_expose_config_state_event_or_diagnostic_canarie
             },
             headers=headers,
         )
-        events = client.get("/events")
-        diagnostics = client.get("/diagnostics")
+        events = client.get("/events", headers=headers)
+        diagnostics = client.get("/diagnostics", headers=headers)
 
     assert configured.status_code == 200
     assert events.status_code == 200
@@ -748,8 +769,8 @@ def test_runtime_auth_bootstrap_rejects_takeover_and_protects_deconfigure(
     payload = {
         "id": "cfg-owner",
         "config_id": "cfg-owner",
-        "device_id": "sim-thinq-ac",
-        "device_type": "DEVICE_AIR_CONDITIONER",
+        "device_id": "sim-thinq-fridge",
+        "device_type": "DEVICE_REFRIGERATOR",
         "country_code": "US",
         "simulation_mode": True,
     }
@@ -822,7 +843,7 @@ def test_entities_and_state_include_read_only_device(mock_core, monkeypatch) -> 
         )
         assert config_response.status_code == 200
 
-        entities_response = client.get("/entities")
+        entities_response = client.get("/entities", headers=headers)
         assert entities_response.status_code == 200
         entities = entities_response.json()["entities"]
         assert len(entities) == 1
@@ -910,8 +931,8 @@ def test_multi_config_refresh_isolates_same_device_config_identities(monkeypatch
     offline = {
         "id": "cfg-offline",
         "config_id": "cfg-offline",
-        "device_id": "sim-thinq-ac",
-        "device_type": "DEVICE_AIR_CONDITIONER",
+        "device_id": "sim-thinq-fridge",
+        "device_type": "DEVICE_REFRIGERATOR",
         "country_code": "US",
         "simulation_mode": True,
     }
@@ -937,7 +958,7 @@ def test_multi_config_refresh_isolates_same_device_config_identities(monkeypatch
     assert payload["failures"] == {
         "cfg-offline": {
             "config_id": "cfg-offline",
-            "device_id": "sim-thinq-ac",
+            "device_id": "sim-thinq-fridge",
             "status_code": 502,
             "available": False,
         }
@@ -1030,7 +1051,7 @@ def test_command_route_blocks_mutation_while_reauthentication_is_required(
     assert executed == []
 
 
-def test_command_route_dispatches_family_specific_refrigerator_control(mock_core, monkeypatch) -> None:
+def test_live_command_route_blocks_unverified_refrigerator_control(mock_core, monkeypatch) -> None:
     reset_runtime_state()
     executed: list[dict] = []
 
@@ -1085,17 +1106,13 @@ def test_command_route_dispatches_family_specific_refrigerator_control(mock_core
             headers=headers,
         )
 
-    assert response.status_code == 200
-    assert replay.status_code == 200
-    assert response.json()["replayed"] is False
-    assert replay.json()["replayed"] is True
-    assert len(executed) == 1
-    assert executed[0]["control_method"] == "set_express_mode"
-    assert executed[0]["control_params"] == {"express_mode": "ON"}
-    assert response.json()["result"]["status"] == "ok"
+    assert response.status_code == 409
+    assert replay.status_code == 409
+    assert response.json()["detail"]["code"] == "live_write_unverified"
+    assert executed == []
 
 
-def test_command_route_dispatches_safe_profile_mapped_control(mock_core, monkeypatch) -> None:
+def test_live_command_route_blocks_unverified_profile_mapped_control(mock_core, monkeypatch) -> None:
     reset_runtime_state()
     executed: list[dict] = []
 
@@ -1163,10 +1180,9 @@ def test_command_route_dispatches_safe_profile_mapped_control(mock_core, monkeyp
 
     assert missing_auth.status_code == 401
     assert wrong_auth.status_code == 401
-    assert response.status_code == 200
-    assert executed[0]["control_method"] == "set_mode"
-    assert executed[0]["control_params"] == {"mode": "HEAT"}
-    assert response.json()["result"]["status"] == "ok"
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "live_write_unverified"
+    assert executed == []
 
 
 @pytest.mark.parametrize(
@@ -1542,7 +1558,7 @@ def test_command_route_accepts_in_range_temperature_and_reads_it_back() -> None:
             headers=headers,
         )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert readback.status_code == 200
     assert (
         readback.json()["entries"]["cfg-sim-ac"]["latest_state"]["target_temperature_c"]
@@ -1579,7 +1595,7 @@ def test_entities_expose_documented_profile_for_device_type(mock_core, monkeypat
         )
         assert config_response.status_code == 200
 
-        entities_response = client.get("/entities")
+        entities_response = client.get("/entities", headers=headers)
         assert entities_response.status_code == 200
         entity = entities_response.json()["entities"][0]
 

@@ -4,7 +4,11 @@ import inspect
 from contextlib import asynccontextmanager
 from typing import Any
 
-from piphi_network_thinqconnect.lib.normalization import normalize_discovered_device, stable_client_id
+from piphi_network_thinqconnect.lib.normalization import (
+    normalize_discovered_device,
+    stable_account_id,
+    stable_client_id,
+)
 from piphi_network_thinqconnect.lib.refrigerator import derive_refrigerator_controls
 
 
@@ -25,6 +29,44 @@ def classify_thinq_error(exc: Exception) -> ThinQClientError:
     """Classify SDK/HTTP failures without exposing vendor response bodies."""
     if isinstance(exc, ThinQClientError):
         return exc
+
+    sdk_code = getattr(exc, "code", None)
+    sdk_code_value = str(getattr(sdk_code, "value", sdk_code) or "")
+    # Official thinqconnect 1.0.14 error codes are authoritative. HTTP/text
+    # classification below remains a conservative transport fallback.
+    if sdk_code_value in {"1103", "1218", "1302"}:
+        return ThinQClientError(
+            "ThinQ personal access token is invalid, expired, or revoked",
+            category="invalid_pat",
+            retryable=False,
+        )
+    if sdk_code_value in {"1209", "1211", "1212", "1305", "1308", "1309"}:
+        return ThinQClientError(
+            "ThinQ account authorization does not permit this request",
+            category="authorization_required",
+            retryable=False,
+        )
+    if sdk_code_value == "1306":
+        return ThinQClientError(
+            "ThinQ request rate limit reached",
+            category="rate_limited",
+            retryable=True,
+        )
+    if sdk_code_value == "1307":
+        return ThinQClientError(
+            "ThinQ country or region is not eligible",
+            category="invalid_region",
+            retryable=False,
+        )
+    if sdk_code_value in {
+        "1205", "1210", "1213", "1219", "1220", "1221", "1224",
+        "2101", "2201", "2202", "2203", "2205", "2207",
+    }:
+        return ThinQClientError(
+            "ThinQ device is unavailable or unsupported",
+            category="unsupported_device",
+            retryable=False,
+        )
 
     status: int | None = None
     for candidate in (exc, getattr(exc, "response", None)):
@@ -101,7 +143,19 @@ class ThinQApiClient:
             )
         if not isinstance(raw_devices, list):
             raise ThinQClientError("ThinQ device list response was invalid")
-        return [normalize_discovered_device(device) for device in raw_devices if isinstance(device, dict)]
+        account_id = stable_account_id(
+            access_token=access_token,
+            country_code=country_code,
+        )
+        return [
+            {
+                **normalize_discovered_device(device),
+                "account_id": account_id,
+                "country_code": country_code.strip().upper(),
+            }
+            for device in raw_devices
+            if isinstance(device, dict)
+        ]
 
     async def fetch_device_snapshot(
         self,
@@ -127,20 +181,16 @@ class ThinQApiClient:
                 fallback_kwargs={"device_id": device_id},
                 allow_missing=False,
             )
+            # thinqconnect 1.0.14 exposes these exact signatures. It does not
+            # expose a separate "available controls" endpoint; writable
+            # controls are derived only from the returned device profile.
             raw_profile = await self._call_with_signatures(
                 api,
-                ["async_get_device_profile", "get_device_profile"],
-                [(device_id,), (device_type, device_id), tuple()],
-                fallback_kwargs={"device_type": device_type, "device_id": device_id},
+                ["async_get_device_profile"],
+                [(device_id,)],
                 allow_missing=True,
             )
-            raw_controls = await self._call_with_signatures(
-                api,
-                ["async_get_device_available_controls", "get_device_available_controls"],
-                [(device_type, device_id), (device_id,), tuple()],
-                fallback_kwargs={"device_type": device_type, "device_id": device_id},
-                allow_missing=True,
-            )
+            raw_controls = raw_profile if isinstance(raw_profile, dict) else {}
             if not raw_controls and str(device_type).strip().upper() == "DEVICE_REFRIGERATOR":
                 raw_controls = derive_refrigerator_controls(
                     raw_profile if isinstance(raw_profile, dict) else {}

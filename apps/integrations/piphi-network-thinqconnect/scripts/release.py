@@ -276,11 +276,7 @@ def update_primary_container_images(manifest: dict, *, docker_image: str, versio
     tagged_image = f"{docker_image}:{version}"
 
     top_level_image = manifest.get("image")
-    if (
-        isinstance(top_level_image, str)
-        and top_level_image.strip()
-        and image_repository(top_level_image) == docker_image
-    ):
+    if isinstance(top_level_image, str) and top_level_image.strip():
         manifest["image"] = tagged_image
 
     runtime = manifest.get("runtime")
@@ -294,7 +290,7 @@ def update_primary_container_images(manifest: dict, *, docker_image: str, versio
         if not isinstance(container, dict):
             continue
         image = container.get("image")
-        if isinstance(image, str) and image.strip() and image_repository(image) == docker_image:
+        if isinstance(image, str) and image.strip():
             container["image"] = tagged_image
 
 
@@ -361,6 +357,13 @@ def main() -> int:
 
     pyproject_path.write_text(write_pyproject_version(pyproject_text, target_version), encoding="utf-8")
     dump_manifest(manifest_path, manifest)
+    app_contract_path = repo_root / "piphi-app.json"
+    if app_contract_path.exists():
+        app_contract = load_manifest(app_contract_path)
+        for package in app_contract.get("packages", []):
+            if isinstance(package, dict) and package.get("id") == manifest.get("id"):
+                package["version"] = target_version
+        dump_manifest(app_contract_path, app_contract)
     print(target_version)
     return 0
 

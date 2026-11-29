@@ -12,18 +12,25 @@
     "python": "3.12"
   },
   "ci": {
-    "enforcement": "legacy-static",
+    "enforcement": "full",
     "commands": [
       "pdm install --check",
-      "pdm run pytest"
+      "pdm run pytest",
+      "npm --prefix widgets/thinqconnect-overview ci --ignore-scripts",
+      "npm --prefix widgets/thinqconnect-overview run build",
+      "npm --prefix widgets/thinqconnect-overview test",
+      "npm --prefix widgets/thinqconnect-overview run validate",
+      "npm --prefix widgets/thinqconnect-overview run conformance",
+      "pdm run python scripts/validate.py",
+      "pdm run python scripts/check_release.py v0.1.16"
     ],
-    "build_container": false
+    "build_container": true
   },
   "packages": [
     {
       "id": "lg-thinq-connect-api",
       "type": "integration",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "manifest": "src/manifest.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",

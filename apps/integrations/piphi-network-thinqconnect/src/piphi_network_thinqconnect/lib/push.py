@@ -15,6 +15,8 @@ from piphi_network_thinqconnect.lib.refrigerator import REFRIGERATOR_DEVICE_TYPE
 MAX_MESSAGE_BYTES = 1_048_576
 DEFAULT_RENEWAL_SECONDS = 24 * 60 * 60
 DEFAULT_DEDUP_TTL_SECONDS = 10 * 60
+MAX_MESSAGE_TASKS = 32
+MAX_PENDING_PUSH_CODES_PER_DEVICE = 32
 DEVICE_STATUS_MESSAGE = "DEVICE_STATUS"
 DEVICE_PUSH_MESSAGE = "DEVICE_PUSH"
 REFRIGERATOR_PUSH_EVENTS = frozenset(
@@ -212,6 +214,12 @@ class ThinQPushSupervisor:
                 }
             )
             self._streams[key] = stream
+        else:
+            # Reauthentication replaces the stream credentials in place. A
+            # reconnect is required before those credentials are used.
+            if stream.account.get("access_token") != entry.get("access_token"):
+                stream.account["access_token"] = entry["access_token"]
+                stream.changed.set()
         stream.devices[str(entry["id"])] = _Device(
             entry_id=str(entry["id"]),
             device_id=str(entry["device_id"]),
@@ -343,6 +351,14 @@ class ThinQPushSupervisor:
     def _start_message_task(self, stream: _AccountStream, payload: bytes | str) -> None:
         if stream.stopped.is_set():
             return
+        if len(stream.message_tasks) >= MAX_MESSAGE_TASKS:
+            self._emit_for_all(
+                stream,
+                "thinq.push.backpressure",
+                {"dropped": True, "maximum_pending": MAX_MESSAGE_TASKS, "polling_fallback": True},
+                "warning",
+            )
+            return
         task = asyncio.create_task(self._handle_message(stream, payload))
         stream.message_tasks.add(task)
         task.add_done_callback(stream.message_tasks.discard)
@@ -397,9 +413,20 @@ class ThinQPushSupervisor:
         ]
         for device in targets:
             if envelope.push_code:
-                stream.pending_push_codes.setdefault(device.entry_id, []).append(
-                    envelope.push_code
-                )
+                pending_codes = stream.pending_push_codes.setdefault(device.entry_id, [])
+                if len(pending_codes) < MAX_PENDING_PUSH_CODES_PER_DEVICE:
+                    pending_codes.append(envelope.push_code)
+                else:
+                    self._emit_event(
+                        device.entry_id,
+                        "thinq.push.backpressure",
+                        {
+                            "dropped": True,
+                            "maximum_pending_codes": MAX_PENDING_PUSH_CODES_PER_DEVICE,
+                            "polling_fallback": True,
+                        },
+                        "warning",
+                    )
             existing = stream.pending_refreshes.get(device.entry_id)
             if existing and not existing.done():
                 stream.refresh_again.add(device.entry_id)

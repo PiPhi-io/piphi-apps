@@ -1,11 +1,17 @@
-FROM node:22-slim AS piphi-widget
+FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS piphi-widget
 WORKDIR /widget
 COPY widgets/thinqconnect-overview/package*.json ./
 RUN npm ci --ignore-scripts
 COPY widgets/thinqconnect-overview/src ./src
 RUN npm run build
 
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS resolver
+WORKDIR /build
+RUN python -m pip install --no-cache-dir "pdm==2.29.7"
+COPY pyproject.toml pdm.lock ./
+RUN pdm export --prod --output /requirements.txt
+
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ARG RELEASE_VERSION=0.0.0-unqualified
 ARG SOURCE_REVISION=0000000000000000000000000000000000000000
@@ -30,13 +36,14 @@ WORKDIR /app
 RUN groupadd --system --gid 10001 piphi \
     && useradd --system --uid 10001 --gid piphi --home-dir /nonexistent --shell /usr/sbin/nologin piphi \
     && mkdir -p /var/lib/piphi \
-    && chown piphi:piphi /var/lib/piphi \
-    && python -m pip install --upgrade pip
+    && chown piphi:piphi /var/lib/piphi
 
-COPY pyproject.toml README.md /app/
+COPY pyproject.toml pdm.lock README.md /app/
 COPY src /app/src
+COPY --from=resolver /requirements.txt /tmp/requirements.txt
 
-RUN python -m pip install .
+RUN python -m pip install --require-hashes --requirement /tmp/requirements.txt \
+    && rm -rf /tmp/requirements.txt /root/.cache
 
 USER piphi
 

@@ -1,0 +1,31 @@
+{
+  "fixture_schema": 1,
+  "source": "official-thinqconnect-1.0.14-public-property-catalog",
+  "qualification": "simulator-only-unverified",
+  "device": {
+    "deviceId": "sim-thinq-ac",
+    "deviceType": "DEVICE_AIR_CONDITIONER",
+    "deviceName": "Simulated Living Room AC",
+    "modelName": "ThinQ SDK Fixture"
+  },
+  "status": {
+    "current_temperature_c": 23.5,
+    "target_temperature_c": 22,
+    "humidity": 46,
+    "operation": "ON",
+    "mode": "COOL",
+    "wind_strength": 3,
+    "online": true
+  },
+  "profile": {
+    "main": {
+      "resources": ["operation", "temperature", "air_flow", "air_quality_sensor"]
+    }
+  },
+  "simulator_controls": [
+    {
+      "method": "set_target_temperature",
+      "parameters": [{"name": "temperature", "type": "number", "min": 16, "max": 30, "unit": "°C"}]
+    }
+  ]
+}

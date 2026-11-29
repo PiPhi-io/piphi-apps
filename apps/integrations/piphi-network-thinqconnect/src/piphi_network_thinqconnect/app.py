@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from piphi_network_thinqconnect.contract.command.router import router as command_router
@@ -24,6 +25,7 @@ from piphi_network_thinqconnect.contract.ui_schema.router import (
     router as ui_schema_router,
 )
 from piphi_network_thinqconnect.lib.lifespan import lifespan
+from piphi_network_thinqconnect.lib.runtime_auth import authorize_runtime_request
 
 
 def _mount_widget_assets(application: FastAPI) -> None:
@@ -37,6 +39,28 @@ def _mount_widget_assets(application: FastAPI) -> None:
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def require_runtime_auth(request: Request, call_next):
+    """Keep only health and immutable widget assets unauthenticated."""
+    path = request.url.path
+    if path == "/health" or path.startswith("/widgets/"):
+        return await call_next(request)
+    try:
+        authorize_runtime_request(
+            request,
+            allow_bootstrap=request.method == "POST"
+            and path
+            in {"/config", "/config/sync", "/configs/sync", "/discover", "/discovery"},
+        )
+    except Exception as exc:
+        from fastapi import HTTPException
+
+        if isinstance(exc, HTTPException):
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+        raise
+    return await call_next(request)
 
 
 _mount_widget_assets(app)
@@ -60,6 +84,7 @@ async def runtime_contract() -> dict:
         "kind": manifest.get("kind", "integration"),
         "endpoints": {
             "health": "/health",
+            "accounts": "/accounts",
             "entities": "/entities",
             "events": "/events",
             "command": "/command",
@@ -69,6 +94,7 @@ async def runtime_contract() -> dict:
         },
         "required": [
             "health",
+            "accounts",
             "entities",
             "events",
             "command",

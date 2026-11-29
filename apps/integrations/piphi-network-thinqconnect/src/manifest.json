@@ -2,7 +2,7 @@
   "manifest_version": "1.0",
   "id": "lg-thinq-connect-api",
   "name": "LG ThinQ Connect",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "Integration for LG ThinQ appliances using the official ThinQ Connect Python SDK.",
   "maintainer": {
     "name": "PiPhi Network",
@@ -18,7 +18,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "piphinetwork/lg-thinq-connect:0.1.15",
+        "image": "ghcr.io/piphi-io/lg-thinq-connect:0.1.16",
         "ports": [
           {
             "container": 3667,
@@ -70,6 +70,13 @@
             "description": "Two-letter ThinQ country code such as US, CA, KR, or GB."
           },
           {
+            "name": "account_id",
+            "label": "ThinQ Account",
+            "type": "text",
+            "required": true,
+            "description": "Explicit account identity returned by ThinQ discovery for this PAT and country."
+          },
+          {
             "name": "client_id",
             "label": "Client ID (Optional)",
             "type": "text",
@@ -115,6 +122,12 @@
             "required": true,
             "default": "US",
             "placeholder": "US"
+          },
+          {
+            "name": "account_id",
+            "label": "ThinQ Account",
+            "type": "text",
+            "required": true
           },
           {
             "name": "client_id",
@@ -163,6 +176,12 @@
             "placeholder": "US"
           },
           {
+            "name": "account_id",
+            "label": "ThinQ Account",
+            "type": "text",
+            "required": true
+          },
+          {
             "name": "client_id",
             "label": "Client ID (Optional)",
             "type": "text",
@@ -177,6 +196,7 @@
     "endpoints": {
       "health": "/health",
       "discover": "/discover",
+      "accounts": "/accounts",
       "entities": "/entities",
       "state": "/state",
       "command": "/command",
@@ -792,7 +812,7 @@
       {
         "id": "io.piphi.thinqconnect.overview",
         "name": "LG ThinQ Overview",
-        "version": "0.1.15",
+        "version": "0.1.16",
         "entry": "/widgets/thinqconnect-overview/dist/widget.js",
         "runtime": "prebuilt_bundle",
         "certification": {
@@ -900,5 +920,12 @@
   },
   "onboarding": {
     "mode": "account"
+  },
+  "qualification": {
+    "status": "unverified",
+    "scope": "network-disabled deterministic simulator",
+    "live_account_verified": false,
+    "live_writes_enabled": false,
+    "statement": "PiPhi executable evidence only; not Home Assistant certification"
   }
 }

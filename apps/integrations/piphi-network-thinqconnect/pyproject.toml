@@ -1,12 +1,12 @@
 [project]
 name = "piphi_network_thinqconnect"
-version = "0.1.15"
+version = "0.1.16"
 description = "PiPhi LG ThinQ Connect integration"
 authors = [
     {name = "KelvinSan", email = "kelvin.sanyaolu@gmail.com"},
 ]
 dependencies = [
-    "thinqconnect>=1.0.14",
+    "thinqconnect==1.0.14",
     "aiohttp>=3.11.0",
     "fastapi[standard]>=0.135.2",
     "aiofiles>=25.1.0",
@@ -27,5 +27,6 @@ release-github = "python scripts/create_github_release.py"
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0",
+    "hypothesis>=6.142.0",
     "piphi-runtime-testkit-python>=0.1.4,<0.2.0",
 ]

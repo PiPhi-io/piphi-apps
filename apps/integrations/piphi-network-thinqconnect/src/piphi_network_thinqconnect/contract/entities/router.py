@@ -56,3 +56,29 @@ async def get_entities() -> dict:
         capabilities=manifest.get("capabilities", {}),
         commands=manifest.get("commands", {}),
     ).model_dump(exclude_none=True)
+
+
+@router.get("/accounts")
+async def get_accounts() -> dict:
+    accounts: dict[str, dict] = {}
+    for entry_id in registry.ids():
+        entry = registry.get(entry_id) or {}
+        account_id = str(entry.get("account_id") or "")
+        if not account_id:
+            continue
+        account = accounts.setdefault(
+            account_id,
+            {
+                "account_id": account_id,
+                "country_code": entry.get("country_code"),
+                "qualification": "unverified",
+                "device_ids": [],
+                "config_ids": [],
+            },
+        )
+        account["device_ids"].append(str(entry.get("device_id") or entry_id))
+        account["config_ids"].append(str(entry.get("config_id") or entry_id))
+    for account in accounts.values():
+        account["device_ids"].sort()
+        account["config_ids"].sort()
+    return {"accounts": [accounts[key] for key in sorted(accounts)]}
