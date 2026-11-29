@@ -18,7 +18,9 @@ Implemented:
 - camera and NVR channel discovery
 - stable, privacy-preserving hardware identity and duplicate prevention
 - host and channel availability with retained stale inventory
+- capability-gated motion/AI/visitor events with bounded push queues, reconnect, and polling fallback
 - bounded concurrent polling, retry backoff, and wake-safe battery handling
+- secret-free last-good inventory restoration across restart
 - read-only explicit refresh
 - capability coverage ledger and contract tests
 
@@ -26,16 +28,17 @@ Planned capabilities and deliberate exclusions are recorded in
 `capability-catalog.json`.
 
 Supported devices must expose the local API and stable MAC or UID identity. Powered standalone
-cameras, powered video doorbells, and NVRs are the qualified software scope. Battery cameras,
-dual-lens variants, Home Hub devices, media, detection events, and camera controls remain
-unqualified and are not advertised as complete.
+cameras, powered video doorbells, and NVRs are the software-tested scope. Battery cameras,
+dual-lens variants, Home Hub devices, media, and camera controls remain physically unqualified and
+are not advertised as complete. No physical camera or NVR qualification is claimed.
 
 ## Install and configure
 
 1. Update the Reolink device to current firmware and enable its local HTTP or HTTPS API.
 2. Create a dedicated Reolink account. Read-only access is preferred for this monitoring slice.
 3. Ensure PiPhi can reach the device on its configured API port (normally 80 or 443). Internet
-   access is not required.
+   access is not required. Only private LAN targets are accepted; URL-shaped, loopback, link-local,
+   metadata, multicast, and public targets are rejected.
 4. Install **Reolink cameras** from the PiPhi registry, then enter the local address, account,
    optional port/HTTPS setting, display name, and polling interval.
 5. Setup succeeds only after credentials, connectivity, and stable hardware identity are verified.
@@ -43,9 +46,17 @@ unqualified and are not advertised as complete.
 The minimum polling interval is 60 seconds. Devices reporting battery or sleeping capability use
 at least 15 minutes between refreshes. PiPhi preserves last-known inventory and marks it stale
 during an outage. An authentication failure reports that reauthentication is required.
+Marketplace `offline_support` is therefore `partial`: cached inventory remains useful offline,
+while fresh camera state still requires local device reachability.
+
+HTTPS uses the platform trust store and certificate verification remains enabled. Mount a trusted
+CA through the platform trust-store mechanism for a private CA. Selecting HTTP is an explicit local
+transport choice; the integration does not add an insecure TLS bypass and does not follow a
+configured URL or redirect to choose a different host.
 
 The container must receive `PIPHI_INTEGRATION_INTERNAL_TOKEN`; every route except `/health`
 fails closed without it. `PIPHI_ALLOW_UNAUTHENTICATED=true` is for isolated development only.
+It is honored only when `PIPHI_ENV=development` is also set.
 
 ## Automations
 
@@ -94,12 +105,16 @@ entity state, telemetry, events, logs, and diagnostics.
 ## Container
 
 ```bash
-docker build -t ghcr.io/piphi-io/piphi-network-reolink:0.2.0 .
-docker run --rm -p 4225:4225 \
+docker build -t ghcr.io/piphi-io/piphi-network-reolink:0.3.1 .
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+  --tmpfs /app/data:rw,nosuid,nodev,noexec,size=16m,uid=65532,gid=65532,mode=0700 \
+  -p 4225:4225 \
   -e PIPHI_INTEGRATION_INTERNAL_TOKEN=replace-me \
-  ghcr.io/piphi-io/piphi-network-reolink:0.2.0
+  ghcr.io/piphi-io/piphi-network-reolink:0.3.1
 ```
 
-Version 0.2.0 meets the adapted Home Assistant Bronze software rules. Registry qualification
+Version 0.3.1 preserves the adapted Home Assistant Bronze software evidence. This is not Home
+Assistant certification. Registry qualification
 remains unverified until the published hardware matrix is completed; rollout therefore remains
 limited beta.

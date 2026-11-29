@@ -58,9 +58,10 @@ def test_only_implemented_capabilities_are_advertised() -> None:
     behavior_actions = {
         action["id"] for device in BEHAVIORS["devices"] for action in device["actions"]
     }
-    assert manifest_capabilities == entity_capabilities == behavior_capabilities == implemented
+    assert manifest_capabilities == behavior_capabilities == implemented
+    assert entity_capabilities <= implemented
     assert manifest_commands == behavior_actions == actions
-    assert set(ENTITY_EXAMPLE["capabilities"]) == implemented
+    assert set(ENTITY_EXAMPLE["capabilities"]) <= implemented
     assert set(ENTITY_EXAMPLE["commands"]) == actions
     assert not planned_or_excluded & (implemented | behavior_actions)
 

@@ -3,8 +3,9 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
+from ..security import redact
 from ..settings import PROJECT_KIND
-from ..state import registry, starter
+from ..state import registry, runtime_data, starter
 
 router = APIRouter(tags=["health"])
 
@@ -31,14 +32,21 @@ async def diagnostics():
         for entry in registry.entries.values()
     ]
     return starter.diagnostics_response(
-        diagnostics={
+        diagnostics=redact({
             "active_config_count": len(registry.ids()),
             "devices": devices,
             "recent_event_count": len(registry.recent_events),
+            "push": {
+                "active_subscription_count": len(runtime_data.subscriptions),
+                "queue_depth": runtime_data.push_queue.queue.qsize(),
+                "queue_capacity": runtime_data.push_queue.queue.maxsize,
+                "dropped": runtime_data.push_queue.dropped,
+                "duplicates": runtime_data.push_queue.duplicates,
+            },
             "kind": PROJECT_KIND,
             "contract": {
                 "endpoints": ENDPOINTS,
                 "required": REQUIRED_ENDPOINTS,
             },
-        }
+        })
     )

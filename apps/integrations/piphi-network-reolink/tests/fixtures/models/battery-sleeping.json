@@ -1,0 +1,14 @@
+{
+  "fixture_version": 1,
+  "class": "battery-sleeping",
+  "connected": true,
+  "camera_count": 1,
+  "name": "Synthetic battery camera",
+  "model": "Argus-class",
+  "hardware": "synthetic-battery",
+  "firmware": "fixture-1",
+  "hardware_id": "host-battery-hash",
+  "is_nvr": false,
+  "is_battery": true,
+  "channels": [{"channel": 0, "hardware_id": "battery-camera-hash", "name": "Battery camera", "model": "Argus-class", "hardware": "synthetic", "firmware": "fixture-1", "online": true, "sleeping": true, "is_doorbell": false, "features": ["battery", "motion"], "detections": {"motion": false}}]
+}

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
+from collections.abc import Awaitable, Callable
 from importlib import import_module
 from typing import Any
+
+from .security import SecurityPolicyError, tls_policy, validate_local_host
 
 SAFE_FEATURES = {
     "battery",
@@ -15,6 +19,12 @@ SAFE_FEATURES = {
     "snapshot",
     "status_led",
     "stream",
+    "motion",
+    "ai_animal",
+    "ai_package",
+    "ai_people",
+    "ai_vehicle",
+    "visitor",
 }
 
 logger = logging.getLogger(__name__)
@@ -48,6 +58,17 @@ class ReolinkSetupError(RuntimeError):
 
 
 def _setup_error_code(exc: Exception) -> str:
+    status = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+    response = getattr(exc, "response", None)
+    status = status or getattr(response, "status", None) or getattr(response, "status_code", None)
+    if status == 401:
+        return "invalid_auth"
+    if status == 403:
+        return "insufficient_permissions"
+    if status == 429:
+        return "rate_limited"
+    if isinstance(status, int) and status >= 500:
+        return "upstream_unavailable"
     name = type(exc).__name__
     if name in {"CredentialsInvalidError", "LoginError"}:
         return "invalid_auth"
@@ -69,6 +90,7 @@ class ReolinkClient:
 
     def __init__(self, host: Any) -> None:
         self._host = host
+        self._callback_id: str | None = None
 
     @classmethod
     async def connect(
@@ -81,6 +103,11 @@ class ReolinkClient:
         use_https: bool | None = None,
         timeout: int = 20,
     ) -> ReolinkClient:
+        try:
+            validate_local_host(host)
+        except SecurityPolicyError as exc:
+            raise ReolinkSetupError(exc.code) from exc
+        tls_policy(use_https)
         host_type = import_module("reolink_aio.api").Host
         upstream = host_type(
             host=host,
@@ -112,7 +139,43 @@ class ReolinkClient:
         return self.snapshot()
 
     async def close(self) -> None:
+        await self.unsubscribe()
         await self._host.logout()
+
+    async def subscribe(self, callback: Callable[[], Awaitable[None]], callback_id: str) -> bool:
+        """Prefer Baichuan push and report False when this model cannot subscribe."""
+        baichuan = getattr(self._host, "baichuan", None)
+        if baichuan is None or not hasattr(baichuan, "register_callback"):
+            return False
+        loop = asyncio.get_running_loop()
+
+        def pushed() -> None:
+            loop.create_task(callback())
+
+        try:
+            baichuan.register_callback(callback_id, pushed)
+            await baichuan.subscribe_events()
+        except Exception:  # noqa: BLE001 - unsupported firmware falls back to polling
+            try:
+                baichuan.unregister_callback(callback_id)
+            except Exception:  # noqa: BLE001 - best-effort rollback
+                logger.debug("reolink_push_callback_rollback_failed error=cleanup")
+            return False
+        self._callback_id = callback_id
+        return True
+
+    async def unsubscribe(self) -> None:
+        if self._callback_id is None:
+            return
+        baichuan = getattr(self._host, "baichuan", None)
+        callback_id, self._callback_id = self._callback_id, None
+        if baichuan is None:
+            return
+        try:
+            baichuan.unregister_callback(callback_id)
+            await baichuan.unsubscribe_events()
+        except Exception:  # noqa: BLE001 - cleanup is bounded and best effort
+            logger.debug("reolink_push_unsubscribe_failed error=cleanup")
 
     def snapshot(self) -> dict[str, Any]:
         channels = [self._channel_snapshot(channel) for channel in self._host.channels]
@@ -122,6 +185,13 @@ class ReolinkClient:
             mac_address = None
         hardware_id = _stable_hash(mac_address)
         hardware_id = hardware_id or _stable_hash(_safe(lambda: self._host.uid))
+        if len(channels) == 1 and not channels[0].get("hardware_id"):
+            channels[0]["hardware_id"] = hardware_id
+        channel_ids = [channel.get("hardware_id") for channel in channels]
+        if any(not value for value in channel_ids):
+            raise ReolinkSetupError("stable_channel_identity_unavailable")
+        if len(set(channel_ids)) != len(channel_ids):
+            raise ReolinkSetupError("duplicate_channel_identity")
         return {
             "connected": True,
             "camera_count": len(channels),
@@ -136,7 +206,28 @@ class ReolinkClient:
         }
 
     def _channel_snapshot(self, channel: int) -> dict[str, Any]:
-        feature_set = set(self._host.capabilities.get(channel, {}).get(None, set()))
+        raw_features = self._host.capabilities.get(channel, {}).get(None, set())
+        feature_set = {getattr(item, "value", str(item)) for item in raw_features}
+        detections: dict[str, bool] = {}
+        detection_getters = {
+            "motion": lambda: self._host.motion_detected(channel),
+            "person": lambda: self._host.ai_detected(channel, "person"),
+            "vehicle": lambda: self._host.ai_detected(channel, "vehicle"),
+            "pet": lambda: self._host.ai_detected(channel, "dog_cat"),
+            "package": lambda: self._host.ai_detected(channel, "package"),
+            "visitor": lambda: self._host.visitor_detected(channel),
+        }
+        feature_gates = {
+            "motion": {"motion"},
+            "person": {"ai_people"},
+            "vehicle": {"ai_vehicle"},
+            "pet": {"ai_animal"},
+            "package": {"ai_package"},
+            "visitor": {"visitor"},
+        }
+        for detection, getter in detection_getters.items():
+            if feature_set & feature_gates[detection]:
+                detections[detection] = bool(_safe(getter))
         return {
             "channel": channel,
             "hardware_id": _stable_hash(_safe(getattr(self._host, "camera_uid", None), channel)),
@@ -150,4 +241,5 @@ class ReolinkClient:
             "sleeping": bool(_safe(getattr(self._host, "sleeping", None), channel)),
             "is_doorbell": bool(self._host.is_doorbell(channel)),
             "features": sorted(feature_set & SAFE_FEATURES),
+            "detections": detections,
         }

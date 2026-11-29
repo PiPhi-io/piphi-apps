@@ -20,7 +20,10 @@ def create_app() -> FastAPI:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-        allow_unauthenticated = os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() == "true"
+        allow_unauthenticated = (
+            os.getenv("PIPHI_ENV", "").lower() == "development"
+            and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() == "true"
+        )
         if request.url.path != "/health" and not expected and not allow_unauthenticated:
             return JSONResponse(
                 status_code=503,

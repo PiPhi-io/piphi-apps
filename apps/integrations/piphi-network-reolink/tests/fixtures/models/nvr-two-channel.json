@@ -1,0 +1,17 @@
+{
+  "fixture_version": 1,
+  "class": "nvr-two-channel",
+  "connected": true,
+  "camera_count": 2,
+  "name": "Synthetic NVR",
+  "model": "RLN8-class",
+  "hardware": "synthetic-nvr",
+  "firmware": "fixture-1",
+  "hardware_id": "host-nvr-hash",
+  "is_nvr": true,
+  "is_battery": false,
+  "channels": [
+    {"channel": 0, "hardware_id": "camera-a-hash", "name": "Camera A", "model": "RLC-class", "hardware": "synthetic", "firmware": "fixture-1", "online": true, "sleeping": false, "is_doorbell": false, "features": ["motion", "ai_people"], "detections": {"motion": false, "person": false}},
+    {"channel": 1, "hardware_id": "camera-b-hash", "name": "Camera B", "model": "RLC-class", "hardware": "synthetic", "firmware": "fixture-1", "online": true, "sleeping": false, "is_doorbell": false, "features": ["motion", "ai_vehicle"], "detections": {"motion": false, "vehicle": false}}
+  ]
+}

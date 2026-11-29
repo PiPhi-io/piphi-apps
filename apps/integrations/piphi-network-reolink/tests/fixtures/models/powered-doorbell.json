@@ -1,0 +1,26 @@
+{
+  "fixture_version": 1,
+  "class": "powered-doorbell",
+  "connected": true,
+  "camera_count": 1,
+  "name": "Synthetic powered doorbell",
+  "model": "D340W-class",
+  "hardware": "synthetic-doorbell",
+  "firmware": "fixture-1",
+  "hardware_id": "host-doorbell-hash",
+  "is_nvr": false,
+  "is_battery": false,
+  "channels": [{
+    "channel": 0,
+    "hardware_id": "channel-doorbell-hash",
+    "name": "Doorbell",
+    "model": "D340W-class",
+    "hardware": "synthetic-doorbell",
+    "firmware": "fixture-1",
+    "online": true,
+    "sleeping": false,
+    "is_doorbell": true,
+    "features": ["motion", "ai_people", "visitor"],
+    "detections": {"motion": false, "person": false, "visitor": false}
+  }]
+}

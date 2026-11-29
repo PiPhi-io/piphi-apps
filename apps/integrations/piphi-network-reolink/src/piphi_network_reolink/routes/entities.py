@@ -34,6 +34,9 @@ def _camera_entity(entry: dict[str, Any], channel: dict[str, Any]) -> dict[str, 
     channel_number = int(channel["channel"])
     channel_identity = channel.get("hardware_id") or f"channel:{channel_number}"
     device_id = f"{entry['device_id']}:camera:{channel_identity}"
+    detection_capabilities = [
+        f"{name}_detected" for name in (channel.get("detections") or {})
+    ]
     return {
         "id": device_id,
         "name": channel["name"],
@@ -41,7 +44,7 @@ def _camera_entity(entry: dict[str, Any], channel: dict[str, Any]) -> dict[str, 
         "device_id": device_id,
         "parent_device_id": entry["device_id"],
         "entity_type": "camera",
-        "capabilities": ["connected", "refresh"],
+        "capabilities": ["connected", *detection_capabilities, "refresh"],
         "available_commands": FALLBACK_ENTITY["available_commands"],
         "dashboard": FALLBACK_ENTITY["dashboard"],
         "metadata": {

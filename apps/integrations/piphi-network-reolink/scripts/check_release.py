@@ -25,6 +25,8 @@ def main() -> int:
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
     with (ROOT / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)["project"]
+    settings = (ROOT / "src/piphi_network_reolink/settings.py").read_text(encoding="utf-8")
+    runtime_version = re.search(r'^INTEGRATION_VERSION = "([^"]+)"$', settings, re.MULTILINE)
 
     expected_image = f"{IMAGE_REPOSITORY}:{version}"
     runtime_image = (
@@ -35,12 +37,14 @@ def main() -> int:
         "pyproject.toml version": project.get("version"),
         "manifest.json image": manifest.get("image"),
         "runtime container image": runtime_image,
+        "runtime version constant": runtime_version.group(1) if runtime_version else None,
     }
     expected = {
         "manifest.json version": version,
         "pyproject.toml version": version,
         "manifest.json image": expected_image,
         "runtime container image": expected_image,
+        "runtime version constant": version,
     }
     errors = [
         f"{label}: expected {expected[label]!r}, got {value!r}"
