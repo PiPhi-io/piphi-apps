@@ -74,7 +74,8 @@ async def test_real_xknx_client_over_virtual_knxd_bus(
     mode: TransportMode,
     connection_type: ConnectionType,
 ) -> None:
-    host = os.getenv("PIPHI_KNX_VIRTUAL_HOST", "127.0.0.1")
+    host = os.environ["PIPHI_KNX_VIRTUAL_HOST"]
+    local_ip = os.environ["PIPHI_KNX_VIRTUAL_LOCAL_IP"]
     port = int(os.getenv("PIPHI_KNX_VIRTUAL_PORT", "3671"))
     observed: asyncio.Queue[Telegram] = asyncio.Queue()
     feedback: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
@@ -92,6 +93,7 @@ async def test_real_xknx_client_over_virtual_knxd_bus(
         {
             "id": f"virtual-{mode}",
             "host": host,
+            "local_ip": local_ip,
             "port": port,
             "transport": mode,
             "allow_writes": True,

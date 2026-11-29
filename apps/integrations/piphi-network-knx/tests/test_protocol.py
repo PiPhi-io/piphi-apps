@@ -188,3 +188,25 @@ async def test_discovery_normalizes_gateway(monkeypatch) -> None:
             "supports_tcp": False,
         }
     ]
+
+
+@pytest.mark.anyio
+async def test_discovery_trust_boundary_rejects_bind_and_filters_gateway(monkeypatch) -> None:
+    class Scanner:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def async_scan(self):
+            yield SimpleNamespace(
+                serial_number="public",
+                ip_addr="8.8.8.8",
+                port=3671,
+                name="Untrusted",
+                supports_tunnelling=True,
+                supports_tunnelling_tcp=True,
+            )
+
+    monkeypatch.setattr(protocol, "GatewayScanner", Scanner)
+    assert await protocol.discover_gateways() == []
+    with pytest.raises(ValueError, match="private or link-local"):
+        await protocol.discover_gateways("127.0.0.1")

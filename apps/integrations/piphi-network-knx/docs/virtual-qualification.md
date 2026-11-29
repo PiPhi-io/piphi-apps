@@ -31,7 +31,7 @@ cd apps/integrations/piphi-network-knx
 ./scripts/run_virtual_knx_qualification.sh
 ```
 
-The script uses host networking because KNXnet/IP UDP connection negotiation carries a callback endpoint; ordinary Docker port translation would advertise an unreachable address. It starts and removes only a container named `piphi-knxd-virtual` and binds KNXnet/IP port `3671` for the duration of the test.
+The script creates an isolated Docker bridge named `piphi-knxd-virtual`, connects directly to the container's private address, and binds automatic discovery to the bridge's host-side address. This gives KNXnet/IP discovery and UDP connection negotiation a mutually reachable path without weakening the runtime's rejection of loopback gateways or exposing the fixture on the host network. It removes the dedicated container and bridge after the test.
 
 The normal test suite collects these scenarios but skips them unless `PIPHI_KNX_VIRTUAL_TEST=1`. The dedicated `KNX virtual qualification` workflow runs them on every relevant pull request and push to `main`.
 

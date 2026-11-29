@@ -8,7 +8,7 @@ import pytest
 
 from piphi_network_knx.protocol import encode_value
 from piphi_network_knx.schemas import DatapointConfig, DeviceConfig
-from piphi_network_knx.state import manager, registry
+from piphi_network_knx.state import config_sync, manager, registry
 
 
 class FakeKnxClient:
@@ -73,10 +73,16 @@ def fake_knx(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Iterator[type[FakeKnx
     FakeKnxClient.fail_next_start = False
     FakeKnxClient.start_gate = None
     FakeKnxClient.start_entered = None
+    registry.recent_events.clear()
+    config_sync.process_state.current_generation = None
     monkeypatch.setattr(manager, "client_factory", FakeKnxClient)
     monkeypatch.setattr(manager, "persistence_path", tmp_path / "knx-configs.json")
     yield FakeKnxClient
     manager.sessions.clear()
     manager._pending_endpoints.clear()
+    manager._pending_config_ids.clear()
+    manager.startup_complete = False
+    registry.recent_events.clear()
+    config_sync.process_state.current_generation = None
     for config_id in list(registry.ids()):
         registry.remove(config_id)

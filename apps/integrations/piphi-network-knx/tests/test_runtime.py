@@ -192,6 +192,39 @@ async def test_runtime_token_protects_operational_routes(fake_knx, monkeypatch) 
 
 
 @pytest.mark.anyio
+async def test_every_operational_route_denies_unauthenticated_requests(
+    fake_knx, monkeypatch
+) -> None:
+    monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "route-secret")
+    transport = httpx.ASGITransport(app=app)
+    routes = [
+        ("GET", "/diagnostics"),
+        ("POST", "/discover"),
+        ("POST", "/config"),
+        ("POST", "/config/sync"),
+        ("POST", "/deconfigure"),
+        ("GET", "/ui-config"),
+        ("GET", "/entities"),
+        ("GET", "/state"),
+        ("GET", "/contract"),
+        ("GET", "/events"),
+        ("POST", "/command"),
+    ]
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for method, path in routes:
+            response = await client.request(method, path)
+            assert response.status_code == 401, path
+            assert "route-secret" not in response.text
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.get("/ready")).status_code == 503
+        manager.startup_complete = True
+        ready = await client.get("/ready")
+        assert ready.status_code == 200
+        assert ready.json() == {"status": "ready", "metadata": {"scope": "readiness"}}
+
+
+@pytest.mark.anyio
 async def test_missing_runtime_token_fails_closed(fake_knx, monkeypatch) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED")
     monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
@@ -264,6 +297,55 @@ async def test_endpoint_reservation_blocks_concurrent_duplicate_config(fake_knx)
         fake_knx.start_gate.set()
         assert (await first).status_code == 200
         assert set(manager.sessions) == {"office"}
+
+
+@pytest.mark.anyio
+async def test_config_lifecycle_serializes_same_identity(fake_knx) -> None:
+    fake_knx.start_gate = asyncio.Event()
+    fake_knx.start_entered = asyncio.Event()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        applying = asyncio.create_task(client.post("/config", json=CONFIG))
+        await fake_knx.start_entered.wait()
+        conflicting = await client.post(
+            "/config", json={**CONFIG, "host": "192.168.1.11"}
+        )
+        assert conflicting.status_code == 409
+        assert (await client.post("/deconfigure/office")).status_code == 409
+        fake_knx.start_gate.set()
+        assert (await applying).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_stable_redacted_group_identity_and_last_good_recovery(fake_knx) -> None:
+    fixed = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+    original_clock = manager.clock
+    manager.clock = lambda: fixed
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await client.post("/config", json=CONFIG)
+            fake = fake_knx.instances[0]
+            fake.receive("light", True)
+            first = (await client.get("/entities")).json()["entities"][0]
+            assert first["state"]["updated_at"] == fixed.isoformat()
+            assert "1/2/3" not in first["id"]
+
+            fake.receive("light", True)
+            events = (await client.get("/events")).json()["events"]
+            assert not any(item["event_type"] == "datapoint.changed" for item in events)
+
+            fake.disconnect()
+            unavailable = (await client.get("/entities")).json()["entities"][0]
+            assert unavailable["state"]["available"] is False
+            assert unavailable["state"]["value"] is True
+            fake.is_connected = True
+            fake.on_connection(True)
+            recovered = (await client.get("/entities")).json()["entities"][0]
+            assert recovered["id"] == first["id"]
+            assert recovered["state"]["available"] is True
+    finally:
+        manager.clock = original_clock
 
 
 @pytest.mark.anyio

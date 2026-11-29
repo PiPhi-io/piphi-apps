@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import Callable, Iterable
@@ -43,6 +44,7 @@ commands = COMMANDS
 ClientFactory = Callable[
     [DeviceConfig, Callable[[str, Any], None], Callable[[bool], None]], KnxClient
 ]
+UtcClock = Callable[[], datetime]
 
 
 @dataclass(slots=True)
@@ -57,17 +59,29 @@ class Session:
 
 
 class KnxSessionManager:
-    def __init__(self, client_factory: ClientFactory = XknxClient) -> None:
+    def __init__(
+        self,
+        client_factory: ClientFactory = XknxClient,
+        clock: UtcClock | None = None,
+    ) -> None:
         self.client_factory = client_factory
+        self.clock = clock or (lambda: datetime.now(UTC))
         self.sessions: dict[str, Session] = {}
         self._lock = asyncio.Lock()
         self._pending_endpoints: set[tuple[str, int]] = set()
+        self._pending_config_ids: set[str] = set()
         self._staleness_task: asyncio.Task[None] | None = None
+        self.startup_complete = False
         self.persistence_path = Path(os.getenv("PIPHI_KNX_CONFIG_PATH", "./data/knx-configs.json"))
 
     async def apply(self, config: DeviceConfig, *, persist: bool = True) -> None:
         endpoint = (config.host, config.port)
         async with self._lock:
+            if config.id in self._pending_config_ids:
+                raise HTTPException(
+                    status_code=409,
+                    detail="this configuration already has a lifecycle operation in progress",
+                )
             duplicate = next(
                 (
                     session
@@ -83,6 +97,7 @@ class KnxSessionManager:
                     detail="this KNX/IP endpoint is already owned by another configuration",
                 )
             self._pending_endpoints.add(endpoint)
+            self._pending_config_ids.add(config.id)
         entry = make_entry(config)
         client = self.client_factory(
             config,
@@ -95,11 +110,13 @@ class KnxSessionManager:
             await client.stop()
             async with self._lock:
                 self._pending_endpoints.discard(endpoint)
+                self._pending_config_ids.discard(config.id)
             raise
         except Exception as exc:
             await client.stop()
             async with self._lock:
                 self._pending_endpoints.discard(endpoint)
+                self._pending_config_ids.discard(config.id)
             raise HTTPException(
                 status_code=422,
                 detail={"error": "knx_connection_failed", "message": str(exc)},
@@ -125,9 +142,11 @@ class KnxSessionManager:
                 registry.set(config.id, entry)
                 self._publish_state(candidate)
                 self._pending_endpoints.discard(endpoint)
+                self._pending_config_ids.discard(config.id)
         except OSError as exc:
             async with self._lock:
                 self._pending_endpoints.discard(endpoint)
+                self._pending_config_ids.discard(config.id)
             await client.stop()
             raise HTTPException(
                 status_code=500,
@@ -154,6 +173,11 @@ class KnxSessionManager:
 
     async def remove(self, config_id: str, *, persist: bool = True) -> bool:
         async with self._lock:
+            if config_id in self._pending_config_ids:
+                raise HTTPException(
+                    status_code=409,
+                    detail="this configuration has a lifecycle operation in progress",
+                )
             session = self.sessions.get(config_id)
             if session is None:
                 return False
@@ -181,6 +205,7 @@ class KnxSessionManager:
         sessions = list(self.sessions.values())
         self.sessions.clear()
         await asyncio.gather(*(item.client.stop() for item in sessions), return_exceptions=True)
+        self.startup_complete = False
 
     async def restore(self) -> None:
         if not self.persistence_path.exists():
@@ -215,7 +240,7 @@ class KnxSessionManager:
             self.check_staleness()
 
     def check_staleness(self, now: datetime | None = None) -> None:
-        observed_at = now or datetime.now(UTC)
+        observed_at = now or self.clock()
         for session in self.sessions.values():
             for datapoint in session.config.datapoints:
                 updated_at = session.updated_at.get(datapoint.id)
@@ -298,7 +323,7 @@ class KnxSessionManager:
                 quality = self._quality(session, datapoint)
                 result.append(
                     {
-                        "id": f"{session.entry['device_id']}:{datapoint.id}",
+                        "id": _datapoint_entity_id(session, datapoint),
                         "name": datapoint.name,
                         "config_id": session.entry["config_id"],
                         "device_id": session.entry["device_id"],
@@ -374,7 +399,7 @@ class KnxSessionManager:
         recovered = datapoint_id in session.stale_datapoints
         session.stale_datapoints.discard(datapoint_id)
         session.values[datapoint_id] = value
-        session.updated_at[datapoint_id] = datetime.now(UTC).isoformat()
+        session.updated_at[datapoint_id] = self.clock().isoformat()
         self._publish_state(session)
         if previous is not None and previous != value:
             append_runtime_event(
@@ -430,6 +455,13 @@ class KnxSessionManager:
 
 def _unit_for(datapoint: DatapointConfig) -> str | None:
     return {"5.001": "%", "9.001": "°C"}.get(str(datapoint.dpt))
+
+
+def _datapoint_entity_id(session: Session, datapoint: DatapointConfig) -> str:
+    """Derive a stable, topology-redacted identity from installation and group semantics."""
+    identity = f"{session.entry['device_id']}\0{datapoint.state_address}\0{datapoint.dpt}"
+    suffix = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    return f"{session.entry['device_id']}:knx-{suffix}"
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:

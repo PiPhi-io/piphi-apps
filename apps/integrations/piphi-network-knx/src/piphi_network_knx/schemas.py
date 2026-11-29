@@ -89,18 +89,33 @@ class DeviceConfig(RuntimeConfig):
     queue_size: int = Field(default=64, ge=1, le=512)
     connect_timeout_seconds: float = Field(default=10, ge=1, le=60)
     command_timeout_seconds: float = Field(default=5, ge=1, le=30)
+    reconnect_backoff_seconds: int = Field(default=3, ge=1, le=60)
     allow_writes: bool = False
     datapoints: list[DatapointConfig] = Field(default_factory=list, max_length=256)
 
-    @field_validator("host", "local_ip")
+    @field_validator("host")
     @classmethod
-    def validate_ip_address(cls, value: str | None) -> str | None:
+    def validate_gateway_address(cls, value: str) -> str:
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError("must be an IPv4 or IPv6 address") from exc
+        if not is_trusted_local_unicast(address):
+            raise ValueError("gateway must be a private or link-local unicast address")
+        return str(address)
+
+    @field_validator("local_ip")
+    @classmethod
+    def validate_local_bind_address(cls, value: str | None) -> str | None:
         if value is None:
             return None
         try:
-            return str(ipaddress.ip_address(value))
+            address = ipaddress.ip_address(value)
         except ValueError as exc:
             raise ValueError("must be an IPv4 or IPv6 address") from exc
+        if not is_trusted_local_unicast(address):
+            raise ValueError("local_ip must be a private or link-local unicast address")
+        return str(address)
 
     @model_validator(mode="after")
     def validate_datapoints(self) -> DeviceConfig:
@@ -110,6 +125,30 @@ class DeviceConfig(RuntimeConfig):
         state_addresses = [item.state_address for item in self.datapoints]
         if len(state_addresses) != len(set(state_addresses)):
             raise ValueError("each state address may map to only one datapoint")
+        command_addresses = [
+            item.command_address for item in self.datapoints if item.command_address is not None
+        ]
+        if len(command_addresses) != len(set(command_addresses)):
+            raise ValueError("each command address may map to only one datapoint")
+        if set(command_addresses) & set(state_addresses):
+            raise ValueError("command and feedback addresses must not overlap")
         if any(item.writable for item in self.datapoints) and not self.allow_writes:
             raise ValueError("allow_writes must be enabled for writable datapoints")
+        if self.local_ip is not None:
+            host_version = ipaddress.ip_address(self.host).version
+            local_version = ipaddress.ip_address(self.local_ip).version
+            if host_version != local_version:
+                raise ValueError("host and local_ip must use the same address family")
         return self
+
+
+def is_trusted_local_unicast(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Keep tunnel traffic inside the configured local-network trust boundary."""
+    return bool(address.is_private or address.is_link_local) and not any(
+        (
+            address.is_loopback,
+            address.is_multicast,
+            address.is_unspecified,
+            address.is_reserved,
+        )
+    )
