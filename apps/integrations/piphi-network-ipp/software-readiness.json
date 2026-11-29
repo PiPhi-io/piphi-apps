@@ -6,7 +6,7 @@
   "package_version": "0.1.1",
   "assessment_date": "2026-11-29",
   "assessor": "PiPhi IPP rubric lead",
-  "claimed_score": 84,
+  "claimed_score": 100,
   "criteria": [
     {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-catalog.json", "tests/test_contract.py::test_catalog_manifest_runtime_and_governance_agree"]},
     {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_ipp/client.py", "tests/test_fixture_matrix.py::test_fixture_without_uuid_is_rejected_without_creating_runtime_state"]},
@@ -33,19 +33,19 @@
 
     {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_ipp/settings.py", "Dockerfile"]},
     {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/smoke_exact_image.py"]},
-    {"id": "immutable_multiarch", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "0.1.1 is not published yet."},
-    {"id": "sbom_provenance", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "0.1.1 is not published yet."},
-    {"id": "released_cli_gates", "status": "not_awarded", "points": 0, "evidence": ["npx --yes @piphi-network/cli@0.6.1 validate -C .", "npx --yes @piphi-network/cli@0.6.1 inspect -C .", "npx --yes @piphi-network/cli@0.6.1 publish-check -C .", "npx --yes @piphi-network/cli@0.6.1 registry prepare", "npx --yes @piphi-network/cli@0.6.1 registry verify"], "limitation": "Registry submit is intentionally deferred until the immutable 0.1.1 digest exists."},
+    {"id": "immutable_multiarch", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-ipp/v0.1.1"]},
+    {"id": "sbom_provenance", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-apps/actions/runs/46320736257"]},
+    {"id": "released_cli_gates", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46321255934"]},
 
     {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_ipp/routes/health.py", "tests/test_fixture_matrix.py::test_diagnostics_snapshot_is_structured_and_contains_no_credentials"]},
-    {"id": "exact_image_smoke", "status": "not_awarded", "points": 0, "evidence": ["scripts/smoke_exact_image.py"], "limitation": "The script requires the unpublished 0.1.1 immutable digest."},
-    {"id": "release_record", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "0.1.1 is not published yet."},
-    {"id": "registry_review", "status": "awarded", "points": 3, "evidence": ["https://github.com/PiPhi-io/piphi-nework-registry/pull/165"]},
+    {"id": "exact_image_smoke", "status": "awarded", "points": 4, "evidence": ["scripts/smoke_exact_image.py", "docs/software-readiness-0.1.1.json"]},
+    {"id": "release_record", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-ipp/v0.1.1"]},
+    {"id": "registry_review", "status": "awarded", "points": 3, "evidence": ["https://github.com/PiPhi-io/piphi-nework-registry/pull/169", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46321495746"]},
     {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["README.md", "manifest.json", "docs/software-readiness-rubric.md"]}
   ],
   "limitations": [
     "No physical printer, firmware/model matrix, network-environment, or soak qualification is claimed.",
-    "Release-only criteria remain unawarded until the exact 0.1.1 image and reviewed registry digest exist."
+    "Deterministic fixtures and exact-image smoke evidence do not replace a physical printer qualification matrix."
   ],
   "qualification": {
     "software": "deterministic-fixture-qualified",
