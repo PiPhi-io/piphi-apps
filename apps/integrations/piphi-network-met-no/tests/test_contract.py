@@ -5,6 +5,8 @@ from pathlib import Path
 
 from piphi_network_met_no.contract import CAPABILITIES, COMMANDS
 from piphi_network_met_no.main import app
+from piphi_network_met_no.provider import USER_AGENT
+from piphi_network_met_no.settings import INTEGRATION_VERSION
 
 ROOT = Path(__file__).parents[1]
 
@@ -30,3 +32,14 @@ def test_runtime_routes_and_governance() -> None:
     assert manifest["marketplace"]["governance"] == {"schema_version": 1, "publication_status": "draft", "rollout_percent": 0, "lifecycle_status": "active", "qualification": {"status": "unverified"}}
     container = manifest["runtime"]["linux"]["container"]
     assert container["read_only"] is True and container["privileged"] is False and container["cap_drop"] == ["ALL"]
+
+
+def test_provider_identification_and_attribution_contract() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    readme = (ROOT / "README.md").read_text()
+
+    assert USER_AGENT == f"piphi-network-met-no/{INTEGRATION_VERSION} https://github.com/PiPhi-io/piphi-apps"
+    assert manifest["version"] == INTEGRATION_VERSION
+    assert "Data from MET Norway" in readme
+    assert "CC BY 4.0" in readme
+    assert "No live-provider qualification is claimed" in readme

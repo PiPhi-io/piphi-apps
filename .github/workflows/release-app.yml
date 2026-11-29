@@ -373,6 +373,14 @@ jobs:
           --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
           --revision '${{ steps.artifact.outputs.revision }}'
+      - name: Qualify immutable published MET.no image
+        if: needs.plan.outputs.package_id == 'piphi-network-met-no' && inputs.publish
+        working-directory: ${{ needs.plan.outputs.app_path }}
+        run: >-
+          pdm run python scripts/qualify_release_image.py
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
+          --version '${{ needs.plan.outputs.version }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
       - name: Qualify immutable published Airthings image
         if: needs.plan.outputs.package_id == 'airthings-consumer-cloud-api' && inputs.publish
         working-directory: ${{ needs.plan.outputs.app_path }}
@@ -470,6 +478,21 @@ jobs:
           subject-name: ${{ needs.plan.outputs.image }}
           subject-digest: ${{ steps.artifact.outputs.digest }}
           push-to-registry: true
+      - name: Verify exact published MET.no image and attestations
+        if: needs.plan.outputs.package_id == 'piphi-network-met-no' && inputs.publish
+        working-directory: ${{ needs.plan.outputs.app_path }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref='${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
+          pdm run python scripts/verify_published_image.py \
+            --image "$ref" \
+            --digest '${{ steps.artifact.outputs.digest }}' \
+            --version '${{ needs.plan.outputs.version }}' \
+            --revision '${{ steps.artifact.outputs.revision }}' \
+            --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
+            --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
+          gh attestation verify "oci://$ref" --repo '${{ github.repository }}'
       - name: Verify KNX OCI attestations
         if: needs.plan.outputs.package_id == 'piphi-network-knx' && inputs.publish
         env:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -12,7 +14,34 @@ from hypothesis import given, strategies as st
 from piphi_network_met_no.provider import MIN_POLL_SECONDS, USER_AGENT, MetNoClient, ProviderError, canonical_location, location_id, normalize, retry_deadline
 
 PAYLOAD = json.loads((Path(__file__).parent / "fixtures/locationforecast-complete.json").read_text())
+SCHEMA_MATRIX = json.loads((Path(__file__).parent / "fixtures/locationforecast-schema-matrix.json").read_text())
+TIMEZONE_MATRIX = json.loads((Path(__file__).parent / "fixtures/timezone-interval-matrix.json").read_text())
 NOW = datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
+
+
+def matrix_payload(case: dict[str, object]) -> dict[str, object]:
+    payload = deepcopy(PAYLOAD)
+
+    def parent_for(path: str) -> tuple[object, str]:
+        parts = path.split(".")
+        parent: object = payload
+        for part in parts[:-1]:
+            parent = parent[int(part)] if isinstance(parent, list) else parent[part]
+        return parent, parts[-1]
+
+    for path, value in case.get("set", {}).items():
+        parent, key = parent_for(path)
+        if isinstance(parent, list):
+            parent[int(key)] = value
+        else:
+            parent[key] = value
+    for path in case.get("delete", []):
+        parent, key = parent_for(path)
+        if isinstance(parent, list):
+            del parent[int(key)]
+        else:
+            parent.pop(key, None)
+    return payload
 
 
 @pytest.mark.asyncio
@@ -70,14 +99,48 @@ async def test_malformed_responses_fail_closed(body: bytes) -> None:
 
 
 @pytest.mark.asyncio
-async def test_304_rejects_corrupted_cached_payload() -> None:
+async def test_304_recovers_corrupted_cached_payload_unconditionally() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(304)
+        return httpx.Response(200, json=PAYLOAD, headers={"ETag": '"forecast-v2"'})
+
     client = MetNoClient(
         httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _: httpx.Response(304))
+            transport=httpx.MockTransport(handler)
         )
     )
 
-    with pytest.raises(ProviderError, match="cold_304"):
+    result = await client.fetch(
+        latitude=1,
+        longitude=2,
+        elevation_m=3,
+        cached={"payload": {}, "etag": '"forecast-v1"'},
+        now=NOW,
+    )
+
+    assert result.payload == PAYLOAD
+    assert result.etag == '"forecast-v2"'
+    assert result.not_modified is False
+    assert requests[0].headers["If-None-Match"] == '"forecast-v1"'
+    assert "If-None-Match" not in requests[1].headers
+    assert "If-Modified-Since" not in requests[1].headers
+
+
+@pytest.mark.asyncio
+async def test_corrupted_cache_fails_closed_if_unconditional_retry_is_also_304() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(304)
+
+    client = MetNoClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    with pytest.raises(ProviderError, match="cold_304") as raised:
         await client.fetch(
             latitude=1,
             longitude=2,
@@ -85,6 +148,28 @@ async def test_304_rejects_corrupted_cached_payload() -> None:
             cached={"payload": {}, "etag": '"forecast-v1"'},
             now=NOW,
         )
+
+    assert raised.value.status == 304
+    assert len(requests) == 2
+    assert "If-None-Match" not in requests[1].headers
+
+
+@pytest.mark.parametrize("case", SCHEMA_MATRIX["accepted"], ids=lambda case: case["name"])
+def test_schema_drift_and_partial_series_matrix_accepts_compatible_payloads(case: dict[str, object]) -> None:
+    payload = matrix_payload(case)
+    result = normalize(payload, "Europe/Oslo", NOW)
+
+    assert result["current"]["source_time"].endswith("Z")
+    assert result["hourly_forecast"]
+    assert all(item["interval_start"] < item["interval_end"] for item in result["hourly_forecast"])
+
+
+@pytest.mark.parametrize("case", SCHEMA_MATRIX["rejected"], ids=lambda case: case["name"])
+def test_schema_drift_matrix_rejects_structurally_unsafe_payloads(case: dict[str, object]) -> None:
+    with pytest.raises(ProviderError, match="malformed_payload"):
+        from piphi_network_met_no.provider import validate_payload
+
+        validate_payload(matrix_payload(case))
 
 
 def test_partial_fields_dst_and_interval_invariants() -> None:
@@ -181,6 +266,47 @@ def test_dst_fall_back_keeps_repeated_local_hour_as_distinct_intervals() -> None
     ]
 
 
+@pytest.mark.parametrize("case", TIMEZONE_MATRIX, ids=lambda case: case["name"])
+def test_timezone_matrix_preserves_utc_intervals_and_local_calendar_grouping(case: dict[str, object]) -> None:
+    starts = case["starts"]
+    payload = {
+        "properties": {
+            "timeseries": [
+                {
+                    "time": stamp,
+                    "data": {
+                        "instant": {"details": {"air_temperature": float(index)}},
+                        "next_1_hours": {"details": {"precipitation_amount": 1.0}},
+                    },
+                }
+                for index, stamp in enumerate(starts)
+            ]
+        }
+    }
+    now = datetime.fromisoformat(starts[0].replace("Z", "+00:00"))
+    result = normalize(payload, case["timezone"], now)
+    hourly = result["hourly_forecast"]
+    intervals = [
+        (
+            datetime.fromisoformat(item["interval_start"].replace("Z", "+00:00")),
+            datetime.fromisoformat(item["interval_end"].replace("Z", "+00:00")),
+        )
+        for item in hourly
+    ]
+    local_hours = [
+        start.astimezone(ZoneInfo(case["timezone"])).strftime("%Y-%m-%dT%H:%M%z")
+        for start, _end in intervals
+    ]
+
+    assert [item["interval_start"] for item in hourly] == starts
+    assert local_hours == case["local_hours"]
+    assert all(end - start == timedelta(hours=1) for start, end in intervals)
+    assert all(left[1] == right[0] for left, right in zip(intervals, intervals[1:]))
+    expected_dates = {value[:10] for value in case["local_hours"]}
+    assert {item["date"] for item in result["daily_forecast"]} == expected_dates
+    assert sum(item["precipitation_mm"] for item in result["daily_forecast"]) == 4.0
+
+
 @given(st.floats(min_value=-90, max_value=90, allow_nan=False, allow_infinity=False), st.floats(min_value=-180, max_value=180, allow_nan=False, allow_infinity=False), st.integers(-500, 9000))
 def test_coordinate_identity_is_stable_and_wire_safe(lat: float, lon: float, elevation: int) -> None:
     canonical = canonical_location(lat, lon, elevation)
@@ -190,14 +316,14 @@ def test_coordinate_identity_is_stable_and_wire_safe(lat: float, lon: float, ele
 
 def test_retry_is_bounded_and_honors_retry_after() -> None:
     deadline = retry_deadline({"Retry-After":"600"}, NOW, 1, jitter=lambda _a, _b: 0)
-    assert deadline == NOW + timedelta(minutes=10)
+    assert deadline == NOW + timedelta(hours=3, minutes=1)
     capped = retry_deadline({}, NOW, 99, jitter=lambda _a, _b: 0)
-    assert capped == NOW + timedelta(hours=1)
+    assert capped == NOW + timedelta(hours=4)
 
 
 def test_retry_honors_http_dates_and_ignores_invalid_values() -> None:
-    retry_at = NOW + timedelta(minutes=20)
-    expires_at = NOW + timedelta(minutes=30)
+    retry_at = NOW + timedelta(hours=5)
+    expires_at = NOW + timedelta(hours=6)
 
     assert retry_deadline(
         {"Retry-After": format_datetime(retry_at)},

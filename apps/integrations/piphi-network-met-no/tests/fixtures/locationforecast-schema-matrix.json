@@ -1,0 +1,52 @@
+{
+  "accepted": [
+    {
+      "name": "unknown top-level and properties fields",
+      "set": {
+        "provider_extension": {"schema": 3},
+        "properties.provider_extension": "ignored"
+      }
+    },
+    {
+      "name": "unknown instant measurement",
+      "set": {
+        "properties.timeseries.0.data.instant.details.future_measurement": 12.5
+      }
+    },
+    {
+      "name": "unknown period fields",
+      "set": {
+        "properties.timeseries.0.data.next_1_hours.summary.provider_code": "future",
+        "properties.timeseries.0.data.next_1_hours.details.future_probability": 42
+      }
+    },
+    {
+      "name": "missing optional metadata",
+      "delete": ["properties.meta"]
+    },
+    {
+      "name": "partial series without forecast periods",
+      "delete": [
+        "properties.timeseries.0.data.next_1_hours",
+        "properties.timeseries.1.data.next_1_hours",
+        "properties.timeseries.2.data.next_1_hours"
+      ]
+    },
+    {
+      "name": "partial optional instant measurements",
+      "delete": [
+        "properties.timeseries.0.data.instant.details.air_pressure_at_sea_level",
+        "properties.timeseries.1.data.instant.details.relative_humidity",
+        "properties.timeseries.2.data.instant.details.wind_speed"
+      ]
+    }
+  ],
+  "rejected": [
+    {"name": "missing properties", "delete": ["properties"]},
+    {"name": "empty series", "set": {"properties.timeseries": []}},
+    {"name": "missing instant details", "delete": ["properties.timeseries.0.data.instant.details"]},
+    {"name": "naive timestamp", "set": {"properties.timeseries.0.time": "2026-03-29T00:00:00"}},
+    {"name": "out-of-order series", "set": {"properties.timeseries.1.time": "2026-03-28T23:00:00Z"}},
+    {"name": "non-finite sentinel", "set": {"properties.timeseries.0.data.instant.details.air_temperature": true}}
+  ]
+}

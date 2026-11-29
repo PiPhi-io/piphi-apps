@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from piphi_runtime_testkit_python import (
 
 from piphi_network_met_no import state
 from piphi_network_met_no.main import app
-from piphi_network_met_no.provider import FetchResult, ProviderError, location_id
+from piphi_network_met_no.provider import FetchResult, MetNoClient, ProviderError, location_id, retry_deadline
 from piphi_network_met_no.schemas import DeviceConfig
 
 PAYLOAD = json.loads((Path(__file__).parent / "fixtures/locationforecast-complete.json").read_text())
@@ -83,6 +84,141 @@ async def test_failure_preserves_last_good_then_recovery_clears_stale(monkeypatc
     recovered = await state.refresh_entry(entry)
     assert recovered["connected"] is True and recovered["data_stale"] is False
     assert any(event["event_type"] == "weather.forecast.recovered" for event in state.registry.recent_events)
+
+
+@pytest.mark.anyio
+async def test_error_quota_and_recovery_state_machine_uses_controlled_deadlines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [NOW]
+    monkeypatch.setattr(state, "UTC_NOW", lambda: clock[0])
+    monkeypatch.setattr(
+        state,
+        "retry_deadline",
+        lambda headers, now, failures: retry_deadline(
+            headers, now, failures, jitter=lambda _a, _b: 0
+        ),
+    )
+    responses: list[FetchResult | ProviderError] = [successful_result(clock[0])]
+
+    async def fetch(**_kwargs):
+        result = responses.pop(0)
+        if isinstance(result, ProviderError):
+            raise result
+        return result
+
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    await state.apply_config(
+        DeviceConfig(id="home", latitude=59.9139, longitude=10.7522, elevation_m=23)
+    )
+    entry = state.registry.get("home")
+    last_good = state._state_for("home")["current"]
+    sequence = [
+        (ProviderError("bad_request", 400), timedelta(hours=3, minutes=1)),
+        (ProviderError("forbidden", 403), timedelta(hours=3, minutes=2)),
+        (
+            ProviderError(
+                "rate_limited",
+                429,
+                {"Retry-After": "18000"},
+            ),
+            timedelta(hours=5),
+        ),
+        (
+            ProviderError(
+                "server_error",
+                503,
+            ),
+            timedelta(hours=6),
+        ),
+    ]
+
+    for failure, expected_delay in sequence:
+        clock[0] = datetime.fromisoformat(entry["next_fetch_at"])
+        expected = clock[0] + expected_delay
+        if failure.kind == "server_error":
+            failure.headers["Expires"] = expected.strftime("%a, %d %b %Y %H:%M:%S GMT")
+        responses.append(failure)
+        stale = await state.refresh_entry(entry)
+        assert stale["connected"] is False
+        assert stale["data_stale"] is True
+        assert stale["current"] == last_good
+        assert stale["provider_status"] == failure.status
+        assert stale["stale_reason"] == failure.kind
+        assert datetime.fromisoformat(entry["next_fetch_at"]) == expected
+        calls_before = len(responses)
+        clock[0] = expected - timedelta(seconds=1)
+        assert await state.refresh_entry(entry) == stale
+        assert len(responses) == calls_before
+
+    clock[0] = datetime.fromisoformat(entry["next_fetch_at"])
+    responses.append(successful_result(clock[0]))
+    recovered = await state.refresh_entry(entry)
+    assert recovered["connected"] is True
+    assert recovered["data_stale"] is False
+    assert entry["failures"] == 0
+
+
+@pytest.mark.anyio
+async def test_etag_cache_persists_across_restart_and_corruption_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [NOW]
+    monkeypatch.setattr(state, "UTC_NOW", lambda: clock[0])
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(
+                200,
+                json=PAYLOAD,
+                headers={
+                    "ETag": '"persisted-v1"',
+                    "Last-Modified": "Sun, 29 Mar 2026 01:00:00 GMT",
+                },
+            )
+        if len(requests) in (2, 3):
+            return httpx.Response(304, headers={"ETag": '"persisted-v1"'})
+        return httpx.Response(200, json=PAYLOAD, headers={"ETag": '"recovered-v2"'})
+
+    monkeypatch.setattr(
+        state,
+        "provider",
+        MetNoClient(httpx.AsyncClient(transport=httpx.MockTransport(handler))),
+    )
+    await state.apply_config(
+        DeviceConfig(id="home", latitude=59.9139, longitude=10.7522, elevation_m=23)
+    )
+    state_path = Path(os.environ["PIPHI_MET_NO_STATE_PATH"])
+    persisted = json.loads(state_path.read_text())
+    assert persisted["entries"]["home"]["cache"]["etag"] == '"persisted-v1"'
+
+    clear_registry()
+    assert state.restore_persisted_state() == 1
+    entry = state.registry.get("home")
+    clock[0] = datetime.fromisoformat(entry["next_fetch_at"])
+    revalidated = await state.refresh_entry(entry)
+    assert revalidated["provider_revalidated"] is True
+    assert revalidated["data_stale"] is False
+    assert requests[1].headers["If-None-Match"] == '"persisted-v1"'
+    assert requests[1].headers["If-Modified-Since"] == "Sun, 29 Mar 2026 01:00:00 GMT"
+
+    persisted = json.loads(state_path.read_text())
+    persisted["entries"]["home"]["cache"]["payload"] = {}
+    state_path.write_text(json.dumps(persisted))
+    state_path.chmod(0o600)
+    clear_registry()
+    assert state.restore_persisted_state() == 1
+    entry = state.registry.get("home")
+    clock[0] = datetime.fromisoformat(entry["next_fetch_at"])
+    recovered = await state.refresh_entry(entry)
+    assert recovered["connected"] is True
+    assert recovered["data_stale"] is False
+    assert recovered["provider_revalidated"] is False
+    assert entry["cache"]["etag"] == '"recovered-v2"'
+    assert requests[2].headers["If-None-Match"] == '"persisted-v1"'
+    assert "If-None-Match" not in requests[3].headers
 
 
 def test_restart_restores_last_good_as_stale(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,6 +315,9 @@ async def test_runtime_testkit_config_entities_and_redacted_diagnostics(monkeypa
             entities = assert_entities_response((await client.get("/entities", headers=headers)).json())["entities"]
             assert entities[0]["config_id"] == "testkit-home"
             assert entities[0]["device_id"] == location_id(59.9139, 10.7522, 23)
+            runtime_state = (await client.get("/state", headers=headers)).json()["entries"]["testkit-home"]["latest_state"]
+            assert runtime_state["attribution"] == "Data from MET Norway (CC BY 4.0)"
+            assert runtime_state["license_url"] == "https://creativecommons.org/licenses/by/4.0/"
             diagnostics = (await client.get("/diagnostics", headers=headers)).text
             assert "59.9139" not in diagnostics and "10.7522" not in diagnostics and "Private home" not in diagnostics
     finally:
