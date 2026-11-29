@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "packages": [
+    {
+      "id": "piphi-network-xiaomi-home",
+      "type": "integration",
+      "removed_at": "2026-11-28",
+      "reason": "Xiaomi's official Home Assistant integration license does not authorize a separate PiPhi application or web service, and no official supported no-credential PiPhi surface was available.",
+      "source": {
+        "former_folder": "apps/integrations/piphi-network-xiaomi-home",
+        "version": "0.1.0",
+        "imported_from": "https://github.com/PiPhi-io/piphi-network-xiaomi-home"
+      },
+      "release_history": {
+        "expected_tag": "apps/piphi-network-xiaomi-home/v0.1.0",
+        "tag_present_at_audit": false,
+        "image_reference": "docker.io/piphinetwork/piphi-network-xiaomi-home:0.1.0",
+        "image_digest": null,
+        "immutable_image_verified": false,
+        "platforms_verified": false,
+        "sbom_verified": false,
+        "provenance_verified": false,
+        "attestations_verified": false
+      },
+      "registry_at_removal": {
+        "publication_status": "draft",
+        "rollout_percent": 0,
+        "quality_tier": "unrated",
+        "qualification_status": "unverified"
+      },
+      "audit_evidence": [
+        "docs/cloud-home-account-quality-comparison.md",
+        "docs/home-assistant-parity/ledger.md"
+      ],
+      "history_policy": "Preserve historical Git tags, GitHub releases, OCI images, and audit evidence; removal only withdraws active source and catalog registration."
+    }
+  ]
+}

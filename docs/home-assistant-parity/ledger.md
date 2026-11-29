@@ -59,7 +59,7 @@ required for a defensible supported product; **P2** is demand-driven breadth.
 | `piphi-network-washdata` | Nonfunctional scaffold | P0 | Stop synthetic availability; implement source-entity binding, persistent cycle state/migrations, detection/learning semantics, recovery and deterministic fixtures. |
 | `piphi-network-waste-collection` | Real manual one-date reminder | P1 | Rename/describe exact manual scope; add recurrence, exceptions, multiple streams, rollover and source health only if provider/calendar functionality is intended. |
 | `piphi-network-weatherxm` | Real adapter to unsupported mobile-account API | P0 governance | Migrate to documented WeatherXM Pro API or remain explicitly unsupported/experimental; add token lifecycle, conservative cadence, privacy and release evidence. |
-| `piphi-network-xiaomi-home` | Nonfunctional scaffold | P0 | Stop synthetic product claims; implement official OAuth/region/MIoT discovery and one truthful state/recovery/action slice before distribution. |
+| `piphi-network-xiaomi-home` (removed) | Removed from the portfolio on 2026-11-28 | Closed | Xiaomi's official Home Assistant integration license does not authorize a separate PiPhi application or web service. Do not reintroduce without written Xiaomi authorization for a dedicated OAuth/API client and an official supported surface. No release or registry promotion was performed. |
 | `piphi-network-zigbee` | Real parent integration over hardened Zigbee2MQTT sidecar | P0 | Authenticate parent routes, restore subscriptions/config on restart, model endpoints separately, and reconcile publish/bridge/device outcomes plus permit-close cleanup. |
 | `piphi-network-zwave` | Real parent integration over Z-Wave JS sidecar | P0 | Include full hashed Home ID/controller identity, restore state after restart, declare sidecar dependency/network/token contract, and reconcile node replacement/removal. |
 | `piphi-android-adb-sidecar` | Strong narrow authenticated ADB transport | P1 | Add Android 11+ pairing/mDNS, reproducibly pinned platform tools, healthcheck, restart/auth-revocation tests and physical-device matrix. |
@@ -77,11 +77,11 @@ required for a defensible supported product; **P2** is demand-driven breadth.
 - **29 packages** use full CI; their baseline registry digests had both-platform
   SBOMs and cryptographically verified provenance at the audit cutoff (28 from
   `PiPhi-io/piphi-apps`, Reolink from its PiPhi-owned external repository).
-- **25 packages** remain `legacy-static`; central monorepo publication refuses
-  them. Twenty-four legacy OCI packages declare future GHCR targets while the
+- **24 packages** remain `legacy-static`; central monorepo publication refuses
+  them. Twenty-three legacy OCI packages declare future GHCR targets while the
   live registry still references Docker Hub.
 - **23 in-scope packages** have no registry image digest. Eight of those are
   stable/100% OCI listings; Atmotube is stable/100% with no immutable artifact.
 - Source/registry versions drift for Atmotube, Awair, LLM Vision, and Midea.
-- All 54 packages remain qualification `unverified`; publication and rollout
+- All 53 active packages remain qualification `unverified`; publication and rollout
   state must be preserved unless a separate governance decision approves change.
