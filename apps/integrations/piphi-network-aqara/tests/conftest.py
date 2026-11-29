@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from collections.abc import AsyncIterator
@@ -13,7 +14,13 @@ os.environ.setdefault(
     "PIPHI_AUTOMATION_LEDGER_PATH",
     f"/tmp/piphi-aqara-automation-actions-{os.getpid()}.sqlite3",
 )
+os.environ.setdefault("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-secret")
+os.environ.setdefault(
+    "PIPHI_AQARA_CONFIG_STORE",
+    f"/tmp/piphi-aqara-{os.getpid()}/configs.json",
+)
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -134,13 +141,19 @@ def fake_cloud_client() -> FakeAqaraCloudClient:
 async def _reset_runtime(fake_cloud_client: FakeAqaraCloudClient) -> AsyncIterator[None]:
     del fake_cloud_client
     await reset_runtime_state()
+    runtime_module.config_store.clear()
     yield
     await reset_runtime_state()
+    runtime_module.config_store.clear()
 
 
 @pytest_asyncio.fixture
 async def async_client() -> AsyncIterator[AsyncClient]:
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+        headers={"X-PiPhi-Integration-Token": "runtime-secret"},
+    ) as client:
         yield client
 
 

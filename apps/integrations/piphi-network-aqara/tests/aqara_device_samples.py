@@ -183,7 +183,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             AqaraResourceValue(subject_id="lumi.plug.1007", resource_id="8.0.2001", value="12.4", timestamp_ms=1710000000000),
         ),
         expected_state={"switch_on": False, "power_w": 12.4},
-        expected_commands=("turn_on", "turn_off"),
+        expected_commands=(),
         expected_default_widget="tile",
     ),
     AqaraDeviceSample(
@@ -221,7 +221,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             "frequency_hz": 60,
             "power_factor": 0.98,
         },
-        expected_commands=("turn_on", "turn_off"),
+        expected_commands=(),
         expected_default_widget="tile",
     ),
     AqaraDeviceSample(
@@ -241,7 +241,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             AqaraResourceValue(subject_id="lumi.light.1011", resource_id="5.1.85", value="64", timestamp_ms=1710000000000),
         ),
         expected_state={"switch_on": True, "brightness_percent": 64},
-        expected_commands=("turn_on", "turn_off", "set_brightness"),
+        expected_commands=(),
         expected_default_widget="light-card",
     ),
     AqaraDeviceSample(
@@ -273,7 +273,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             "hue_degrees": 210,
             "saturation_percent": 65,
         },
-        expected_commands=("turn_on", "turn_off", "set_brightness", "set_color_temperature", "set_hue", "set_saturation"),
+        expected_commands=(),
         expected_default_widget="light-card",
     ),
     AqaraDeviceSample(
@@ -295,7 +295,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             AqaraResourceValue(subject_id="lumi.thermostat.1017", resource_id="8.0.2008", value="84"),
         ),
         expected_state={"temperature_c": 20.5, "target_temperature_c": 21.5, "battery_percent": 84},
-        expected_commands=("set_temperature",),
+        expected_commands=(),
         expected_default_widget="thermostat",
     ),
     AqaraDeviceSample(
@@ -319,7 +319,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             AqaraResourceValue(subject_id="lumi.airpurifier.1018", resource_id="0.7.85", value="12"),
         ),
         expected_state={"switch_on": True, "fan_speed_percent": 40, "filter_life_percent": 78, "pm25_ugm3": 12},
-        expected_commands=("turn_on", "turn_off", "set_fan_speed"),
+        expected_commands=(),
         expected_default_widget="fan",
     ),
     AqaraDeviceSample(
@@ -389,7 +389,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             AqaraResourceValue(subject_id="lumi.cover.1008", resource_id="14.7.111", value="34", timestamp_ms=1710000000000),
         ),
         expected_state={"cover_position": 34},
-        expected_commands=("open", "close", "set_position"),
+        expected_commands=(),
         expected_default_widget="cover-card",
     ),
     AqaraDeviceSample(

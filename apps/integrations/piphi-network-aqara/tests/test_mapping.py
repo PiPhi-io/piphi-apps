@@ -21,8 +21,7 @@ def test_build_snapshot_maps_supported_device_family_samples(sample) -> None:
 
     for key, expected_value in sample.expected_state.items():
         assert state[key] == expected_value
-    for command_id in sample.expected_commands:
-        assert command_id in snapshot["command_bindings"]
+    assert snapshot["command_bindings"] == {}
 
 
 def test_build_snapshot_maps_supported_resource_variants() -> None:
@@ -139,11 +138,7 @@ def test_build_snapshot_maps_supported_resource_variants() -> None:
     assert state["locked"] is True
     assert state["tamper_detected"] is True
     assert state["lock_jammed"] is False
-    assert "turn_on" in snapshot["command_bindings"]
-    assert "set_position" in snapshot["command_bindings"]
-    assert "set_color_temperature" in snapshot["command_bindings"]
-    assert "set_temperature" in snapshot["command_bindings"]
-    assert "set_fan_speed" in snapshot["command_bindings"]
+    assert snapshot["command_bindings"] == {}
 
 
 def test_build_snapshot_negotiates_separate_read_and_write_resources() -> None:
@@ -183,8 +178,7 @@ def test_build_snapshot_negotiates_separate_read_and_write_resources() -> None:
     snapshot = _build_snapshot(entry=entry, resources=resources, values=values)
 
     assert snapshot["state"]["cover_position"] == 35
-    assert snapshot["command_bindings"]["set_position"]["resource_id"] == "14.2.85"
-    assert snapshot["command_bindings"]["open"]["resource_id"] == "14.2.85"
+    assert snapshot["command_bindings"] == {}
 
 
 def test_build_snapshot_negotiates_trait_modes_and_movement_state() -> None:
@@ -248,6 +242,7 @@ def test_build_snapshot_negotiates_trait_modes_and_movement_state() -> None:
     assert snapshot["state"] == {
         "sampled_at": snapshot["state"]["sampled_at"],
         "connected": True,
+        "data_quality": "fresh",
         "did": "lumi.airrtc.traits",
         "device_model": "lumi.airrtc.aeu001",
         "name": "Trait thermostat",
@@ -260,14 +255,7 @@ def test_build_snapshot_negotiates_trait_modes_and_movement_state() -> None:
         "airflow_direction": "horizontal",
         "cover_movement_state": "closing",
     }
-    assert snapshot["command_bindings"]["set_hvac_mode"]["enum_values"] == {
-        "off": "0",
-        "heat": "1",
-        "auto_heat": "2",
-    }
-    assert {"set_hvac_mode", "set_fan_mode", "set_swing_mode", "set_airflow_direction"} <= set(
-        snapshot["command_bindings"]
-    )
+    assert snapshot["command_bindings"] == {}
 
 
 def test_trait_enum_actions_fail_closed_for_ambiguous_metadata() -> None:
@@ -361,7 +349,7 @@ def test_cover_stop_requires_explicit_resource_enum() -> None:
         )
     ]
     snapshot = _build_snapshot(entry=entry, resources=resources, values=[])
-    assert snapshot["command_bindings"]["stop_cover"] == {"resource_id": "14.3.85", "value": "3"}
+    assert snapshot["command_bindings"] == {}
 
 
 @pytest.mark.parametrize(

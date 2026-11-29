@@ -68,6 +68,8 @@ from .cloud.models import (
 )
 from .cloud.registry import capability_for_resource, command_bindings_for_capabilities
 from .manifest import load_manifest
+from .oauth import AqaraOAuthSettings, oauth_flows
+from .persistence import AqaraConfigStore
 from .security import redact_recursive
 
 
@@ -77,6 +79,8 @@ INTEGRATION_NAME = str(manifest.get("name") or "Aqara (Open API)")
 INTEGRATION_VERSION = str(manifest.get("version") or "0.1.0")
 DEFAULT_POLL_INTERVAL_SECONDS = 300
 MAX_TRACKED_PUSH_MSG_IDS = 512
+MAX_ACTIVE_CONFIGS = 64
+MAX_CONCURRENT_CLOUD_OPERATIONS = 8
 logger = logging.getLogger(__name__)
 
 starter = create_runtime_starter(
@@ -100,28 +104,7 @@ event_client = starter.event_client
 config_sync = starter.config_sync
 cloud_client = AqaraCloudClient()
 router = APIRouter()
-AUTOMATION_COMMANDS = frozenset(
-    {
-        "close",
-        "open",
-        "refresh",
-        "run_scene",
-        "set_brightness",
-        "set_color_temperature",
-        "set_fan_speed",
-        "set_fan_mode",
-        "set_hvac_mode",
-        "set_hue",
-        "set_position",
-        "set_saturation",
-        "set_swing_mode",
-        "set_temperature",
-        "set_airflow_direction",
-        "stop_cover",
-        "turn_off",
-        "turn_on",
-    }
-)
+AUTOMATION_COMMANDS = frozenset({"refresh"})
 _automation_ledger_path = Path(
     os.getenv(
         "PIPHI_AUTOMATION_LEDGER_PATH",
@@ -131,6 +114,10 @@ _automation_ledger_path = Path(
 automation_registry = AutomationRegistry(
     idempotency_store=SQLiteAutomationIdempotencyStore(_automation_ledger_path)
 )
+config_store = AqaraConfigStore(
+    Path(os.getenv("PIPHI_AQARA_CONFIG_STORE", "/var/lib/piphi/aqara/configs.json"))
+)
+cloud_operation_semaphore = asyncio.Semaphore(MAX_CONCURRENT_CLOUD_OPERATIONS)
 poll_tasks: dict[str, asyncio.Task[Any]] = {}
 poll_status: dict[str, dict[str, Any]] = {}
 processed_push_msg_ids: deque[str] = deque()
@@ -221,15 +208,16 @@ TRAIT_EVENT_TYPES = {
 
 class AqaraCloudConfig(RuntimeConfig):
     region: str = Field(default="us")
-    app_id: str
-    key_id: str
-    app_key: str
+    app_id: str = ""
+    key_id: str = ""
+    app_key: str = ""
     access_token: str | None = None
     refresh_token: str | None = None
     open_id: str | None = None
     account: str | None = None
     account_type: int = 0
     auth_code: str | None = None
+    oauth_session: str | None = None
     custom_api_domain: str | None = None
     did: str
     device_name: str | None = None
@@ -279,6 +267,16 @@ async def reset_runtime_state() -> None:
     runtime.auth.internal_token = ""
     runtime.process_state.background_tasks.clear()
     runtime.process_state.current_generation = None
+    oauth_flows.clear()
+
+
+def _persist_active_configs() -> None:
+    configs = {
+        config_id: dict(entry.get("config") or {})
+        for config_id, entry in registry.entries.items()
+        if isinstance(entry.get("config"), dict)
+    }
+    config_store.save(configs)
 
 
 async def _resolve_credentials(
@@ -361,6 +359,12 @@ def _entry_name(entry: dict[str, Any]) -> str:
 def _correlation_ref(*values: Any) -> str:
     material = "\x1f".join(str(value or "") for value in values)
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
+
+
+def stable_entity_id(*, region: str, open_id: str, did: str) -> str:
+    """Return a namespaced identity stable across config renames and restarts."""
+    material = "\x1f".join((region.strip().lower(), open_id.strip(), did.strip()))
+    return "aqara-device-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
 
 
 def _entry_log_ref(entry: dict[str, Any]) -> str:
@@ -800,6 +804,8 @@ def _build_trait_snapshot(
     }
     state: dict[str, Any] = {}
     capabilities: set[str] = set()
+    # Consequential trait writes are disabled until an authoritative,
+    # package-reviewed per-model allowlist is available.
     command_bindings: dict[str, dict[str, Any]] = {}
     capability_sources: dict[str, set[tuple[int, str, str]]] = {}
     for trait in traits:
@@ -826,26 +832,6 @@ def _build_trait_snapshot(
         state[capability] = label
         capabilities.add(capability)
 
-    command_candidates: dict[str, list[dict[str, Any]]] = {}
-    for trait in traits:
-        command = TRAIT_COMMANDS.get(trait.trait_code)
-        if command is None or not trait.writable:
-            continue
-        enum_values = _trait_enum_values(trait)
-        if not enum_values:
-            continue
-        command_id, argument = command
-        command_candidates.setdefault(command_id, []).append({
-            "transport": "trait",
-            "endpoint_id": trait.endpoint_id,
-            "function_code": trait.function_code,
-            "trait_code": trait.trait_code,
-            "argument": argument,
-            "enum_values": enum_values,
-        })
-    for command_id, candidates in command_candidates.items():
-        if len(candidates) == 1:
-            command_bindings[command_id] = candidates[0]
     return {
         "state": state,
         "capabilities": sorted(capabilities),
@@ -1340,6 +1326,7 @@ def _build_snapshot(
         {
             "sampled_at": _snapshot_timestamp(values),
             "connected": bool(int(entry.get("device_state") or 1)),
+            "data_quality": "fresh",
             "did": entry["did"],
             "device_model": entry.get("device_model"),
             "name": _entry_name(entry),
@@ -1349,11 +1336,9 @@ def _build_snapshot(
         }
     )
     capabilities = sorted(capability_bindings.keys())
-    command_bindings = command_bindings_for_capabilities(
-        model=str(entry.get("device_model") or ""),
-        resource_map=resource_by_id,
-        capability_bindings=capability_bindings,
-    )
+    # Resource metadata and names alone are not an authorization to write.
+    # Keep observations capability-derived while exposing no inferred writes.
+    command_bindings: dict[str, dict[str, Any]] = {}
     trait_snapshot = _build_trait_snapshot(traits=list(traits or []), values=list(trait_values or []))
     state.update(trait_snapshot["state"])
     capabilities = sorted(set(capabilities) | set(trait_snapshot["capabilities"]))
@@ -1432,7 +1417,6 @@ async def _read_and_store(config_id: str) -> dict[str, Any]:
         trait_values=trait_values,
     )
     _update_state_snapshot(config_id=config_id, entry=entry, snapshot=snapshot)
-    await _refresh_scene_bindings(entry)
     _update_poll_status(config_id, last_poll_succeeded=snapshot["state"]["sampled_at"], last_poll_error=None)
     return snapshot
 
@@ -1459,17 +1443,23 @@ async def _poll_config(config_id: str, interval_seconds: int) -> None:
             if entry is not None:
                 error_message = _safe_error(exc)
                 auth_state = str(entry.get("auth_state") or "authenticated")
-                registry.update_state(
-                    config_id,
+                last_good = _existing_state(config_id)
+                last_good.update(
                     {
                         "connected": False,
+                        "data_quality": "stale" if last_good.get("sampled_at") else "unavailable",
+                        "last_good_at": last_good.get("sampled_at"),
                         "did": entry["did"],
                         "device_model": entry.get("device_model"),
                         "name": _entry_name(entry),
                         "last_error": error_message,
                         "auth_state": auth_state,
                         "reauth_reason": entry.get("reauth_reason"),
-                    },
+                    }
+                )
+                registry.update_state(
+                    config_id,
+                    last_good,
                 )
                 schedule_telemetry_delivery(
                     process_state=runtime.process_state,
@@ -1523,6 +1513,26 @@ async def _ensure_known_device(
 
 async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
     config_id = _config_id(config)
+    oauth_session = str(config.oauth_session or "").strip()
+    reauth_target: str | None = None
+    if oauth_session:
+        tokens, oauth_region, reauth_target = oauth_flows.consume_session(oauth_session)
+        if reauth_target and reauth_target != config_id:
+            raise HTTPException(status_code=409, detail="OAuth reauthentication target does not match config_id.")
+        settings = AqaraOAuthSettings.from_env()
+        config = config.model_copy(
+            update={
+                "region": oauth_region,
+                "app_id": settings.app_id,
+                "key_id": settings.key_id,
+                "app_key": settings.app_key,
+                "access_token": tokens.access_token,
+                "refresh_token": tokens.refresh_token,
+                "open_id": tokens.open_id,
+                "auth_code": None,
+                "oauth_session": None,
+            }
+        )
     logger.info(
         "aqara_config_apply_started ref=%s region=%s poll_interval_seconds=%s",
         _config_log_ref(config),
@@ -1530,6 +1540,10 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
         config.poll_interval_seconds,
     )
     existing = registry.get(config_id)
+    if existing is None and len(registry.ids()) >= MAX_ACTIVE_CONFIGS:
+        raise HTTPException(status_code=429, detail=f"At most {MAX_ACTIVE_CONFIGS} Aqara configs may be active.")
+    if reauth_target and existing is None:
+        raise HTTPException(status_code=404, detail="Unknown Aqara reauthentication target.")
     if existing is not None:
         existing_region = str(existing.get("region") or "").strip().lower()
         if existing_region != str(config.region or "").strip().lower():
@@ -1553,6 +1567,8 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
         custom_api_domain=config.custom_api_domain,
     )
     device, credentials = await _ensure_known_device(config, credentials)
+    if existing is not None and str(existing.get("open_id") or "") != credentials.open_id:
+        raise HTTPException(status_code=409, detail="Reauthentication account identity does not match the existing config.")
     for candidate_id, candidate in registry.entries.items():
         if candidate_id == config_id:
             continue
@@ -1561,8 +1577,6 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
         same_account = str(candidate.get("open_id") or "") == credentials.open_id
         if same_device and same_region and same_account:
             raise HTTPException(status_code=409, detail="This Aqara account, region, and device identity is already configured.")
-    if existing is not None:
-        await remove_config(config_id)
     entry = {
         "config_id": config_id,
         "device_id": config.did,
@@ -1592,45 +1606,51 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
             "refresh_token": credentials.refresh_token,
             "open_id": credentials.open_id,
             "auth_code": None,
+            "oauth_session": None,
         },
     }
-    registry.set(config_id, entry)
-    registry.update_state(
-        config_id,
-        {
-            "connected": False,
-            "did": entry["did"],
-            "device_model": entry.get("device_model"),
-            "name": _entry_name(entry),
-        },
+    # Test the complete read path before replacing an active config. This keeps
+    # reauthentication and reconfiguration transactional.
+    async with cloud_operation_semaphore:
+        resources = await cloud_client.resource_info(credentials, model=str(entry["device_model"]))
+        values = await cloud_client.resource_values(credentials, subject_id=str(entry["did"]))
+        traits: list[AqaraTraitInfo] = []
+        trait_values: list[AqaraTraitValue] = []
+        try:
+            traits = await cloud_client.trait_info(
+                credentials,
+                model=str(entry["device_model"]),
+                device_id=str(entry["did"]),
+            )
+            trait_values = await cloud_client.trait_values(
+                credentials,
+                device_id=str(entry["did"]),
+                traits=[
+                    trait
+                    for trait in traits
+                    if trait.trait_code in TRAIT_CAPABILITIES or trait.trait_code == "EndpointArrayDynamic"
+                ],
+            )
+            traits = _filter_available_dynamic_endpoints(traits, trait_values)
+        except AqaraCloudRequestError:
+            # Trait support is optional; the resource snapshot is the required
+            # setup proof and remains authoritative for legacy models.
+            traits = []
+            trait_values = []
+    snapshot = _build_snapshot(
+        entry=entry,
+        resources=resources,
+        values=values,
+        traits=traits,
+        trait_values=trait_values,
     )
+    if existing is not None:
+        await remove_config(config_id)
+    registry.set(config_id, entry)
+    _update_state_snapshot(config_id=config_id, entry=entry, snapshot=snapshot)
     _update_poll_status(config_id, configured_at=registry.state_snapshots[config_id]["last_updated"])
-    initial_error: str | None = None
-    try:
-        await _read_and_store(config_id)
-        await _sync_resource_subscription(entry, subscribe=True)
-        await _sync_trait_subscription(entry, subscribe=True)
-    except Exception as exc:
-        initial_error = _safe_error(exc)
-        auth_state = str(entry.get("auth_state") or "authenticated")
-        registry.update_state(
-            config_id,
-            {
-                "connected": False,
-                "did": entry["did"],
-                "device_model": entry.get("device_model"),
-                "name": _entry_name(entry),
-                "last_error": initial_error,
-                "auth_state": auth_state,
-                "reauth_reason": entry.get("reauth_reason"),
-            },
-        )
-        _schedule_runtime_event_delivery(
-            event_type="aqara.cloud.initial_read.failed",
-            device=entry,
-            payload={"error": initial_error},
-            severity="warning",
-        )
+    await _sync_resource_subscription(entry, subscribe=True)
+    await _sync_trait_subscription(entry, subscribe=True)
     poll_tasks[config_id] = create_tracked_task(
         _poll_config(config_id, entry["poll_interval_seconds"]),
         process_state=runtime.process_state,
@@ -1642,9 +1662,10 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
             "did": entry["did"],
             "device_model": entry.get("device_model"),
             "used_token_exchange": exchanged_tokens is not None,
-            "initial_error": initial_error,
+            "initial_error": None,
         },
     )
+    _persist_active_configs()
     return entry
 
 
@@ -1667,6 +1688,7 @@ async def remove_config(config_id: str) -> bool:
         device=removed,
         payload={"did": removed.get("did")},
     )
+    _persist_active_configs()
     return True
 
 
@@ -1774,7 +1796,11 @@ def _build_entities_payload() -> list[dict[str, Any]]:
                 commands.append(command)
         entities.append(
             {
-                "id": f"device:{config_id}",
+                "id": stable_entity_id(
+                    region=str(entry.get("region") or ""),
+                    open_id=str(entry.get("open_id") or ""),
+                    did=str(entry.get("did") or ""),
+                ),
                 "name": _entry_name(entry),
                 "config_id": config_id,
                 "device_id": entry["did"],
@@ -2328,6 +2354,15 @@ def _resolve_command_config_id(payload: IntegrationCommandRequest) -> str:
         config_id = str(payload.config_id or "").strip()
     if not config_id and payload.entity_id and payload.entity_id.startswith("device:"):
         config_id = payload.entity_id.split(":", 1)[1]
+    if not config_id and payload.entity_id:
+        for candidate_id, entry in registry.entries.items():
+            if payload.entity_id == stable_entity_id(
+                region=str(entry.get("region") or ""),
+                open_id=str(entry.get("open_id") or ""),
+                did=str(entry.get("did") or ""),
+            ):
+                config_id = candidate_id
+                break
     if not config_id and payload.device_id:
         for candidate_id, entry in registry.entries.items():
             if str(entry.get("did")) == str(payload.device_id):

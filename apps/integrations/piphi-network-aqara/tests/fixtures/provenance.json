@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "frozen_at": "2026-11-28",
+  "fixtures_are_synthetic": true,
+  "live_account_or_device": false,
+  "qualification_status": "unverified",
+  "sources": [
+    {"owner": "Aqara", "url": "https://opendoc.aqara.com/en/docs/developmanual/authManagement/aqaraauthMode.html", "covers": ["oauth_authorize", "token_exchange", "refresh"]},
+    {"owner": "Aqara", "url": "https://opendoc.aqara.com/en/docs/developmanual/apiIntroduction/APIUsageGuide.html", "covers": ["regions", "signing", "request_envelope"]},
+    {"owner": "Aqara", "url": "https://opendoc.aqara.com/en/docs/developmanual/apiDocument/DeviceManagement.html", "covers": ["device_pagination"]},
+    {"owner": "Aqara", "url": "https://opendoc.aqara.com/en/docs/developmanual/apiDocument/ResourceManagement.html", "covers": ["resource_metadata", "resource_values"]},
+    {"owner": "Home Assistant", "url": "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/", "covers": ["quality_philosophy"]}
+  ],
+  "boundary": "Simulator evidence proves deterministic protocol and PiPhi runtime contracts only. Live regional tenant, account, permissions, device models, push delivery, and control qualification remain unverified."
+}

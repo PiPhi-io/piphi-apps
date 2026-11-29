@@ -11,13 +11,15 @@ PiPhi runtime integration for Aqara cloud devices through the Aqara Open API.
 - Accepts Aqara HTTP push updates at `/push/aqara`
 - Subscribes mapped Aqara resources and negotiated reportable traits automatically
 - Maps common Aqara resources into PiPhi capabilities such as temperature, humidity, battery, motion, contact, leak, smoke, gas, carbon monoxide, particulate matter, switch state, lighting, thermostat setpoints, fan speed, filter life, cover position, and lock state
-- Supports refresh plus negotiated controls for switches, dimmers, tunable/RGB lights, thermostat setpoints and modes, fan speed/modes/swing, airflow direction, covers, and vendor-discovered scenes
+- Supports read-only monitoring and an explicit refresh action; all device and scene writes are disabled pending an authoritative per-model allowlist
 - Emits metadata-decoded button, rotation, cube, and vibration events from real-time trait reports
 - Supports config sync, diagnostics, health, and event delivery through the PiPhi Python runtime SDK
 
 ## Authentication
 
-This first pass supports Aqara Open API access in two ways:
+The preferred setup uses Aqara's documented delegated OAuth2 flow through `/oauth/start` and `/oauth/callback`. Provider-owned `AppID`, `AppKey`, `KeyID`, and the registered HTTPS redirect URI are supplied as runtime environment variables and never returned by diagnostics.
+
+The compatibility flow also accepts Aqara Open API access in two ways:
 
 - supply an existing `access_token` and `open_id`
 - supply `account` plus `auth_code` so the runtime can exchange it for tokens
@@ -28,7 +30,11 @@ The configured region is part of the account identity boundary. An existing conf
 
 ## Capability negotiation
 
-The runtime queries Aqara resource and trait metadata for each model and advertises only capabilities and commands backed by that device. Numeric controls require vendor-provided bounds where the trait does not define a universal range. HVAC, fan, swing, airflow, button, rotation, cube, and vibration enums require unambiguous `supportedValues` metadata. Cover stop is exposed only when Aqara resource metadata explicitly advertises a stop, pause, or hold value. Scene execution accepts only opaque selectors mapped to scene IDs returned by `query.scene.listBySubjectId`; arbitrary scene IDs are rejected. Unsupported, ambiguous, or unbounded controls fail closed. Locks remain read-only, and camera streaming/control is outside this slice. See `capability-catalog.json` for implemented, planned, and excluded families.
+The runtime queries Aqara resource and trait metadata for each model and advertises only observed capabilities backed by that device. Generic writable metadata and inferred resource names are not authorization to control a device. Switch, lighting, climate, fan, cover, scene, lock, camera, and other consequential writes are not advertised or dispatched. Reintroducing a control requires an authoritative model/resource/trait allowlist, exact bounds or enums, and postcondition tests. See `capability-catalog.json` for implemented, planned, and excluded families.
+
+## Removal and revocation
+
+`POST /deconfigure` and `POST /oauth/revoke` remove local credentials, persistent config, tasks, and subscriptions. Aqara's supported OAuth documentation does not define a token-revocation endpoint, so PiPhi makes no undocumented revocation request. Complete provider-side revocation through Aqara account controls after local removal.
 
 ## Aqara Console HTTP Push
 
@@ -71,8 +77,8 @@ pdm run uvicorn piphi_network_aqara.app:app --reload --port 3671
 ## Container build
 
 ```bash
-docker build -t ghcr.io/piphi-io/aqara-open-api:0.1.4 .
-docker run --rm -p 3671:3671 ghcr.io/piphi-io/aqara-open-api:0.1.4
+docker build -t ghcr.io/piphi-io/aqara-open-api:0.2.0 .
+docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:rw,noexec,nosuid,size=16m -v aqara-data:/var/lib/piphi/aqara -p 3671:3671 ghcr.io/piphi-io/aqara-open-api:0.2.0
 ```
 
 ## Testing
@@ -80,3 +86,5 @@ docker run --rm -p 3671:3671 ghcr.io/piphi-io/aqara-open-api:0.1.4
 ```bash
 pdm run pytest
 ```
+
+Tests and release qualification use synthetic frozen fixtures and a network-disabled simulator. They are not live account/device qualification; marketplace qualification remains `unverified`.

@@ -4,7 +4,7 @@ build-backend = "pdm.backend"
 
 [project]
 name = "piphi-network-aqara"
-version = "0.1.4"
+version = "0.2.0"
 description = "PiPhi runtime integration for Aqara Open API cloud devices."
 authors = [
     {name = "PiPhi Network", email = "support@piphi.io"},
@@ -25,6 +25,7 @@ distribution = true
 
 [tool.pdm.build]
 package-dir = "src"
+includes = ["src/piphi_network_aqara", "src/manifest.json", "src/behaviors.json"]
 
 [tool.pdm.scripts]
 release-version = "python scripts/release.py"
@@ -35,4 +36,5 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "piphi-runtime-testkit-python>=0.1.4",
+    "hypothesis>=6.119.0",
 ]
