@@ -305,5 +305,5 @@ def test_release_workflow_is_namespaced_and_rejects_existing_tags() -> None:
     assert "Require the protected default branch" in workflow
     assert "Ensure release tag does not exist" in workflow
     assert "tag_name: ${{ needs.plan.outputs.tag }}" in workflow
-    assert "subject-digest: ${{ steps.build.outputs.digest }}" in workflow
+    assert "subject-digest: ${{ steps.artifact.outputs.digest }}" in workflow
     assert "Write immutable release evidence" in workflow

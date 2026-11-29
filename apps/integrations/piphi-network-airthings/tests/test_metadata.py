@@ -221,7 +221,7 @@ def test_release_workflow_qualifies_exact_image_before_publishing_revision() -> 
     assert "Build and qualify Airthings release candidate" in workflow
     assert "Qualify immutable published Airthings image" in workflow
     assert "pdm run python scripts/qualify_release_image.py" in workflow
-    assert "--image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'" in workflow
+    assert "--image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'" in workflow
     assert "--version '${{ needs.plan.outputs.version }}'" in workflow
     assert "--revision '${{ github.sha }}'" in workflow
     assert "--manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'" in workflow
