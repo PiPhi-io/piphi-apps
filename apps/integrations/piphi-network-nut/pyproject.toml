@@ -1,6 +1,6 @@
 [project]
 name = "piphi-network-nut"
-version = "0.1.0"
+version = "0.1.1"
 description = "Read-only PiPhi integration for an existing Network UPS Tools upsd server."
 requires-python = ">=3.11"
 dependencies = [
