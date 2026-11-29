@@ -1,0 +1,40 @@
+[project]
+name = "piphi-network-met-no"
+version = "0.1.0"
+description = "MET Norway Locationforecast cloud-polling integration for PiPhi."
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.30.0",
+  "httpx>=0.27.0",
+  "pydantic>=2.9.0",
+  "tzdata>=2025.2",
+  "piphi-runtime-kit-python>=0.8.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.24.0",
+  "hypothesis>=6.130.0",
+  "piphi-runtime-testkit-python>=0.2.0,<1.0.0",
+]
+
+
+[project.scripts]
+piphi_network_met_no = "piphi_network_met_no.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/piphi_network_met_no"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/behaviors.json" = "piphi_network_met_no/behaviors.json"
+"manifest.json" = "piphi_network_met_no/manifest.json"
+"capability-catalog.json" = "piphi_network_met_no/capability-catalog.json"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

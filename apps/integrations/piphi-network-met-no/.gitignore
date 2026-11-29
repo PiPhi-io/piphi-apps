@@ -1,0 +1,11 @@
+.venv/
+.pdm-python
+.pytest_cache/
+.hypothesis/
+data/
+__pycache__/
+*.pyc
+.env
+dist/
+build/
+*.spec

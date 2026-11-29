@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "integration_id": "piphi-network-met-no",
+  "upstream": {"product": "MET Norway Locationforecast 2.0", "endpoint": "https://api.met.no/weatherapi/locationforecast/2.0/complete"},
+  "capabilities": [
+    {"id":"connected","kind":"state","status":"implemented","unit":"bool","source":"runtime fetch result"},
+    {"id":"data_stale","kind":"state","status":"implemented","unit":"bool","source":"runtime cache state"},
+    {"id":"temperature_c","kind":"telemetry","status":"implemented","unit":"°C","source":"instant.air_temperature"},
+    {"id":"pressure_hpa","kind":"telemetry","status":"implemented","unit":"hPa","source":"instant.air_pressure_at_sea_level"},
+    {"id":"humidity_percent","kind":"telemetry","status":"implemented","unit":"%","source":"instant.relative_humidity"},
+    {"id":"wind_speed_m_s","kind":"telemetry","status":"implemented","unit":"m/s","source":"instant.wind_speed"},
+    {"id":"wind_direction_deg","kind":"telemetry","status":"implemented","unit":"°","source":"instant.wind_from_direction"},
+    {"id":"wind_gust_m_s","kind":"telemetry","status":"implemented","unit":"m/s","source":"instant.wind_speed_of_gust"},
+    {"id":"cloud_cover_percent","kind":"telemetry","status":"implemented","unit":"%","source":"instant.cloud_area_fraction"},
+    {"id":"dew_point_c","kind":"telemetry","status":"implemented","unit":"°C","source":"instant.dew_point_temperature"},
+    {"id":"uv_index","kind":"telemetry","status":"implemented","unit":"1","source":"instant.ultraviolet_index_clear_sky"},
+    {"id":"condition","kind":"state","status":"implemented","unit":"code","source":"highest-resolution period symbol_code"},
+    {"id":"hourly_forecast","kind":"state","status":"implemented","unit":"forecast[]","source":"Locationforecast timeseries"},
+    {"id":"daily_forecast","kind":"state","status":"implemented","unit":"forecast[]","source":"local-date aggregation of Locationforecast timeseries"},
+    {"id":"refresh","kind":"action","status":"implemented","unit":null,"source":"cache-aware provider revalidation"}
+  ],
+  "excluded": [
+    {"id":"alerts","status":"excluded","reason":"Bounded v1 excludes MetAlerts."},
+    {"id":"radar_maps_nowcast","status":"excluded","reason":"Bounded v1 only uses Locationforecast."},
+    {"id":"geocoding","status":"excluded","reason":"Coordinates are configured explicitly."},
+    {"id":"historical_data","status":"excluded","reason":"Locationforecast serves current forecasts."},
+    {"id":"endpoint_override","status":"excluded","reason":"Prevents arbitrary network access and unsupported endpoints."},
+    {"id":"fabricated_forecast","status":"excluded","reason":"Missing provider values remain absent."}
+  ]
+}
