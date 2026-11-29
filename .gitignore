@@ -4,6 +4,7 @@
 .vscode/
 __pycache__/
 .pytest_cache/
+.coverage
 .ruff_cache/
 .pdm-python
 node_modules/

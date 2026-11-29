@@ -56,6 +56,7 @@ client_factory = IPPPrinterClient
 _config_lock = asyncio.Lock()
 _poll_slots = asyncio.Semaphore(MAX_CONCURRENT_POLLS)
 _background_tasks: set[asyncio.Task[Any]] = set()
+_entry_locks: dict[str, asyncio.Lock] = {}
 
 
 def _store() -> RuntimeStore:
@@ -64,6 +65,10 @@ def _store() -> RuntimeStore:
 
 def _config_id(config: DeviceConfig) -> str:
     return str(config.config_id or config.id)
+
+
+def _entry_lock(config_id: str) -> asyncio.Lock:
+    return _entry_locks.setdefault(config_id, asyncio.Lock())
 
 
 def _config_for_storage(config: DeviceConfig) -> dict[str, Any]:
@@ -200,39 +205,40 @@ async def apply_config(config: DeviceConfig) -> None:
     """Probe first, persist next, then atomically replace the live configuration."""
     async with _config_lock:
         config_id = _config_id(config)
-        old = registry.get(config_id)
-        if old is None and len(registry.ids()) >= MAX_CONFIGS:
-            raise HTTPException(status_code=409, detail="Maximum configured printer count reached")
-        client: IPPPrinterClient | None = None
-        try:
-            client = client_factory(config)
-            snapshot = await client.fetch()
-        except Exception as exc:
-            if client:
+        async with _entry_lock(config_id):
+            old = registry.get(config_id)
+            if old is None and len(registry.ids()) >= MAX_CONFIGS:
+                raise HTTPException(status_code=409, detail="Maximum configured printer count reached")
+            client: IPPPrinterClient | None = None
+            try:
+                client = client_factory(config)
+                snapshot = await client.fetch()
+            except Exception as exc:
+                if client:
+                    await client.close()
+                logger.warning("ipp_config_validation_failed error=%s", type(exc).__name__)
+                raise HTTPException(status_code=502, detail="IPP printer validation failed") from exc
+            if old and old["uuid"] != snapshot.uuid:
                 await client.close()
-            logger.warning("ipp_config_validation_failed error=%s", type(exc).__name__)
-            raise HTTPException(status_code=502, detail="IPP printer validation failed") from exc
-        if old and old["uuid"] != snapshot.uuid:
-            await client.close()
-            raise HTTPException(status_code=409, detail="Reconfiguration resolved to a different printer UUID")
-        if any(item_id != config_id and item["uuid"] == snapshot.uuid for item_id, item in registry.entries.items()):
-            await client.close()
-            raise HTTPException(status_code=409, detail="This printer UUID is already configured")
+                raise HTTPException(status_code=409, detail="Reconfiguration resolved to a different printer UUID")
+            if any(item_id != config_id and item["uuid"] == snapshot.uuid for item_id, item in registry.entries.items()):
+                await client.close()
+                raise HTTPException(status_code=409, detail="This printer UUID is already configured")
 
-        now = UTC_NOW()
-        entry = make_entry(config, snapshot, client)
-        state = _success_state(snapshot, now)
-        try:
-            _persist_with((config_id, entry, state))
-        except Exception:
-            await client.close()
-            raise
-        registry.set(config_id, entry)
-        registry.update_state(config_id, state, device_id=entry["device_id"])
-        if old and old.get("client"):
-            await old["client"].close()
-        _schedule_telemetry(entry, state)
-        append_runtime_event("runtime.config.applied", entry, {"reconfigured": old is not None, "transport": entry["uri_scheme"]})
+            now = UTC_NOW()
+            entry = make_entry(config, snapshot, client)
+            current_state = _success_state(snapshot, now)
+            try:
+                _persist_with((config_id, entry, current_state))
+            except Exception:
+                await client.close()
+                raise
+            registry.set(config_id, entry)
+            registry.update_state(config_id, current_state, device_id=entry["device_id"])
+            if old and old.get("client"):
+                await old["client"].close()
+            _schedule_telemetry(entry, current_state)
+            append_runtime_event("runtime.config.applied", entry, {"reconfigured": old is not None, "transport": entry["uri_scheme"]})
 
 
 async def _ensure_client(entry: dict[str, Any]) -> IPPPrinterClient:
@@ -241,7 +247,9 @@ async def _ensure_client(entry: dict[str, Any]) -> IPPPrinterClient:
     return entry["client"]
 
 
-async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
+async def _refresh_entry_locked(entry: dict[str, Any]) -> dict[str, Any]:
+    if registry.get(entry["config_id"]) is not entry:
+        return _state_for(entry["config_id"])
     previous = _state_for(entry["config_id"])
     now = UTC_NOW()
     try:
@@ -255,6 +263,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
                 "ipp_poll_unexpected_failure config_id=%s",
                 entry["config_id"],
             )
+        if registry.get(entry["config_id"]) is not entry:
+            return _state_for(entry["config_id"])
         config = DeviceConfig.model_validate(entry["config_private"])
         entry["next_poll_at"] = time.monotonic() + config.poll_interval_seconds
         last_success = previous.get("last_success_at")
@@ -276,6 +286,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             append_runtime_event("printer.unavailable", entry, {"reason": type(exc).__name__})
         return state
 
+    if registry.get(entry["config_id"]) is not entry:
+        return _state_for(entry["config_id"])
     state = _success_state(snapshot, now)
     entry.update(
         name=snapshot.name, serial=snapshot.serial, manufacturer=snapshot.manufacturer,
@@ -294,17 +306,23 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    async with _entry_lock(entry["config_id"]):
+        return await _refresh_entry_locked(entry)
+
+
 async def remove_config(config_id: str) -> bool:
     async with _config_lock:
-        entry = registry.get(config_id)
-        if entry is None:
-            return False
-        _persist_with(remove=config_id)
-        registry.remove(config_id)
-        if entry.get("client"):
-            await entry["client"].close()
-        append_runtime_event("runtime.config.removed", entry, {})
-        return True
+        async with _entry_lock(config_id):
+            entry = registry.get(config_id)
+            if entry is None:
+                return False
+            _persist_with(remove=config_id)
+            registry.remove(config_id)
+            if entry.get("client"):
+                await entry["client"].close()
+            append_runtime_event("runtime.config.removed", entry, {})
+            return True
 
 
 def restore_persisted_state() -> int:
@@ -340,11 +358,61 @@ async def poll_printers() -> None:
         await asyncio.sleep(5)
         now = time.monotonic()
         due = [entry for entry in list(registry.entries.values()) if entry.get("next_poll_at", 0) <= now]
-        await asyncio.gather(*(refresh_entry(entry) for entry in due))
+        results = await asyncio.gather(
+            *(refresh_entry(entry) for entry in due),
+            return_exceptions=True,
+        )
+        for entry, result in zip(due, results, strict=True):
+            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+                logger.error(
+                    "ipp_poll_entry_isolated config_id=%s error=%s",
+                    entry["config_id"],
+                    type(result).__name__,
+                )
+
+
+def mark_polling_task_dead(reason: str = "poll_task_stopped") -> None:
+    """Make task death visible without discarding the last good snapshot."""
+    now = UTC_NOW()
+    for config_id, entry in list(registry.entries.items()):
+        previous = _state_for(config_id)
+        config = DeviceConfig.model_validate(entry["config_private"])
+        freshness: int | None = None
+        last_success = previous.get("last_success_at")
+        if isinstance(last_success, str):
+            try:
+                freshness = max(
+                    0,
+                    int((now - datetime.fromisoformat(last_success)).total_seconds()),
+                )
+            except ValueError:
+                pass
+        failed = {
+            **previous,
+            "available": False,
+            "stale": freshness is None or freshness >= config.stale_after_seconds,
+            "last_attempt_at": now.isoformat(),
+            "freshness_seconds": freshness,
+            "failure_category": reason,
+        }
+        registry.update_state(config_id, failed, device_id=entry["device_id"])
+        try:
+            _persist_with((config_id, entry, failed))
+        except Exception:
+            logger.exception("ipp_poll_task_death_persist_failed config_id=%s", config_id)
 
 
 async def shutdown() -> None:
-    await asyncio.gather(*(entry["client"].close() for entry in registry.entries.values() if entry.get("client")), return_exceptions=True)
+    async def close_entry(entry: dict[str, Any]) -> None:
+        async with _entry_lock(entry["config_id"]):
+            if entry.get("client"):
+                await entry["client"].close()
+                entry["client"] = None
+
+    await asyncio.gather(
+        *(close_entry(entry) for entry in list(registry.entries.values())),
+        return_exceptions=True,
+    )
 
 
 async def _refresh_action(request) -> dict[str, Any]:

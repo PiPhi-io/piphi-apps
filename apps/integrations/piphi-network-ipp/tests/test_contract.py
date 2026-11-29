@@ -7,6 +7,7 @@ from piphi_network_ipp.contract import CAPABILITIES, COMMANDS, CONFIG_SCHEMA, RE
 from piphi_network_ipp.main import app
 
 ROOT = Path(__file__).parents[1]
+REPOSITORY = ROOT.parents[2]
 
 
 def test_runtime_implements_only_the_frozen_routes() -> None:
@@ -39,3 +40,32 @@ def test_editable_config_and_examples_match_the_runtime_contract() -> None:
     assert set(entity_example["capabilities"]) == set(CAPABILITIES)
     assert entity_example["commands"] == COMMANDS
     assert set(entity_example["entities"][0]["capabilities"]) == set(CAPABILITIES)
+
+
+def test_software_readiness_score_recomputes_from_shared_rubric() -> None:
+    rubric = json.loads(
+        (REPOSITORY / "docs" / "software-readiness-rubric.json").read_text()
+    )
+    evidence = json.loads((ROOT / "software-readiness.json").read_text())
+    criteria = {
+        criterion["id"]: criterion
+        for category in rubric["categories"]
+        for criterion in category["criteria"]
+    }
+    claims = {claim["id"]: claim for claim in evidence["criteria"]}
+
+    assert rubric["total_points"] == 100
+    assert sum(category["points"] for category in rubric["categories"]) == 100
+    assert set(claims) == set(criteria)
+    assert all(
+        sum(item["points"] for item in category["criteria"]) == category["points"]
+        for category in rubric["categories"]
+    )
+    for criterion_id, claim in claims.items():
+        maximum = criteria[criterion_id]["points"]
+        assert claim["status"] in {"awarded", "not_awarded"}
+        assert claim["points"] == (maximum if claim["status"] == "awarded" else 0)
+        if claim["status"] == "awarded":
+            assert claim["evidence"]
+    assert sum(claim["points"] for claim in claims.values()) == evidence["claimed_score"]
+    assert evidence["qualification"]["physical_live"] == "unverified"

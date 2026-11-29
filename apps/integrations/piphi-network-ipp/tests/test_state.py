@@ -15,6 +15,29 @@ from piphi_network_ipp.schemas import DeviceConfig
 from .helpers import FakeClient, ipp_fixture, snapshot
 
 
+class BlockingClient:
+    def __init__(self, first, later) -> None:
+        self.first = first
+        self.later = later
+        self.calls = 0
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.closed = False
+        self.closed_during_fetch = False
+
+    async def fetch(self):
+        self.calls += 1
+        if self.calls == 1:
+            return self.first
+        self.started.set()
+        await self.release.wait()
+        self.closed_during_fetch = self.closed
+        return self.later
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 @pytest.mark.anyio
 async def test_optional_attribute_matrix_negotiates_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
     sparse = snapshot(
@@ -62,7 +85,14 @@ async def test_failed_persistence_rolls_back_reconfigure(monkeypatch: pytest.Mon
 
 @pytest.mark.anyio
 async def test_stale_recovery_and_controlled_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = FakeClient([snapshot(), IPPConnectionError("offline"), snapshot(state="printing")])
+    initial = ipp_fixture("full.json")
+    client = FakeClient(
+        [
+            initial,
+            IPPConnectionError("offline"),
+            replace(initial, state="printing"),
+        ]
+    )
     monkeypatch.setattr(state, "client_factory", lambda _config: client)
     events: list[str] = []
     monkeypatch.setattr(state, "append_runtime_event", lambda event_type, *_args, **_kwargs: events.append(event_type) or {})
@@ -128,3 +158,128 @@ async def test_poll_cycle_isolates_one_printers_unexpected_failure(
     assert healthy["printer_state"] == "processing"
     assert failing["available"] is False
     assert failing["failure_category"] == "RuntimeError"
+
+
+@pytest.mark.anyio
+async def test_poll_loop_isolates_refresh_implementation_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = {"config_id": "first", "next_poll_at": 0}
+    second = {"config_id": "second", "next_poll_at": 0}
+    state.registry.entries.update(first=first, second=second)
+    visited: list[str] = []
+
+    async def refresh(entry):
+        visited.append(entry["config_id"])
+        if entry is first:
+            raise RuntimeError("unexpected loop failure")
+        return {"available": True}
+
+    sleep_count = 0
+
+    async def one_cycle(_seconds: float) -> None:
+        nonlocal sleep_count
+        sleep_count += 1
+        if sleep_count > 1:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(state, "refresh_entry", refresh)
+    monkeypatch.setattr(state.asyncio, "sleep", one_cycle)
+    with pytest.raises(asyncio.CancelledError):
+        await state.poll_printers()
+
+    assert visited == ["first", "second"]
+
+
+@pytest.mark.anyio
+async def test_reconfigure_waits_for_inflight_refresh_before_closing_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    initial = ipp_fixture("full.json")
+    old = BlockingClient(initial, replace(initial, state="processing"))
+    replacement = FakeClient([initial])
+    clients = iter((old, replacement))
+    monkeypatch.setattr(state, "client_factory", lambda _config: next(clients))
+    config = DeviceConfig(id="race", uri="ipp://printer.local:631/ipp/print")
+    await state.apply_config(config)
+
+    refresh = asyncio.create_task(state.refresh_entry(state.registry.get("race")))
+    await old.started.wait()
+    reconfigure = asyncio.create_task(
+        state.apply_config(config.model_copy(update={"alias": "Updated"}))
+    )
+    await asyncio.sleep(0)
+    assert not reconfigure.done()
+
+    old.release.set()
+    await refresh
+    await reconfigure
+    assert old.closed is True
+    assert old.closed_during_fetch is False
+    assert state.registry.get("race")["client"] is replacement
+
+
+@pytest.mark.anyio
+async def test_shutdown_waits_for_inflight_refresh_and_detaches_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    initial = ipp_fixture("full.json")
+    client = BlockingClient(initial, initial)
+    monkeypatch.setattr(state, "client_factory", lambda _config: client)
+    await state.apply_config(
+        DeviceConfig(id="shutdown", uri="ipp://printer.local:631/ipp/print")
+    )
+
+    refresh = asyncio.create_task(state.refresh_entry(state.registry.get("shutdown")))
+    await client.started.wait()
+    stopping = asyncio.create_task(state.shutdown())
+    await asyncio.sleep(0)
+    assert not stopping.done()
+
+    client.release.set()
+    await refresh
+    await stopping
+    assert client.closed_during_fetch is False
+    assert state.registry.get("shutdown")["client"] is None
+
+
+def test_poll_task_death_marks_last_good_state_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    config = DeviceConfig(
+        id="dead-task",
+        uri="ipp://printer.local:631/ipp/print",
+        stale_after_seconds=60,
+    )
+    initial = ipp_fixture("full.json")
+    entry = state.make_entry(config, initial, None)
+    state.registry.set("dead-task", entry)
+    state.registry.update_state(
+        "dead-task",
+        state._success_state(initial, start),
+        device_id=entry["device_id"],
+    )
+    monkeypatch.setattr(state, "UTC_NOW", lambda: start + timedelta(seconds=90))
+
+    state.mark_polling_task_dead()
+
+    failed = state.registry.state_snapshots["dead-task"]["state"]
+    assert failed["available"] is False
+    assert failed["stale"] is True
+    assert failed["freshness_seconds"] == 90
+    assert failed["failure_category"] == "poll_task_stopped"
+
+
+def test_corrupt_persistence_is_quarantined_and_startup_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    path = tmp_path / "runtime.json"
+    path.write_text("{not-json")
+    path.chmod(0o600)
+    monkeypatch.setenv("PIPHI_IPP_STATE_PATH", str(path))
+
+    assert state.restore_persisted_state() == 0
+    assert not path.exists()
+    assert (tmp_path / "runtime.json.corrupt").read_text() == "{not-json"

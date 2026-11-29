@@ -12,6 +12,14 @@ Python PiPhi **integration** for read-only monitoring of IPP Everywhere printers
 
 See [`capability-catalog.json`](capability-catalog.json) for implemented, planned, and excluded surfaces and [`docs/provenance.md`](docs/provenance.md) for immutable research/scaffold evidence.
 
+## Software readiness
+
+[`software-readiness.json`](software-readiness.json) is audited against the shared
+[100-point rubric](../../../docs/software-readiness-rubric.md). The source
+assessment deliberately leaves release-only points unawarded until the exact
+`0.1.1` image, attestations, smoke record, and reviewed registry digest exist.
+That score is software evidence only and is not physical-printer qualification.
+
 ## Security
 
 Targets must resolve exclusively to permitted private addresses. IPPS certificate verification is mandatory; a custom CA may be mounted below `/run/secrets`. Optional Basic credentials and persisted state use private storage and are recursively redacted from runtime output. All routes except `/health` require PiPhi runtime authentication and fail closed when no token is configured.
@@ -24,11 +32,13 @@ Requires Python 3.14 and PDM.
 pdm install --check -G dev
 pdm run python scripts/validate.py
 pdm run pytest
-npx --yes @piphi-network/cli@0.6.0 validate -C .
-npx --yes @piphi-network/cli@0.6.0 inspect -C .
+npx --yes @piphi-network/cli@0.6.1 validate -C .
+npx --yes @piphi-network/cli@0.6.1 inspect -C .
+npx --yes @piphi-network/cli@0.6.1 publish-check -C .
 ```
 
-`publish-check` is also exercised. CLI issue [piphi_network_create#12](https://github.com/PiPhi-io/piphi_network_create/issues/12) tracks its incompatible nested-workflow and initial-version requirements for centralized monorepos. CLI provenance issue [#13](https://github.com/PiPhi-io/piphi_network_create/issues/13) tracks stale version output.
+Release admission requires the published `@piphi-network/cli@0.6.1`; repository
+checkouts and older package versions are not accepted as fallbacks.
 
 The container runs as UID/GID 10001 with all capabilities dropped and a read-only root filesystem; `/var/lib/piphi/ipp` is the only persistent writable volume.
 
