@@ -116,11 +116,6 @@
       "name": "Home Assistant Modbus",
       "sources": ["https://github.com/home-assistant/core/tree/dev/homeassistant/components/modbus"]
     },
-    "piphi-network-nord-pool": {
-      "kind": "direct",
-      "name": "Home Assistant Nord Pool",
-      "sources": ["https://github.com/home-assistant/core/tree/dev/homeassistant/components/nordpool"]
-    },
     "piphi-network-octopus-energy": {
       "kind": "quality_standard",
       "name": "Home Assistant IQS and public energy-price semantics",
@@ -393,7 +388,6 @@
     "piphi-network-kaiterra-api": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-knx": ["apps/integrations/piphi-network-knx/docs/home-assistant-quality-comparison.md"],
     "piphi-network-modbus": ["apps/integrations/piphi-network-modbus/docs/home-assistant-quality-comparison.md"],
-    "piphi-network-nord-pool": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-octopus-energy": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-pfsense": ["apps/integrations/piphi-network-pfsense/docs/home-assistant-quality-comparison.md"],
     "piphi-network-reolink": ["apps/integrations/piphi-network-reolink/docs/home-assistant-quality-comparison.md"],

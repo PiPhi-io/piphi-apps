@@ -2,9 +2,9 @@
   "schema_version": 1,
   "generated_from": "/home/kelvinfor3xzorin/Documents/PiPhi/PiPhi-Network-Core-main/.codex-widget-work/piphi-nework-registry/registry.json",
   "summary": {
-    "entries": 65,
-    "repositories": 61,
-    "integrations": 44,
+    "entries": 64,
+    "repositories": 60,
+    "integrations": 43,
     "platform_services": 11,
     "widgets": 10
   },
@@ -475,23 +475,6 @@
       "entries": [
         {
           "id": "piphi-network-modbus",
-          "type": "integration",
-          "version": "0.1.0",
-          "ref": null,
-          "manifest_path": "manifest.json"
-        }
-      ]
-    },
-    {
-      "source_url": "https://github.com/PiPhi-io/piphi-network-nord-pool",
-      "import": {
-        "mode": "repository",
-        "destination": "apps/integrations/piphi-network-nord-pool"
-      },
-      "status": "pending",
-      "entries": [
-        {
-          "id": "piphi-network-nord-pool",
           "type": "integration",
           "version": "0.1.0",
           "ref": null,
