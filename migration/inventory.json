@@ -2,9 +2,9 @@
   "schema_version": 1,
   "generated_from": "/home/kelvinfor3xzorin/Documents/PiPhi/PiPhi-Network-Core-main/.codex-widget-work/piphi-nework-registry/registry.json",
   "summary": {
-    "entries": 67,
-    "repositories": 63,
-    "integrations": 46,
+    "entries": 66,
+    "repositories": 62,
+    "integrations": 45,
     "platform_services": 11,
     "widgets": 10
   },
@@ -730,23 +730,6 @@
       "entries": [
         {
           "id": "piphi-network-waste-collection",
-          "type": "integration",
-          "version": "0.1.0",
-          "ref": null,
-          "manifest_path": "manifest.json"
-        }
-      ]
-    },
-    {
-      "source_url": "https://github.com/PiPhi-io/piphi-network-xiaomi-home",
-      "import": {
-        "mode": "repository",
-        "destination": "apps/integrations/piphi-network-xiaomi-home"
-      },
-      "status": "pending",
-      "entries": [
-        {
-          "id": "piphi-network-xiaomi-home",
           "type": "integration",
           "version": "0.1.0",
           "ref": null,

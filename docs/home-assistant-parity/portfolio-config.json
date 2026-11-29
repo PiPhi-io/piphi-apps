@@ -235,14 +235,6 @@
       "name": "Home Assistant IQS; no direct Core WeatherXM equivalent",
       "sources": ["https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"]
     },
-    "piphi-network-xiaomi-home": {
-      "kind": "architecture",
-      "name": "Xiaomi Home for Home Assistant and HA IQS",
-      "sources": [
-        "https://github.com/XiaoMi/ha_xiaomi_home",
-        "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"
-      ]
-    },
     "piphi-network-zigbee": {
       "kind": "direct",
       "name": "Home Assistant ZHA",
@@ -408,7 +400,6 @@
     ],
     "piphi-network-tuya": ["docs/cloud-home-account-quality-comparison.md"],
     "piphi-network-weatherxm": ["docs/cloud-monitoring-account-quality-comparison.md"],
-    "piphi-network-xiaomi-home": ["docs/cloud-home-account-quality-comparison.md"],
     "piphi-network-zigbee": ["apps/integrations/piphi-network-zigbee/docs/home-assistant-quality-comparison.md"],
     "piphi-network-zwave": ["apps/integrations/piphi-network-zwave/docs/home-assistant-quality-comparison.md"],
     "piphi-ble-gateway-sidecar": ["apps/services/piphi-ble-gateway-sidecar/docs/home-assistant-quality-comparison.md"],
