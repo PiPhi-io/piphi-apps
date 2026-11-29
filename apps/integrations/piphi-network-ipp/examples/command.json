@@ -1,0 +1,8 @@
+{
+  "contract_version": "automation.runtime.command.v1",
+  "command": "refresh",
+  "config_id": "office-printer",
+  "device_id": "ipp-cfe92100-67c4-11d4-a45f-f8d027761251",
+  "capability": "device.refresh",
+  "params": {}
+}

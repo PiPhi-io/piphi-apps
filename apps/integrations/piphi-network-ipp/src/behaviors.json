@@ -1,0 +1,53 @@
+{
+  "behaviorSchemaVersion": "integration.behaviors.v2",
+  "devices": [
+    {
+      "id": "ipp_printer",
+      "name": "IPP printer",
+      "description": "A read-only IPP Everywhere printer monitor.",
+      "deviceClass": "printer",
+      "entityType": "sensor",
+      "capabilities": ["available", "stale", "printer_state", "printer_state_reasons", "markers", "pages_completed", "impressions_completed", "media_sheets_completed", "monochrome_impressions_completed", "color_impressions_completed", "last_success_at", "last_attempt_at", "freshness_seconds", "refresh"],
+      "targeting": {
+        "scopes": ["config", "selection"],
+        "fanout": {"supported": false, "defaultMode": "config", "allowedModes": ["config", "selection"]}
+      },
+      "freshness": {"maxAgeSeconds": 180, "staleDataMode": "block"},
+      "triggers": [
+        {"id": "unavailable", "label": "Printer became unavailable", "capability": "sensor.available", "runtime": {"event": "printer.unavailable", "source": "integration"}, "freshness": {"maxAgeSeconds": 180, "staleDataMode": "allow"}, "ui": {"group": "when"}},
+        {"id": "recovered", "label": "Printer recovered", "capability": "sensor.available", "runtime": {"event": "printer.recovered", "source": "integration"}, "freshness": {"maxAgeSeconds": 180, "staleDataMode": "allow"}, "ui": {"group": "when"}},
+        {"id": "state_changed", "label": "Printer state changed", "capability": "telemetry.state", "runtime": {"event": "printer.state_changed", "source": "integration"}, "freshness": {"maxAgeSeconds": 180, "staleDataMode": "block"}, "ui": {"group": "when"}}
+      ],
+      "conditions": [
+        {"id": "state_matches", "label": "Printer state matches", "type": "text", "capability": "telemetry.state", "operators": ["eq", "neq"], "runtime": {"source": "state", "field": "printer_state", "operator": "eq"}, "freshness": {"maxAgeSeconds": 180, "staleDataMode": "block"}, "ui": {"group": "only_if"}, "params": [{"name": "value", "label": "State", "type": "text", "required": true}]}
+      ],
+      "actions": [
+        {
+          "id": "refresh",
+          "label": "Read printer attributes",
+          "description": "Runs one read-only Get-Printer-Attributes request for one configured printer.",
+          "capability": "device.refresh",
+          "capabilityRequirements": ["refresh"],
+          "runtime": {"command": "refresh", "endpoint": "/command", "method": "POST", "timeoutSeconds": 30},
+          "safety": {"riskLevel": "low", "requiresConfirmation": false, "liveRunAllowed": true},
+          "targeting": {"fanoutSafe": false, "supportsMultiTarget": false, "scopes": ["config", "selection"]},
+          "failure": {"strategy": "stop_on_error", "timeoutSeconds": 30, "continueOnPartialFailure": false, "idempotent": true},
+          "ui": {"group": "do_this"}
+        }
+      ],
+      "ui": {"icon": "printer", "category": "local-device"}
+    }
+  ],
+  "templates": [],
+  "telemetry": {
+    "capabilityMappings": [
+      {"nativeMetric": "available", "capability": "sensor.available"},
+      {"nativeMetric": "stale", "capability": "sensor.stale"},
+      {"nativeMetric": "printer_state", "capability": "telemetry.state"},
+      {"nativeMetric": "pages_completed", "capability": "counter.pages"},
+      {"nativeMetric": "impressions_completed", "capability": "counter.impressions"},
+      {"nativeMetric": "media_sheets_completed", "capability": "counter.media_sheets"},
+      {"nativeMetric": "freshness_seconds", "capability": "telemetry.freshness"}
+    ]
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "$schema": "./schema/piphi-manifest.schema.json",
+  "manifest_version": "1.0",
+  "id": "piphi-network-ipp",
+  "name": "IPP Printers",
+  "version": "0.1.0",
+  "description": "Read-only monitoring of IPP Everywhere printers on the local network.",
+  "metadata": {
+    "generator": "piphi-network-create",
+    "scaffold_version": "0.4.0",
+    "requested_cli_package": "@piphi-network/cli@0.6.0",
+    "requested_cli_git_head": "cf0860e42bc1992b457b5d280f9574c42205b4b4",
+    "preset": "sensor-device",
+    "domain": "local-device",
+    "preset_summary": "Local device starter with polling cadence and device diagnostics hooks."
+  },
+  "maintainer": {"name": "PiPhi Network", "website": "https://piphi.io"},
+  "license": "Apache-2.0",
+  "image": "ghcr.io/piphi-io/piphi-network-ipp:0.1.0",
+  "platforms": ["linux"],
+  "runtime": {
+    "linux": {
+      "type": "container",
+      "container": {
+        "image": "ghcr.io/piphi-io/piphi-network-ipp:0.1.0",
+        "ports": [{"container": 8090}],
+        "environment": {"LOG_LEVEL": "info"},
+        "restart_policy": {"name": "unless-stopped", "maximum_retry_count": 0},
+        "read_only": true,
+        "privileged": false,
+        "cap_drop": ["ALL"],
+        "tmpfs": ["/tmp"],
+        "volumes": [{"source": "piphi-network-ipp-data", "target": "/var/lib/piphi/ipp"}]
+      },
+      "discovery": {"method": "passive"}
+    }
+  },
+  "onboarding": {"mode": "discovery"},
+  "runtime_contract": {"version": 1, "port_binding": "core_allocated", "port_env": "PORT"},
+  "api": {
+    "required": ["health", "entities", "command", "config", "ui_config"],
+    "endpoints": {
+      "health": "/health", "diagnostics": "/diagnostics", "discover": "/discover",
+      "entities": "/entities", "state": "/state", "config": "/config",
+      "config_sync": "/config/sync", "deconfigure": "/deconfigure",
+      "ui_config": "/ui-config", "events": "/events", "command": "/command"
+    }
+  },
+  "config": {
+    "source": "endpoint",
+    "endpoint": "/ui-config",
+    "required": true,
+    "editable_fields": ["uri", "alias", "username", "password", "ca_cert_path", "poll_interval_seconds", "request_timeout_seconds", "stale_after_seconds"],
+    "secret_fields": ["password"],
+    "runtime_fields": ["id", "config_id", "container_id", "device_id"],
+    "identity_fields": ["uuid"]
+  },
+  "identity": {"fields": ["uuid"]},
+  "capabilities": {
+    "available": {"kind": "sensor", "unit": "bool"},
+    "stale": {"kind": "sensor", "unit": "bool"},
+    "printer_state": {"kind": "sensor"},
+    "printer_state_reasons": {"kind": "sensor"},
+    "markers": {"kind": "sensor"},
+    "pages_completed": {"kind": "sensor", "unit": "pages"},
+    "impressions_completed": {"kind": "sensor", "unit": "impressions"},
+    "media_sheets_completed": {"kind": "sensor", "unit": "sheets"},
+    "monochrome_impressions_completed": {"kind": "sensor", "unit": "impressions"},
+    "color_impressions_completed": {"kind": "sensor", "unit": "impressions"},
+    "last_success_at": {"kind": "sensor"},
+    "last_attempt_at": {"kind": "sensor"},
+    "freshness_seconds": {"kind": "sensor", "unit": "s"},
+    "refresh": {"kind": "action"}
+  },
+  "commands": {"refresh": {"description": "Read current printer attributes now.", "timeout_ms": 30000}},
+  "entities": [
+    {
+      "id": "ipp-printer",
+      "name": "IPP printer",
+      "device_id": "ipp-printer",
+      "entity_type": "sensor",
+      "capabilities": ["available", "stale", "printer_state", "printer_state_reasons", "markers", "pages_completed", "impressions_completed", "media_sheets_completed", "monochrome_impressions_completed", "color_impressions_completed", "last_success_at", "last_attempt_at", "freshness_seconds", "refresh"],
+      "available_commands": [{"id": "refresh", "label": "Refresh", "kind": "action"}],
+      "dashboard": {"allowed_widgets": ["tile", "stat", "table"], "default_widget": "tile"}
+    }
+  ],
+  "marketplace": {
+    "metadata_version": 2,
+    "display_name": "IPP Printers",
+    "summary": "Monitor local IPP Everywhere printers without submitting print jobs.",
+    "category": "appliances",
+    "regions": ["WW"],
+    "languages": ["en"],
+    "publisher": {
+      "name": "PiPhi Network", "website_url": "https://piphi.io",
+      "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+      "security_contact": "support@piphi.io"
+    },
+    "access": [
+      {"id": "local_network", "label": "Local network access", "reason": "Discovers printers with mDNS and performs read-only IPP attribute requests to explicitly local targets.", "required": true},
+      {"id": "credentials", "label": "Optional printer credentials", "reason": "Uses optional Basic authentication only for the configured printer and recursively redacts it from runtime outputs.", "required": false},
+      {"id": "persistent_storage", "label": "Private runtime storage", "reason": "Restores configurations and stale last-good printer state after restart using a mode-0600 file.", "required": true}
+    ],
+    "compatibility": [{"brand": "IPP Everywhere", "model": "IPP/1.1 or newer network printer"}],
+    "documentation_url": "https://github.com/PiPhi-io/piphi-apps/tree/main/apps/integrations/piphi-network-ipp",
+    "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+    "changelog_url": "https://github.com/PiPhi-io/piphi-apps/releases",
+    "privacy_policy_url": "https://github.com/PiPhi-io/piphi-apps/blob/main/apps/integrations/piphi-network-ipp/docs/privacy.md",
+    "quality_tier": "unrated",
+    "governance": {
+      "schema_version": 1, "publication_status": "draft", "rollout_percent": 0,
+      "lifecycle_status": "active", "qualification": {"status": "unverified"}
+    },
+    "device_types": ["printer"],
+    "protocols": ["IPP", "IPPS", "mDNS/DNS-SD"],
+    "discovery_methods": ["_ipp._tcp", "_ipps._tcp", "manual URI"],
+    "connectivity": "local",
+    "offline_support": "stale_last_good"
+  }
+}

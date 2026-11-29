@@ -1,0 +1,60 @@
+{
+  "entities": [
+    {
+      "id": "ipp-cfe92100-67c4-11d4-a45f-f8d027761251",
+      "name": "Office printer",
+      "config_id": "office-printer",
+      "device_id": "ipp-cfe92100-67c4-11d4-a45f-f8d027761251",
+      "entity_type": "sensor",
+      "capabilities": [
+        "available",
+        "stale",
+        "printer_state",
+        "printer_state_reasons",
+        "markers",
+        "pages_completed",
+        "impressions_completed",
+        "media_sheets_completed",
+        "monochrome_impressions_completed",
+        "color_impressions_completed",
+        "last_success_at",
+        "last_attempt_at",
+        "freshness_seconds",
+        "refresh"
+      ],
+      "available_commands": [
+        {
+          "id": "refresh",
+          "label": "Refresh",
+          "kind": "action"
+        }
+      ],
+      "dashboard": {
+        "allowed_widgets": ["tile", "stat", "table"],
+        "default_widget": "tile"
+      }
+    }
+  ],
+  "capabilities": {
+    "available": {"kind": "sensor", "unit": "bool"},
+    "stale": {"kind": "sensor", "unit": "bool"},
+    "printer_state": {"kind": "sensor"},
+    "printer_state_reasons": {"kind": "sensor"},
+    "markers": {"kind": "sensor"},
+    "pages_completed": {"kind": "sensor", "unit": "pages"},
+    "impressions_completed": {"kind": "sensor", "unit": "impressions"},
+    "media_sheets_completed": {"kind": "sensor", "unit": "sheets"},
+    "monochrome_impressions_completed": {"kind": "sensor", "unit": "impressions"},
+    "color_impressions_completed": {"kind": "sensor", "unit": "impressions"},
+    "last_success_at": {"kind": "sensor"},
+    "last_attempt_at": {"kind": "sensor"},
+    "freshness_seconds": {"kind": "sensor", "unit": "s"},
+    "refresh": {"kind": "action"}
+  },
+  "commands": {
+    "refresh": {
+      "description": "Read current printer attributes now.",
+      "timeout_ms": 30000
+    }
+  }
+}

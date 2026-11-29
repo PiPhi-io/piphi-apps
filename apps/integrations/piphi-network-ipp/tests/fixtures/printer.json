@@ -1,0 +1,23 @@
+{
+  "uuid": "cfe92100-67c4-11d4-a45f-f8d027761251",
+  "serial": "555534593035345555",
+  "name": "Test HA-1000 Series",
+  "manufacturer": "TEST",
+  "model": "HA-1000 Series",
+  "firmware": "20.23.06HA",
+  "state": "idle",
+  "reasons": ["none"],
+  "message": null,
+  "markers": [
+    {"id": 0, "name": "Black ink", "type": "ink-cartridge", "color": "#000000", "level_percent": 58, "low_level_percent": 10, "high_level_percent": 100},
+    {"id": 1, "name": "Cyan ink", "type": "ink-cartridge", "color": "#00FFFF", "level_percent": 91, "low_level_percent": 10, "high_level_percent": 100}
+  ],
+  "counters": {
+    "pages_completed": 1234,
+    "impressions_completed": 2468,
+    "media_sheets_completed": 1234,
+    "monochrome_impressions_completed": 1500,
+    "color_impressions_completed": 968
+  },
+  "supported_counters": ["pages_completed", "impressions_completed", "media_sheets_completed"]
+}
