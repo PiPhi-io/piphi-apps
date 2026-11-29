@@ -91,11 +91,6 @@
       "name": "Home Assistant Kaiterra",
       "sources": ["https://github.com/home-assistant/core/tree/dev/homeassistant/components/kaiterra"]
     },
-    "piphi-network-kia-hyundai-connect": {
-      "kind": "quality_standard",
-      "name": "Home Assistant IQS; no supported direct Core owner-account equivalent",
-      "sources": ["https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"]
-    },
     "piphi-network-knx": {
       "kind": "direct",
       "name": "Home Assistant KNX",
@@ -396,7 +391,6 @@
     "piphi-network-dyson": ["docs/cloud-home-account-quality-comparison.md"],
     "piphi-network-i2c": ["apps/integrations/piphi-network-i2c/docs/home-assistant-quality-comparison.md"],
     "piphi-network-kaiterra-api": ["docs/cloud-monitoring-account-quality-comparison.md"],
-    "piphi-network-kia-hyundai-connect": ["docs/cloud-vehicle-account-quality-comparison.md"],
     "piphi-network-knx": ["apps/integrations/piphi-network-knx/docs/home-assistant-quality-comparison.md"],
     "piphi-network-modbus": ["apps/integrations/piphi-network-modbus/docs/home-assistant-quality-comparison.md"],
     "piphi-network-nord-pool": ["docs/cloud-monitoring-account-quality-comparison.md"],

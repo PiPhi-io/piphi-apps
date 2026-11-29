@@ -3,9 +3,9 @@
   "source_revision": "216c1a141bbea34c6afdfa32fc3db7e82e8b9017",
   "registry_revision": "f283d57fca903aa3e22aa682db2609de893281ae",
   "scope": {
-    "in_scope": 53,
+    "in_scope": 52,
     "excluded": 13,
-    "audited": 53,
+    "audited": 52,
     "pending": 0
   },
   "exclusions": [
@@ -1653,82 +1653,6 @@
         "status": "audited",
         "evidence": [
           "docs/cloud-monitoring-account-quality-comparison.md",
-          "docs/home-assistant-parity/ledger.md"
-        ]
-      }
-    },
-    {
-      "id": "piphi-network-kia-hyundai-connect",
-      "type": "integration",
-      "source": {
-        "folder": "apps/integrations/piphi-network-kia-hyundai-connect",
-        "source_version": "0.1.0",
-        "manifest_path": "manifest.json",
-        "manifest_image": "docker.io/piphinetwork/piphi-network-kia-hyundai-connect:0.1.0",
-        "imported_from": "https://github.com/PiPhi-io/piphi-network-kia-hyundai-connect",
-        "ci_enforcement": "legacy-static",
-        "ci_build_container": false,
-        "ci_commands": [
-          "pdm install --check",
-          "pdm run pytest"
-        ]
-      },
-      "release": {
-        "artifact_kind": "oci",
-        "platforms": [
-          "linux/amd64",
-          "linux/arm64"
-        ],
-        "publishing_mode": "piphi_managed",
-        "publishing_target": {
-          "registry": "ghcr.io",
-          "repository": "piphi-io/piphi-network-kia-hyundai-connect"
-        },
-        "expected_tag": "apps/piphi-network-kia-hyundai-connect/v0.1.0",
-        "tag_present_locally": false,
-        "registry_ref": null,
-        "registry_image": "docker.io/piphinetwork/piphi-network-kia-hyundai-connect:0.1.0",
-        "image_digest": null,
-        "immutable_image": null,
-        "platforms_verified": false,
-        "oci_labels_verified": false,
-        "sbom_verified": false,
-        "provenance_verified": false,
-        "attestations_verified": false,
-        "non_root_verified": false
-      },
-      "registry": {
-        "version": "0.1.0",
-        "repo_url": "https://github.com/PiPhi-io/piphi-network-kia-hyundai-connect",
-        "manifest_path": "manifest.json",
-        "owner": "PiPhi-io",
-        "trust_level": "official",
-        "risk_level": "moderate",
-        "runtime_requirements": [
-          "secrets_or_api_tokens"
-        ],
-        "quality_tier": "unrated",
-        "publication_status": "draft",
-        "rollout_percent": 0,
-        "lifecycle_status": "active",
-        "qualification_status": "unverified"
-      },
-      "consistency": {
-        "source_registry_version_match": true,
-        "source_registry_image_match": true,
-        "immutable_registry_image": false
-      },
-      "home_assistant": {
-        "kind": "quality_standard",
-        "name": "Home Assistant IQS; no supported direct Core owner-account equivalent",
-        "sources": [
-          "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"
-        ]
-      },
-      "audit": {
-        "status": "audited",
-        "evidence": [
-          "docs/cloud-vehicle-account-quality-comparison.md",
           "docs/home-assistant-parity/ledger.md"
         ]
       }
