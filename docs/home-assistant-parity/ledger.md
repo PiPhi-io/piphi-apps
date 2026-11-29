@@ -1,10 +1,10 @@
 # Package audit ledger
 
-**Source baseline:** `197d1b15181d5820f44fc8e620844ed6632b8d62`
+**Source baseline:** `216c1a141bbea34c6afdfa32fc3db7e82e8b9017`
 
-**Registry baseline:** `f25a59c42051fdc5cd984a9ddc6e2822b30e64c7`
+**Registry baseline:** `f283d57fca903aa3e22aa682db2609de893281ae`
 
-**Audit cutoff:** 2026-11-19
+**Audit cutoff:** 2026-11-28
 
 This is the package-by-package decision ledger. Exact source folders, versions,
 release refs, images/digests, governance, and comparator URLs are machine-readable
@@ -53,7 +53,7 @@ required for a defensible supported product; **P2** is demand-driven breadth.
 | `piphi-network-steam` | Real account/library summary | P0 | Add runtime auth, prevent plaintext key retention, minimize diagnostics/persona activity, and add rate-limit/backoff/reauth behavior before release migration. |
 | `piphi-network-tapo-cameras` | Nonfunctional scaffold | P0 | Remove fake discovery/entity/connectivity/refresh and premature camera/media claims; implement local auth/discovery/model state before a separately secured brokered-media lifecycle. |
 | `piphi-network-tesla-ev` | Hardened released Fleet account adapter; deterministic qualification only | P1 live qualification | Immutable multi-arch `0.3.0` is published and the stable registry points to its exact digest with rollout, lifecycle, Bronze tier, and unverified qualification unchanged. OAuth/PKCE, rotating refresh, account/vehicle identity, privacy, durable budgets, stale recovery, restart safety, cached reads, and confirmed bounded wake are covered. Qualification used a network-disabled Fleet/OAuth simulator; a provider-authorized live-account/vehicle matrix remains outstanding. |
-| `lg-thinq-connect-api` | Real official SDK/profile-driven adapter | P1 | Add formal quality/release evidence, privacy/retention docs, account-level modeling and model/region appliance qualification—especially for high-impact writes. |
+| `lg-thinq-connect-api` | Hardened released official-SDK account adapter; deterministic qualification only | P1 live qualification | Immutable multi-arch `0.1.16` is published and the stable registry points to its exact digest with rollout, lifecycle, Bronze tier, and unverified qualification unchanged. Account selection and stable identity, transactional PAT repair/reconfigure, quota backoff, stale/last-good recovery, MQTT fallback/reconciliation, privacy-safe diagnostics, restart restoration, and fail-closed route auth are covered. Consequential writes remain simulator-only with certified mappings, preconditions, and readback; all profile-derived live writes fail closed. A provider-authorized live account, country/entitlement, quota, MQTT, and appliance model/region matrix remains outstanding. |
 | `tp-link-kasa-local-api` | Real broad local Kasa adapter | P0 | Secret-type credentials, uniform runtime auth, transactional connect-before-replace, and profile/model-qualified actions; remove generic unsafe/reboot surfaces from ordinary use. |
 | `piphi-network-tuya` | Real LAN adapter with unsafe inferred writes removed | P1 | Populate model-certified mappings, complete local-key recovery, constrain raw DPS diagnostics/overrides, add runtime auth, and migrate from legacy release discipline. |
 | `piphi-network-washdata` | Nonfunctional scaffold | P0 | Stop synthetic availability; implement source-entity binding, persistent cycle state/migrations, detection/learning semantics, recovery and deterministic fixtures. |
@@ -74,13 +74,13 @@ required for a defensible supported product; **P2** is demand-driven breadth.
 
 ## Portfolio release/governance ledger
 
-- **28 packages** use full CI; their baseline registry digests had both-platform
-  SBOMs and cryptographically verified provenance at the audit cutoff (27 from
+- **29 packages** use full CI; their baseline registry digests had both-platform
+  SBOMs and cryptographically verified provenance at the audit cutoff (28 from
   `PiPhi-io/piphi-apps`, Reolink from its PiPhi-owned external repository).
-- **26 packages** remain `legacy-static`; central monorepo publication refuses
-  them. Twenty-five legacy OCI packages declare future GHCR targets while the
+- **25 packages** remain `legacy-static`; central monorepo publication refuses
+  them. Twenty-four legacy OCI packages declare future GHCR targets while the
   live registry still references Docker Hub.
-- **24 in-scope packages** have no registry image digest. Nine of those are
+- **23 in-scope packages** have no registry image digest. Eight of those are
   stable/100% OCI listings; Atmotube is stable/100% with no immutable artifact.
 - Source/registry versions drift for Atmotube, Awair, LLM Vision, and Midea.
 - All 54 packages remain qualification `unverified`; publication and rollout

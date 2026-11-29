@@ -350,6 +350,27 @@
     }
   },
   "release_verification_overrides": {
+    "lg-thinq-connect-api": {
+      "platforms_verified": true,
+      "platform_digests": {
+        "linux/amd64": "sha256:ca6a0b52403aaaa6bdb9d678d1085f7aa92e91a84b124ffcf36d1386076abd25",
+        "linux/arm64": "sha256:889ea4104b19741ff8513da3caa5670cd315a3bbdcec8ceb836568a3fb573535"
+      },
+      "oci_labels_verified": true,
+      "sbom_verified": true,
+      "provenance_verified": true,
+      "attestations_verified": true,
+      "non_root_verified": true,
+      "source_revision": "216c1a141bbea34c6afdfa32fc3db7e82e8b9017",
+      "registry_revision": "f283d57fca903aa3e22aa682db2609de893281ae",
+      "release_url": "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/lg-thinq-connect-api/v0.1.16",
+      "release_workflow_url": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46209317063",
+      "source_pr_url": "https://github.com/PiPhi-io/piphi-apps/pull/140",
+      "registry_pr_url": "https://github.com/PiPhi-io/piphi-nework-registry/pull/151",
+      "registry_ci_url": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46210279145",
+      "verified_at": "2026-11-28",
+      "verification_note": "Release workflow 46209317063 qualified the exact published digest with deterministic official-SDK fixtures, controlled clocks, injected failures, and networking disabled. The multi-architecture index and platform manifests, OCI labels, SBOM, provenance, GitHub attestation, non-root read-only execution, fail-closed routes, restart restoration, and simulator write postconditions were verified. No live LG account, PAT lifecycle, MQTT entitlement, quota behavior, country eligibility, or physical appliance/model write qualification is claimed; live writes remain disabled and qualification remains unverified."
+    },
     "piphi-network-llm-vision": {
       "platforms_verified": true,
       "sbom_verified": true,
@@ -380,7 +401,11 @@
     "piphi-network-sense": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-solaredge": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-tesla-ev": ["docs/cloud-vehicle-account-quality-comparison.md"],
-    "lg-thinq-connect-api": ["docs/cloud-home-account-quality-comparison.md"],
+    "lg-thinq-connect-api": [
+      "docs/cloud-home-account-quality-comparison.md",
+      "apps/integrations/piphi-network-thinqconnect/PARITY_LEDGER.md",
+      "apps/integrations/piphi-network-thinqconnect/QUALIFICATION.md"
+    ],
     "piphi-network-tuya": ["docs/cloud-home-account-quality-comparison.md"],
     "piphi-network-weatherxm": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-xiaomi-home": ["docs/cloud-home-account-quality-comparison.md"],

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "source_revision": "00e45c02c018df551eda97d703af7843c607a985",
-  "registry_revision": "f25a59c42051fdc5cd984a9ddc6e2822b30e64c7",
+  "source_revision": "216c1a141bbea34c6afdfa32fc3db7e82e8b9017",
+  "registry_revision": "f283d57fca903aa3e22aa682db2609de893281ae",
   "scope": {
     "in_scope": 54,
     "excluded": 13,
@@ -373,15 +373,22 @@
       "type": "integration",
       "source": {
         "folder": "apps/integrations/piphi-network-thinqconnect",
-        "source_version": "0.1.15",
+        "source_version": "0.1.16",
         "manifest_path": "src/manifest.json",
-        "manifest_image": "piphinetwork/lg-thinq-connect:0.1.15",
+        "manifest_image": "ghcr.io/piphi-io/lg-thinq-connect:0.1.16",
         "imported_from": "https://github.com/PiPhi-io/piphi-network-thinqconnect",
-        "ci_enforcement": "legacy-static",
-        "ci_build_container": false,
+        "ci_enforcement": "full",
+        "ci_build_container": true,
         "ci_commands": [
           "pdm install --check",
-          "pdm run pytest"
+          "pdm run pytest",
+          "npm --prefix widgets/thinqconnect-overview ci --ignore-scripts",
+          "npm --prefix widgets/thinqconnect-overview run build",
+          "npm --prefix widgets/thinqconnect-overview test",
+          "npm --prefix widgets/thinqconnect-overview run validate",
+          "npm --prefix widgets/thinqconnect-overview run conformance",
+          "pdm run python scripts/validate.py",
+          "pdm run python scripts/check_release.py v0.1.16"
         ]
       },
       "release": {
@@ -395,23 +402,36 @@
           "registry": "ghcr.io",
           "repository": "piphi-io/lg-thinq-connect"
         },
-        "expected_tag": "apps/lg-thinq-connect-api/v0.1.15",
-        "tag_present_locally": false,
-        "registry_ref": "v0.1.15",
-        "registry_image": "piphinetwork/lg-thinq-connect:0.1.15",
-        "image_digest": null,
-        "immutable_image": null,
-        "platforms_verified": false,
-        "oci_labels_verified": false,
-        "sbom_verified": false,
-        "provenance_verified": false,
-        "attestations_verified": false,
-        "non_root_verified": false
+        "expected_tag": "apps/lg-thinq-connect-api/v0.1.16",
+        "tag_present_locally": true,
+        "registry_ref": "apps/lg-thinq-connect-api/v0.1.16",
+        "registry_image": "ghcr.io/piphi-io/lg-thinq-connect:0.1.16",
+        "image_digest": "sha256:38f88fa1d71e3a75463dd9bcc793ccd36ed03c53eb753f1312568cbc50b18a3c",
+        "immutable_image": "ghcr.io/piphi-io/lg-thinq-connect@sha256:38f88fa1d71e3a75463dd9bcc793ccd36ed03c53eb753f1312568cbc50b18a3c",
+        "platforms_verified": true,
+        "oci_labels_verified": true,
+        "sbom_verified": true,
+        "provenance_verified": true,
+        "attestations_verified": true,
+        "non_root_verified": true,
+        "platform_digests": {
+          "linux/amd64": "sha256:ca6a0b52403aaaa6bdb9d678d1085f7aa92e91a84b124ffcf36d1386076abd25",
+          "linux/arm64": "sha256:889ea4104b19741ff8513da3caa5670cd315a3bbdcec8ceb836568a3fb573535"
+        },
+        "source_revision": "216c1a141bbea34c6afdfa32fc3db7e82e8b9017",
+        "registry_revision": "f283d57fca903aa3e22aa682db2609de893281ae",
+        "release_url": "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/lg-thinq-connect-api/v0.1.16",
+        "release_workflow_url": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46209317063",
+        "source_pr_url": "https://github.com/PiPhi-io/piphi-apps/pull/140",
+        "registry_pr_url": "https://github.com/PiPhi-io/piphi-nework-registry/pull/151",
+        "registry_ci_url": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46210279145",
+        "verified_at": "2026-11-28",
+        "verification_note": "Release workflow 46209317063 qualified the exact published digest with deterministic official-SDK fixtures, controlled clocks, injected failures, and networking disabled. The multi-architecture index and platform manifests, OCI labels, SBOM, provenance, GitHub attestation, non-root read-only execution, fail-closed routes, restart restoration, and simulator write postconditions were verified. No live LG account, PAT lifecycle, MQTT entitlement, quota behavior, country eligibility, or physical appliance/model write qualification is claimed; live writes remain disabled and qualification remains unverified."
       },
       "registry": {
-        "version": "0.1.15",
-        "repo_url": "https://github.com/PiPhi-io/piphi-network-thinqconnect",
-        "manifest_path": "src/manifest.json",
+        "version": "0.1.16",
+        "repo_url": "https://github.com/PiPhi-io/piphi-apps",
+        "manifest_path": "apps/integrations/piphi-network-thinqconnect/src/manifest.json",
         "owner": "PiPhi-io",
         "trust_level": "official",
         "risk_level": "moderate",
@@ -427,7 +447,7 @@
       "consistency": {
         "source_registry_version_match": true,
         "source_registry_image_match": true,
-        "immutable_registry_image": false
+        "immutable_registry_image": true
       },
       "home_assistant": {
         "kind": "direct",
@@ -440,6 +460,8 @@
         "status": "audited",
         "evidence": [
           "docs/cloud-home-account-quality-comparison.md",
+          "apps/integrations/piphi-network-thinqconnect/PARITY_LEDGER.md",
+          "apps/integrations/piphi-network-thinqconnect/QUALIFICATION.md",
           "docs/home-assistant-parity/ledger.md"
         ]
       }
