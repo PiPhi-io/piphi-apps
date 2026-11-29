@@ -25,7 +25,7 @@ the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets.
 Current image target:
 
 ```text
-ghcr.io/piphi-io/piphi-network-bermuda-presence:0.2.2
+ghcr.io/piphi-io/piphi-network-bermuda-presence:0.2.3
 ```
 
 The marketplace entry must remain `draft`, rollout `0`, lifecycle `active`,
