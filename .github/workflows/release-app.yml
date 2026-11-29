@@ -392,11 +392,13 @@ jobs:
       - name: Qualify immutable published MET.no image
         if: needs.plan.outputs.package_id == 'piphi-network-met-no' && inputs.publish
         working-directory: ${{ needs.plan.outputs.app_path }}
-        run: >-
-          pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
-          --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ steps.artifact.outputs.revision }}'
+        run: |
+          ref='${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
+          docker pull "$ref"
+          pdm run python scripts/qualify_release_image.py \
+            --image "$ref" \
+            --version '${{ needs.plan.outputs.version }}' \
+            --revision '${{ steps.artifact.outputs.revision }}'
       - name: Qualify immutable published Airthings image
         if: needs.plan.outputs.package_id == 'airthings-consumer-cloud-api' && inputs.publish
         working-directory: ${{ needs.plan.outputs.app_path }}
