@@ -27,6 +27,9 @@ pdm run pytest
 pdm run ruff check src tests
 pdm run mypy src/piphi_network_wled
 pdm run python scripts/validate.py
+npx --yes @piphi-network/cli@0.6.1 validate -C .
+npx --yes @piphi-network/cli@0.6.1 inspect -C .
+npx --yes @piphi-network/cli@0.6.1 publish-check -C .
 ```
 
 Root CI additionally validates `piphi-app.json`, builds the non-root container for `linux/amd64` and `linux/arm64`, and checks the exact version/image release contract. There are intentionally no nested workflows.
@@ -34,3 +37,5 @@ Root CI additionally validates `piphi-app.json`, builds the non-root container f
 The tests use captured protocol fixtures and deterministic fake transports. They do not claim physical firmware, LED electrical behavior, Wi-Fi, mDNS interoperability, or hardware qualification. Governance remains draft, 0% rollout, active, unrated, and unverified until that separate qualification is complete.
 
 See [`docs/provenance.md`](docs/provenance.md) for immutable sources and adaptation notes.
+Release-candidate and immutable-image gates are recorded in
+[`docs/0.1.1-hardening-evidence.md`](docs/0.1.1-hardening-evidence.md).

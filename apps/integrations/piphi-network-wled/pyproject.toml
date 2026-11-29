@@ -1,6 +1,6 @@
 [project]
 name = "piphi-network-wled"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local WLED 0.14+ PiPhi integration runtime."
 requires-python = ">=3.12"
 dependencies = [
