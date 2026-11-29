@@ -6,7 +6,7 @@
   "package_version": "0.1.1",
   "assessment_date": "2026-11-29",
   "assessor": "PiPhi WLED rubric lead",
-  "claimed_score": 73,
+  "claimed_score": 92,
   "criteria": [
     {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-catalog.json", "tests/test_capability_catalog.py::test_catalog_is_unique_and_contract_representations_agree"]},
     {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_wled/state.py", "tests/test_wled_runtime.py::test_dhcp_identity_mismatch_rolls_back", "tests/test_hardening.py::test_rgb_rgbw_normalization_property", "tests/test_hardening.py::test_cct_normalization_property"]},
@@ -33,23 +33,23 @@
 
     {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_wled/settings.py", "Dockerfile", "tests/test_capability_catalog.py::test_exact_release_contract_and_governance"]},
     {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/qualify_release_image.py", "docker build --build-arg RELEASE_VERSION=0.1.1 -t piphi-network-wled:hardening ."]},
-    {"id": "immutable_multiarch", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 image is not published yet."},
-    {"id": "sbom_provenance", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 image is not published yet."},
-    {"id": "released_cli_gates", "status": "not_awarded", "points": 0, "evidence": ["npx --yes @piphi-network/cli@0.6.1 validate -C .", "npx --yes @piphi-network/cli@0.6.1 inspect -C .", "npx --yes @piphi-network/cli@0.6.1 publish-check -C ."], "limitation": "Registry prepare, verify, and submit require the immutable 0.1.1 digest."},
+    {"id": "immutable_multiarch", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-wled/v0.1.1"]},
+    {"id": "sbom_provenance", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-apps/actions/runs/46321424094"]},
+    {"id": "released_cli_gates", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46322056110"]},
 
     {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_wled/state.py", "src/piphi_network_wled/routes/health.py", "tests/test_wled_runtime.py::test_huge_catalog_diagnostics_are_bounded", "tests/test_wled_runtime.py::test_config_rejects_secrets_and_redaction_is_recursive"]},
-    {"id": "exact_image_smoke", "status": "not_awarded", "points": 0, "evidence": ["scripts/qualify_release_image.py"], "limitation": "The runtime probe passes locally, but the immutable 0.1.1 digest does not exist yet."},
-    {"id": "release_record", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 release does not exist yet."},
-    {"id": "registry_review", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.1 digest-pinning registry change must follow the release."},
+    {"id": "exact_image_smoke", "status": "awarded", "points": 4, "evidence": ["scripts/qualify_release_image.py", "docs/software-readiness-0.1.1.json"]},
+    {"id": "release_record", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.1.json", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-wled/v0.1.1"]},
+    {"id": "registry_review", "status": "awarded", "points": 3, "evidence": ["https://github.com/PiPhi-io/piphi-nework-registry/pull/170", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46322251782"]},
     {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["README.md", "manifest.json", "docs/0.1.1-hardening-evidence.md", "docs/software-readiness-rubric.md"]}
   ],
   "limitations": [
     "No physical WLED controller, firmware/model matrix, Wi-Fi or mDNS environment, LED electrical behavior, or soak qualification is claimed.",
     "Persistence-write rollback and unexpected background-task death remain visibly unawarded.",
-    "Release-only criteria remain unawarded until the exact 0.1.1 image and reviewed registry digest exist."
+    "Deterministic fixtures and exact-image smoke evidence do not replace physical WLED qualification."
   ],
   "qualification": {
-    "software": "deterministic-fixture-qualified",
+    "software": "deterministic-fixture-and-exact-artifact-qualified",
     "physical_live": "unverified",
     "claim": "This score does not establish physical WLED, firmware, network-environment, or live-device qualification."
   }

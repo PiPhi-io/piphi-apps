@@ -64,4 +64,19 @@ def test_software_readiness_score_recomputes_from_shared_rubric() -> None:
         if claim["status"] == "awarded":
             assert claim["evidence"]
     assert sum(claim["points"] for claim in claims.values()) == evidence["claimed_score"]
+    assert evidence["claimed_score"] >= 90
     assert evidence["qualification"]["physical_live"] == "unverified"
+
+    release = json.loads((ROOT / "docs" / "software-readiness-0.1.1.json").read_text())
+    assert release["software_readiness_score"] == evidence["claimed_score"]
+    assert release["release"]["index_digest"] == release["registry"]["image_digest"]
+    assert all(release["exact_image_smoke"]["checks"].values())
+    assert release["released_cli"]["fallback_used"] is False
+    assert len(release["released_cli"]["passed_commands"]) == 6
+    assert release["registry"]["governance"] == {
+        "schema_version": 1,
+        "publication_status": "draft",
+        "rollout_percent": 0,
+        "lifecycle_status": "active",
+        "qualification": {"status": "unverified"},
+    }
