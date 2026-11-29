@@ -20,6 +20,10 @@ on:
         description: Required sha256 digest for an externally published OCI image
         required: false
         type: string
+      resume_digest:
+        description: Existing immutable digest from an interrupted PiPhi-managed OCI release
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -134,7 +138,7 @@ jobs:
           python -m pip install "pdm==2.29.7"
           pdm install --check
       - name: Build and qualify BACnet release candidate
-        if: needs.plan.outputs.package_id == 'piphi-network-bacnet'
+        if: needs.plan.outputs.package_id == 'piphi-network-bacnet' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag piphi-network-bacnet:release-candidate \
@@ -156,7 +160,7 @@ jobs:
             echo "behaviors_sha256=not-applicable" >> "$GITHUB_OUTPUT"
           fi
       - name: Build and qualify KNX release candidate
-        if: needs.plan.outputs.package_id == 'piphi-network-knx'
+        if: needs.plan.outputs.package_id == 'piphi-network-knx' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag piphi-network-knx:release-candidate \
@@ -172,7 +176,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
             --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Airthings release candidate
-        if: needs.plan.outputs.package_id == 'airthings-consumer-cloud-api'
+        if: needs.plan.outputs.package_id == 'airthings-consumer-cloud-api' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag airthings-consumer-cloud-api:release-candidate \
@@ -188,7 +192,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
             --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Sense release candidate
-        if: needs.plan.outputs.package_id == 'piphi-network-sense'
+        if: needs.plan.outputs.package_id == 'piphi-network-sense' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag piphi-network-sense:release-candidate \
@@ -204,7 +208,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Tuya release candidate
-        if: needs.plan.outputs.package_id == 'piphi-network-tuya'
+        if: needs.plan.outputs.package_id == 'piphi-network-tuya' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag piphi-network-tuya:release-candidate \
@@ -220,7 +224,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
             --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Tesla EV release candidate
-        if: needs.plan.outputs.package_id == 'piphi-network-tesla-ev'
+        if: needs.plan.outputs.package_id == 'piphi-network-tesla-ev' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag piphi-network-tesla-ev:release-candidate \
@@ -236,7 +240,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
             --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Aqara release candidate
-        if: needs.plan.outputs.package_id == 'aqara-open-api'
+        if: needs.plan.outputs.package_id == 'aqara-open-api' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag aqara-open-api:release-candidate \
@@ -252,7 +256,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
             --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify LG ThinQ release candidate
-        if: needs.plan.outputs.package_id == 'lg-thinq-connect-api'
+        if: needs.plan.outputs.package_id == 'lg-thinq-connect-api' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag lg-thinq-connect-api:release-candidate \
@@ -268,7 +272,7 @@ jobs:
             --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
             --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Octopus Energy release candidate
-        if: needs.plan.outputs.package_id == 'piphi-network-octopus-energy'
+        if: needs.plan.outputs.package_id == 'piphi-network-octopus-energy' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: |
           docker build --tag piphi-network-octopus-energy:release-candidate \
@@ -299,6 +303,7 @@ jobs:
           password: ${{ secrets.OCI_REGISTRY_TOKEN }}
       - name: Build and optionally publish
         id: build
+        if: inputs.resume_digest == ''
         uses: docker/build-push-action@v6
         with:
           context: ${{ needs.plan.outputs.app_path }}/${{ needs.plan.outputs.context }}
@@ -316,22 +321,50 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=${{ needs.plan.outputs.package_id }}
           cache-to: type=gha,mode=max,scope=${{ needs.plan.outputs.package_id }}
+      - name: Resolve immutable release artifact
+        id: artifact
+        env:
+          BUILT_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ${{ needs.plan.outputs.image }}
+          PUBLISH: ${{ inputs.publish }}
+          RESUME_DIGEST: ${{ inputs.resume_digest }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          digest="$BUILT_DIGEST"
+          revision="$GITHUB_SHA"
+          if [[ -n "$RESUME_DIGEST" ]]; then
+            test "$PUBLISH" = "true"
+            [[ "$RESUME_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+            ref="$IMAGE:$VERSION"
+            actual_digest="$(docker buildx imagetools inspect "$ref" --format '{{ json .Manifest.Digest }}' | jq -r .)"
+            test "$actual_digest" = "$RESUME_DIGEST"
+            labels="$(docker buildx imagetools inspect "$ref" --format '{{ json (index .Image "linux/amd64").Config.Labels }}')"
+            test "$(jq -r '."org.opencontainers.image.source"' <<<"$labels")" = "$SOURCE"
+            test "$(jq -r '."org.opencontainers.image.version"' <<<"$labels")" = "$VERSION"
+            revision="$(jq -r '."org.opencontainers.image.revision"' <<<"$labels")"
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            digest="$RESUME_DIGEST"
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Qualify immutable published BACnet image
         if: needs.plan.outputs.package_id == 'piphi-network-bacnet' && inputs.publish
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
       - name: Qualify immutable published Airthings image
         if: needs.plan.outputs.package_id == 'airthings-consumer-cloud-api' && inputs.publish
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published Sense image
@@ -339,9 +372,9 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
            --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published Tuya image
@@ -349,9 +382,9 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published Tesla EV image
@@ -359,9 +392,9 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published Aqara image
@@ -369,9 +402,9 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published LG ThinQ image
@@ -379,9 +412,9 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
            --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published KNX image
@@ -389,9 +422,9 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Qualify immutable published Octopus Energy image
@@ -399,36 +432,38 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Attest published image
-        if: inputs.publish
+        if: inputs.publish && inputs.resume_digest == ''
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ needs.plan.outputs.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.artifact.outputs.digest }}
           push-to-registry: true
       - name: Verify KNX OCI attestations
         if: needs.plan.outputs.package_id == 'piphi-network-knx' && inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ref='${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
-          docker buildx imagetools inspect "$ref" --format '{{ json .SBOM }}' | grep -q 'spdx'
-          docker buildx imagetools inspect "$ref" --format '{{ json .Provenance }}' | grep -q 'slsa.dev/provenance'
+          ref='${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
+          docker buildx imagetools inspect "$ref" --format '{{ json .SBOM }}' \
+            | jq -e 'has("linux/amd64") and has("linux/arm64") and all(.[]; .SPDX.spdxVersion == "SPDX-2.3")' >/dev/null
+          docker buildx imagetools inspect "$ref" --format '{{ json .Provenance }}' \
+            | jq -e 'has("linux/amd64") and has("linux/arm64") and all(.[]; .SLSA.buildDefinition.buildType == "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md")' >/dev/null
           gh attestation verify "oci://$ref" --repo '${{ github.repository }}'
       - name: Verify exact published Octopus Energy digest
         if: needs.plan.outputs.package_id == 'piphi-network-octopus-energy' && inputs.publish
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/verify_published_image.py
-          --image '${{ needs.plan.outputs.image }}@${{ steps.build.outputs.digest }}'
-          --digest '${{ steps.build.outputs.digest }}'
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
+          --digest '${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
-          --revision '${{ github.sha }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
           --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
           --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build platform-neutral Windows Python wheel
@@ -462,9 +497,9 @@ jobs:
             --arg package_id '${{ needs.plan.outputs.package_id }}' \
             --arg version '${{ needs.plan.outputs.version }}' \
             --arg image '${{ needs.plan.outputs.image }}' \
-            --arg digest '${{ steps.build.outputs.digest }}' \
+            --arg digest '${{ steps.artifact.outputs.digest }}' \
             --arg source '${{ github.server_url }}/${{ github.repository }}' \
-            --arg revision '${{ github.sha }}' \
+            --arg revision '${{ steps.artifact.outputs.revision }}' \
             --arg wheel "$wheel" \
             --arg wheel_sha256 "$wheel_sha256" \
             '{schema_version:1, package_id:$package_id, version:$version, image:$image, digest:$digest, source:$source, revision:$revision}
@@ -475,7 +510,7 @@ jobs:
           python scripts/registry_proposal.py
           --package '${{ needs.plan.outputs.package_id }}'
           --version '${{ needs.plan.outputs.version }}'
-          --digest '${{ steps.build.outputs.digest }}'
+          --digest '${{ steps.artifact.outputs.digest }}'
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ needs.plan.outputs.package_id }}-${{ needs.plan.outputs.version }}-evidence
@@ -488,7 +523,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.plan.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ steps.artifact.outputs.revision }}
           name: ${{ needs.plan.outputs.package_id }} v${{ needs.plan.outputs.version }}
           prerelease: ${{ needs.plan.outputs.prerelease == 'true' }}
           generate_release_notes: true
@@ -498,7 +533,7 @@ jobs:
             ${{ needs.plan.outputs.app_path }}/windows-dist/*-py3-none-any.whl
           body: |
             Image: `${{ needs.plan.outputs.image }}:${{ needs.plan.outputs.version }}`
-            Digest: `${{ steps.build.outputs.digest }}`
+            Digest: `${{ steps.artifact.outputs.digest }}`
             Windows process artifact: platform-neutral Python wheel (when attached)
 
   verify-external-oci:
