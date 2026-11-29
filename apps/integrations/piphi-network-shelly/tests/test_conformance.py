@@ -129,11 +129,7 @@ async def test_strict_entities_state_refresh_and_config_sync_deletion(
             expected_config_ids={CONFIG_ID},
         )
 
-        refreshed = await harness.request(
-            "GET",
-            "/state",
-            params={"refresh": "true", "refresh_request_id": "refresh-1"},
-        )
+        refreshed = await harness.state(refresh=True, request_id="refresh-1")
         assert refreshed.status_code == 200
         assert_state_refresh_response(refreshed.json, request_id="refresh-1")
         assert fake_clients[0].snapshot_count >= 2
@@ -333,6 +329,7 @@ async def test_outbound_core_contracts_and_cross_contract_consistency(
         )
 
         entities = (await harness.entities()).json
+        runtime_state = (await harness.state()).json
         manifest = json.loads((PACKAGE_ROOT / "manifest.json").read_text())
         behaviors = json.loads((PACKAGE_ROOT / "src" / "behaviors.json").read_text())
         assert_cross_contract(
@@ -342,11 +339,8 @@ async def test_outbound_core_contracts_and_cross_contract_consistency(
             exercised_commands={"refresh", "set_switch"},
             captured_event_types={event_payload["type"]},
             telemetry_samples=[telemetry_payload],
-            # This condition is entity-scoped nested state, not a flat device metric;
-            # its concrete `on` value is asserted below instead of falsely flattening it.
-            dynamic_condition_ids={"switch_is_on"},
+            state_samples=runtime_state,
         )
-        runtime_state = (await harness.state()).json
         components = runtime_state["entries"][CONFIG_ID]["latest_state"]["components"]
         assert next(item for item in components if item["key"] == "switch:0")["on"] is False
 

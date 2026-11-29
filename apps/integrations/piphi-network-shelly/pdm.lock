@@ -5,7 +5,7 @@
 groups = ["default", "dev"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:d8034d8ddec3c3d08bdc5c9866b901f2dc9632b5ecddb16f3bf05bd788a3c7ca"
+content_hash = "sha256:1cc5bc56b575e9a80cc49c65a9ea0353df78462151790decdb9fd0033afbabda"
 
 [[metadata.targets]]
 requires_python = ">=3.12"
@@ -1549,7 +1549,7 @@ files = [
 
 [[package]]
 name = "piphi-runtime-testkit-python"
-version = "0.3.0"
+version = "0.3.3"
 requires_python = ">=3.11"
 summary = "Pytest-first helpers for testing PiPhi runtime integrations"
 groups = ["dev"]
@@ -1557,8 +1557,8 @@ dependencies = [
     "pytest<9.0,>=8.3",
 ]
 files = [
-    {file = "piphi_runtime_testkit_python-0.3.0-py3-none-any.whl", hash = "sha256:6bd1ebcd7c9dec892538ab4d0e8bd00d3267032be8c12f81565fda6a2ce4af74"},
-    {file = "piphi_runtime_testkit_python-0.3.0.tar.gz", hash = "sha256:45b6a2b79e68bed706c3c0630ade805d8d024128b8a94a8236616fff0f3699d5"},
+    {file = "piphi_runtime_testkit_python-0.3.3-py3-none-any.whl", hash = "sha256:5ba36de7b05249560535366de3c93a275412b3b6991ed8df659f8aeb56e2c7a2"},
+    {file = "piphi_runtime_testkit_python-0.3.3.tar.gz", hash = "sha256:33edac197f2bb6b26021bb4f0aa41442660eb8de4eda60d464268dc16580d0fc"},
 ]
 
 [[package]]
