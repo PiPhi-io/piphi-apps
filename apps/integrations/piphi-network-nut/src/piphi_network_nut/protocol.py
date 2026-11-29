@@ -11,6 +11,9 @@ from .security import Resolver, resolve_and_validate, resolve_local_addresses
 
 TOKEN_RE = re.compile(r'"((?:\\.|[^"\\])*)"|([^\s]+)')
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+READ_ONLY_COMMAND = re.compile(r'^(?:STARTTLS|USERNAME "(?:\\.|[^"\\])*"|PASSWORD "(?:\\.|[^"\\])*"|LIST UPS|LIST VAR [A-Za-z0-9_.:-]{1,128})$')
+MAX_LIST_ITEMS = 512
+MAX_LINE_BYTES = 65536
 
 
 class NUTError(Exception):
@@ -43,10 +46,17 @@ class NUTReader(Protocol):
 
 def parse_tokens(line: str) -> list[str]:
     tokens: list[str] = []
-    for match in TOKEN_RE.finditer(line):
+    matches = list(TOKEN_RE.finditer(line))
+    cursor = 0
+    for match in matches:
+        if line[cursor:match.start()].strip():
+            raise NUTProtocolError("malformed response")
+        if match.group(2) is not None and any(char in match.group(2) for char in ('"', "\\")):
+            raise NUTProtocolError("malformed response")
         value = match.group(1) if match.group(1) is not None else match.group(2)
         tokens.append(re.sub(r"\\(.)", r"\1", value))
-    if not tokens or "".join(match.group(0) for match in TOKEN_RE.finditer(line)).replace(" ", "") == "":
+        cursor = match.end()
+    if not tokens or line[cursor:].strip():
         raise NUTProtocolError("malformed response")
     return tokens
 
@@ -82,6 +92,8 @@ class AsyncNUTClient:
                     tls_active = True
                 elif self.config.tls_policy == "required":
                     raise NUTTLSRequiredError("upsd did not accept STARTTLS")
+                elif response not in {"ERR FEATURE-NOT-SUPPORTED", "ERR FEATURE-NOT-CONFIGURED"}:
+                    raise NUTProtocolError("unexpected STARTTLS response")
             if self.config.username:
                 await self._simple(reader, writer, f"USERNAME {self._encode(self.config.username)}")
                 await self._simple(reader, writer, f"PASSWORD {self._encode(self.config.password or '')}")
@@ -129,24 +141,34 @@ class AsyncNUTClient:
             line = await self._line(reader)
             if line == f"END LIST {subject}":
                 return result
+            if len(result) >= MAX_LIST_ITEMS:
+                raise NUTProtocolError("LIST response has too many items")
             fields = parse_tokens(line)
             expected = subject.split()[0]
             if not fields or fields[0] != expected:
                 raise NUTProtocolError("unexpected LIST item")
             if expected == "UPS" and len(fields) == 3:
-                result[fields[1]] = fields[2]
+                key, value = fields[1], fields[2]
             elif expected == "VAR" and len(fields) == 4 and fields[1] == subject.split()[1]:
-                result[fields[2]] = fields[3]
+                key, value = fields[2], fields[3]
             else:
                 raise NUTProtocolError("malformed LIST item")
+            if key in result:
+                raise NUTProtocolError("duplicate LIST item")
+            result[key] = value
 
     async def _send(self, writer: asyncio.StreamWriter, command: str) -> None:
+        if not READ_ONLY_COMMAND.fullmatch(command):
+            raise NUTProtocolError("outbound command is outside the read-only allowlist")
         writer.write((command + "\n").encode("ascii"))
         await asyncio.wait_for(writer.drain(), timeout=self.timeout)
 
     async def _line(self, reader: asyncio.StreamReader) -> str:
-        raw = await asyncio.wait_for(reader.readline(), timeout=self.timeout)
-        if not raw or len(raw) > 65536:
+        try:
+            raw = await asyncio.wait_for(reader.readline(), timeout=self.timeout)
+        except ValueError as exc:
+            raise NUTProtocolError("response too large") from exc
+        if not raw or len(raw) > MAX_LINE_BYTES:
             raise NUTProtocolError("connection closed or response too large")
         try:
             return raw.decode("utf-8").rstrip("\r\n")

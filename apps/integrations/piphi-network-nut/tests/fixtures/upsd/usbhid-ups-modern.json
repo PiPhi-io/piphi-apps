@@ -1,0 +1,21 @@
+{
+  "driver": "usbhid-ups",
+  "protocol_variant": "modern-lf",
+  "upses": {
+    "eaton5s": {
+      "description": "Eaton 5S USB UPS",
+      "variables": {
+        "device.mfr": "Eaton",
+        "device.model": "5S 1500",
+        "device.serial": "fixture-eaton-001",
+        "ups.status": "OL CHRG",
+        "battery.charge": "100",
+        "battery.runtime": "1850",
+        "ups.load": "17",
+        "input.voltage": "121.4",
+        "output.voltage": "120.1",
+        "ups.beeper.status": "enabled"
+      }
+    }
+  }
+}

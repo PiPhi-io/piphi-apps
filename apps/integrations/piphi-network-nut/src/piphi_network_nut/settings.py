@@ -4,7 +4,7 @@ import os
 
 INTEGRATION_ID = "piphi-network-nut"
 INTEGRATION_NAME = "Network UPS Tools"
-INTEGRATION_VERSION = "0.1.1"
+INTEGRATION_VERSION = "0.1.2"
 PROJECT_KIND = "integration"
 PROJECT_PRESET = "sensor-device"
 PROJECT_DOMAIN = "local-device"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -23,6 +24,25 @@ EVENTS = {
 }
 
 
+def _persisted_last_good(value: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(name): state for name, state in value.items() if isinstance(state, dict)}
+
+
+def _persisted_baseline(value: Any) -> dict[str, dict[str, bool]]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, dict[str, bool]] = {}
+    for name, state in value.items():
+        if not isinstance(state, dict):
+            continue
+        if not all(isinstance(state.get(key), bool) for key in ("on_battery", "low_battery")):
+            continue
+        result[str(name)] = {key: state[key] for key in ("on_battery", "low_battery")}
+    return result
+
+
 @dataclass(slots=True)
 class ActiveServer:
     config: DeviceConfig
@@ -31,10 +51,11 @@ class ActiveServer:
     failure_count: int = 0
     last_good: dict[str, dict[str, Any]] = field(default_factory=dict)
     baseline: dict[str, dict[str, bool]] = field(default_factory=dict)
+    last_success_monotonic: float = 0.0
 
 
 class NUTRuntimeService:
-    def __init__(self, *, registry: Any, runtime: Any, telemetry: Any, event_client: Any, record_event: Callable[..., Any], client_factory: Callable[[DeviceConfig], NUTReader] = AsyncNUTClient, store: StateStore | None = None) -> None:
+    def __init__(self, *, registry: Any, runtime: Any, telemetry: Any, event_client: Any, record_event: Callable[..., Any], client_factory: Callable[[DeviceConfig], NUTReader] = AsyncNUTClient, store: StateStore | None = None, monotonic: Callable[[], float] = time.monotonic) -> None:
         self.registry = registry
         self.runtime = runtime
         self.telemetry = telemetry
@@ -42,9 +63,11 @@ class NUTRuntimeService:
         self.record_event = record_event
         self.client_factory = client_factory
         self.store = store or StateStore()
+        self.monotonic = monotonic
         self._active: dict[str, ActiveServer] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
+        self._configure_locks: dict[str, asyncio.Lock] = {}
         self.poll_status: dict[str, dict[str, Any]] = {}
 
     @property
@@ -53,25 +76,28 @@ class NUTRuntimeService:
 
     async def configure(self, config: DeviceConfig, entry: dict[str, Any]) -> None:
         config_id = str(entry["config_id"])
-        candidate = self.client_factory(config)
-        persisted = self.store.load().get(config_id, {})
-        active = ActiveServer(
-            config=config,
-            entry=entry,
-            client=candidate,
-            last_good=dict(persisted.get("last_good") or {}),
-            baseline=dict(persisted.get("baseline") or {}),
-        )
-        try:
-            snapshot = await candidate.read()
-        except Exception:
-            await candidate.close()
-            raise
-        async with self._lock:
-            await self._stop(config_id)
-            self._active[config_id] = active
-            self._accept(active, snapshot)
-            self._tasks[config_id] = asyncio.create_task(self._poll(config_id, active), name=f"nut-poller-{config_id}")
+        configure_lock = self._configure_locks.setdefault(config_id, asyncio.Lock())
+        async with configure_lock:
+            candidate = self.client_factory(config)
+            persisted = self.store.load().get(config_id, {})
+            active = ActiveServer(
+                config=config,
+                entry=entry,
+                client=candidate,
+                last_good=_persisted_last_good(persisted.get("last_good")),
+                baseline=_persisted_baseline(persisted.get("baseline")),
+            )
+            try:
+                snapshot = await candidate.read()
+            except BaseException:
+                await candidate.close()
+                raise
+            async with self._lock:
+                await self._stop(config_id)
+                self.registry.set(config_id, entry)
+                self._active[config_id] = active
+                self._accept(active, snapshot)
+                self._tasks[config_id] = asyncio.create_task(self._poll(config_id, active), name=f"nut-poller-{config_id}")
 
     async def refresh(self, config_id: str) -> dict[str, Any]:
         async with self._lock:
@@ -86,12 +112,15 @@ class NUTRuntimeService:
             return self._accept(active, snapshot)
 
     async def remove(self, config_id: str) -> bool:
-        async with self._lock:
-            if config_id not in self._active:
-                return False
-            await self._stop(config_id)
-            self.poll_status.pop(config_id, None)
-            return True
+        configure_lock = self._configure_locks.setdefault(config_id, asyncio.Lock())
+        async with configure_lock:
+            async with self._lock:
+                if config_id not in self._active:
+                    return False
+                await self._stop(config_id)
+                self.poll_status.pop(config_id, None)
+                self.store.delete(config_id)
+                return True
 
     async def close(self) -> None:
         async with self._lock:
@@ -128,12 +157,15 @@ class NUTRuntimeService:
             "connected": True, "available": True, "stale": False, "last_success_at": now,
             "tls_active": snapshot.tls_active, "server_id": server_id, "ups_count": len(snapshot.upses), "upses": {},
         }
+        current_last_good: dict[str, dict[str, Any]] = {}
+        present_names = set(snapshot.upses)
+        active.baseline = {name: value for name, value in active.baseline.items() if name in present_names}
         for ups_name, description in snapshot.upses.items():
             state, units, _cleaned = normalize_variables(snapshot.variables.get(ups_name, {}))
             device_id = stable_ups_id(server_id, ups_name)
             ups_state = {**state, "connected": True, "available": True, "stale": False, "freshness_timestamp": now, "ups_name": ups_name, "description": description}
             server_state["upses"][ups_name] = ups_state
-            active.last_good[ups_name] = ups_state
+            current_last_good[ups_name] = ups_state
             devices.append({"device_id": device_id, "ups_name": ups_name, "description": description, "state": ups_state})
             self._transitions(active, ups_name, device_id, ups_state)
             metrics = {key: value for key, value in ups_state.items() if isinstance(value, (bool, int, float))}
@@ -143,7 +175,9 @@ class NUTRuntimeService:
             )
         active.entry["server_id"] = server_id
         active.entry["devices"] = devices
+        active.last_good = current_last_good
         active.failure_count = 0
+        active.last_success_monotonic = self.monotonic()
         self.registry.update_state(config_id, server_state, device_id=server_id)
         self.poll_status[config_id] = {"connected": True, "stale": False, "last_success_at": now, "failure_count": 0, "tls_active": snapshot.tls_active}
         self._persist(config_id, active)
@@ -154,12 +188,14 @@ class NUTRuntimeService:
         config_id = str(active.entry["config_id"])
         active.failure_count += 1
         error = "authentication" if isinstance(exc, NUTAuthenticationError) else "connection"
+        age = max(0.0, self.monotonic() - active.last_success_monotonic)
+        stale = age >= active.config.stale_after_seconds
         state = {
-            "connected": False, "available": False, "stale": True, "last_poll_failed_at": now,
+            "connected": False, "available": not stale, "stale": stale, "last_poll_failed_at": now,
             "last_error": error, "reauth_required": error == "authentication", "upses": active.last_good,
         }
         self.registry.update_state(config_id, state, device_id=active.entry.get("server_id") or active.entry["device_id"])
-        self.poll_status[config_id] = {"connected": False, "stale": True, "last_failure_at": now, "failure_count": active.failure_count, "last_error": error}
+        self.poll_status[config_id] = {"connected": False, "stale": stale, "last_failure_at": now, "failure_count": active.failure_count, "last_error": error}
 
     def _transitions(self, active: ActiveServer, ups_name: str, device_id: str, state: dict[str, Any]) -> None:
         previous = active.baseline.get(ups_name)

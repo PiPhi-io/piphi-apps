@@ -11,6 +11,13 @@ NUMERIC_VARIABLES = {
     "input.voltage": ("input_voltage_v", "V"),
     "output.voltage": ("output_voltage_v", "V"),
 }
+NUMERIC_RANGES = {
+    "battery.charge": (0.0, 100.0),
+    "battery.runtime": (0.0, None),
+    "ups.load": (0.0, None),
+    "input.voltage": (0.0, None),
+    "output.voltage": (0.0, None),
+}
 IDENTITY_VARIABLES = ("device.mfr", "ups.mfr", "device.model", "ups.model", "device.serial", "ups.serial", "ups.firmware")
 KNOWN_STATUS = frozenset({"OL", "OB", "LB", "HB", "RB", "CHRG", "DISCHRG", "BYPASS", "CAL", "OFF", "OVER", "TRIM", "BOOST", "FSD", "ALARM", "HE", "TEST"})
 ABSENT_VALUES = frozenset({"", "(null)", "null", "N/A", "n/a"})
@@ -51,6 +58,10 @@ def normalize_variables(raw: dict[str, str]) -> tuple[dict[str, Any], dict[str, 
                 raise ValueError
         except ValueError:
             malformed[source] = "invalid_numeric"
+            continue
+        minimum, maximum = NUMERIC_RANGES[source]
+        if value < minimum or (maximum is not None and value > maximum):
+            malformed[source] = "out_of_range"
             continue
         state[target] = value
         units[target] = unit

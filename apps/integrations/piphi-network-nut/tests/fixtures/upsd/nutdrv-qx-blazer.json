@@ -1,0 +1,21 @@
+{
+  "driver": "nutdrv_qx/blazer",
+  "protocol_variant": "modern-lf",
+  "upses": {
+    "qx": {
+      "description": "Megatec Qx UPS",
+      "variables": {
+        "device.mfr": "Generic",
+        "device.model": "QX",
+        "ups.status": "OB LB DISCHRG",
+        "battery.charge": "19",
+        "battery.runtime": "240",
+        "ups.load": "65",
+        "input.voltage": "0.0",
+        "output.voltage": "229.7",
+        "battery.voltage": "22.8",
+        "input.voltage.nominal": "230"
+      }
+    }
+  }
+}

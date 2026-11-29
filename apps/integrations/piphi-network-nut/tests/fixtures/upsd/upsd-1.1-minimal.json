@@ -1,0 +1,15 @@
+{
+  "driver": "dummy-ups",
+  "protocol_variant": "legacy-crlf",
+  "starttls_response": "ERR FEATURE-NOT-SUPPORTED",
+  "upses": {
+    "legacy": {
+      "description": "NUT 1.1 minimal fixture",
+      "variables": {
+        "ups.status": "OL",
+        "battery.charge": "(null)",
+        "driver.version": "1.1-fixture"
+      }
+    }
+  }
+}

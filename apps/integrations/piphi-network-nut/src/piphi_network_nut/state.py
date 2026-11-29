@@ -37,12 +37,7 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
 
 async def apply_config(config: DeviceConfig) -> None:
     entry = make_entry(config)
-    registry.set(config.id, entry)
-    try:
-        await nut_service.configure(config, entry)
-    except Exception:
-        registry.remove(config.id)
-        raise
+    await nut_service.configure(config, entry)
 
 
 async def remove_config(config_id: str) -> bool:
