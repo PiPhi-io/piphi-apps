@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "package_id": "piphi-network-ipp",
+  "version": "0.1.1",
+  "software_readiness_score": 100,
+  "source": {
+    "repository": "https://github.com/PiPhi-io/piphi-apps",
+    "revision": "a95dc9a467839c51488d82fcf7958768d5d7009f",
+    "source_pr": "https://github.com/PiPhi-io/piphi-apps/pull/168",
+    "tag": "apps/piphi-network-ipp/v0.1.1"
+  },
+  "release": {
+    "url": "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-ipp/v0.1.1",
+    "workflow_run": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46320736257",
+    "image": "ghcr.io/piphi-io/piphi-network-ipp@sha256:a8781c116388a14909dc4260aafdd89c315779c573fb0df26ea77ff5061eb0e9",
+    "index_digest": "sha256:a8781c116388a14909dc4260aafdd89c315779c573fb0df26ea77ff5061eb0e9",
+    "platform_manifests": {
+      "linux/amd64": "sha256:b76deb9ef107e018c619f65b7e40a89a4a8c7ea24cfc15502dfe21e344e6718b",
+      "linux/arm64": "sha256:ffa0902cf48ece981b969ea8559af3b818e292d050ad8655221e04e07cbae274"
+    },
+    "attestation_manifests": [
+      "sha256:697bbb738515bba8175c2dbc9354b50491c6b65d75976ec5c516d9a1a32027b3",
+      "sha256:d49c3e601285c46f70ae3d5d415639ca01e9f03b9fc5d8ea27e4a6da69909bfb"
+    ],
+    "attestations": {
+      "spdx_sbom_predicate": "https://spdx.dev/Document",
+      "slsa_provenance_predicate": "https://slsa.dev/provenance/v1",
+      "github_attestation_verified": true,
+      "source_revision_verified": true
+    },
+    "assets": {
+      "release-evidence.json": "sha256:8046f6f1b32d2cc60d987e315e61787e9df187b3a5355218f29d34e67df98fcd",
+      "registry-proposal.json": "sha256:4738ee08bd60773b101ace09cd806ddec55760cd74c4a8024e6337600f65f452"
+    }
+  },
+  "exact_image_smoke": {
+    "script": "scripts/smoke_exact_image.py",
+    "image": "ghcr.io/piphi-io/piphi-network-ipp@sha256:a8781c116388a14909dc4260aafdd89c315779c573fb0df26ea77ff5061eb0e9",
+    "passed": true,
+    "checks": {
+      "auth_missing": true,
+      "auth_invalid": true,
+      "auth_valid": true,
+      "configured": true,
+      "read_only_declared": true,
+      "root_write_denied": true,
+      "restart_restored_stale": true
+    }
+  },
+  "released_cli": {
+    "package": "@piphi-network/cli@0.6.1",
+    "fallback_used": false,
+    "passed_commands": [
+      "validate -C .",
+      "inspect -C .",
+      "publish-check -C .",
+      "registry prepare -C . --kind integration --repo-url https://github.com/PiPhi-io/piphi-apps --ref apps/piphi-network-ipp/v0.1.1",
+      "registry verify registry-proposal.json",
+      "registry submit registry-proposal.json --registry-repo PiPhi-io/piphi-nework-registry"
+    ],
+    "submit_workflow": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46321255934"
+  },
+  "registry": {
+    "pull_request": "https://github.com/PiPhi-io/piphi-nework-registry/pull/169",
+    "merge_commit": "eb17a179dd21903f432a28c0aa6b98670ff6b464",
+    "post_merge_ci": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46321495746",
+    "image_digest": "sha256:a8781c116388a14909dc4260aafdd89c315779c573fb0df26ea77ff5061eb0e9",
+    "quality_tier": "unrated",
+    "governance": {
+      "schema_version": 1,
+      "publication_status": "draft",
+      "rollout_percent": 0,
+      "lifecycle_status": "active",
+      "qualification": {"status": "unverified"}
+    }
+  },
+  "qualification": {
+    "software": "deterministic-fixture-and-exact-artifact-qualified",
+    "physical_live": "unverified",
+    "claim": "No physical printer, firmware/model matrix, network-environment, or soak qualification is claimed."
+  }
+}

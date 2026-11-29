@@ -15,10 +15,11 @@ See [`capability-catalog.json`](capability-catalog.json) for implemented, planne
 ## Software readiness
 
 [`software-readiness.json`](software-readiness.json) is audited against the shared
-[100-point rubric](../../../docs/software-readiness-rubric.md). The source
-assessment deliberately leaves release-only points unawarded until the exact
-`0.1.1` image, attestations, smoke record, and reviewed registry digest exist.
-That score is software evidence only and is not physical-printer qualification.
+[100-point rubric](../../../docs/software-readiness-rubric.md). Version `0.1.1`
+has a package-local [exact-artifact evidence record](docs/software-readiness-0.1.1.json)
+covering its immutable multi-architecture image, SBOM/provenance, restart and
+authentication smoke, released CLI gates, and reviewed registry digest. The
+100-point score is software evidence only and is not physical-printer qualification.
 
 ## Security
 

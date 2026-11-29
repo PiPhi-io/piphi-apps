@@ -69,3 +69,27 @@ def test_software_readiness_score_recomputes_from_shared_rubric() -> None:
             assert claim["evidence"]
     assert sum(claim["points"] for claim in claims.values()) == evidence["claimed_score"]
     assert evidence["qualification"]["physical_live"] == "unverified"
+
+
+def test_release_readiness_record_is_exact_and_keeps_qualification_unverified() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    assessment = json.loads((ROOT / "software-readiness.json").read_text())
+    release = json.loads(
+        (ROOT / "docs" / "software-readiness-0.1.1.json").read_text()
+    )
+
+    assert assessment["claimed_score"] == release["software_readiness_score"] == 100
+    assert release["version"] == manifest["version"]
+    assert release["release"]["image"].endswith(
+        "@" + release["release"]["index_digest"]
+    )
+    assert set(release["release"]["platform_manifests"]) == {
+        "linux/amd64",
+        "linux/arm64",
+    }
+    assert release["exact_image_smoke"]["passed"] is True
+    assert all(release["exact_image_smoke"]["checks"].values())
+    assert release["released_cli"]["fallback_used"] is False
+    assert release["registry"]["governance"] == manifest["marketplace"]["governance"]
+    assert release["registry"]["quality_tier"] == "unrated"
+    assert release["qualification"]["physical_live"] == "unverified"
