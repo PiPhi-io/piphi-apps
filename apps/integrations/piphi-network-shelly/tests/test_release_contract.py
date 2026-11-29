@@ -9,8 +9,9 @@ ROOT = Path(__file__).parents[1]
 def test_release_contracts_and_governance_are_exact() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     app = json.loads((ROOT / "piphi-app.json").read_text())
-    assert manifest["version"] == app["packages"][0]["version"] == "0.1.0"
-    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-shelly:0.1.0"
+    assert manifest["version"] == app["packages"][0]["version"] == "0.1.1"
+    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-shelly:0.1.1"
+    assert manifest["marketplace"]["category"] == "energy"
     assert app["packages"][0]["artifact"]["platforms"] == ["linux/amd64", "linux/arm64"]
     governance = manifest["marketplace"]["governance"]
     assert governance == {
