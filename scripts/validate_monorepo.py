@@ -18,6 +18,7 @@ EXPECTED_COUNTS = {
     "platform_services": 11,
     "widgets": 10,
 }
+MONOREPO_RETIRED_ENTRIES = {"piphi-network-eufy-security"}
 MAX_FILE_SIZE = 50 * 1024 * 1024
 
 
@@ -113,11 +114,15 @@ def main() -> None:
 
     imported_entries = sum(validate_repository_import(repository) for repository in repositories)
     app_count, package_count = validate_all_apps()
-    if package_count != EXPECTED_COUNTS["entries"]:
-        raise ValueError("app metadata does not account for every imported registry package")
+    expected_package_count = EXPECTED_COUNTS["entries"] - len(MONOREPO_RETIRED_ENTRIES)
+    if package_count != expected_package_count:
+        raise ValueError(
+            "app metadata does not account for every non-retired imported registry package"
+        )
     validate_files()
     print(
-        f"validated inventory for {EXPECTED_COUNTS['entries']} entries; "
+        f"validated inventory for {EXPECTED_COUNTS['entries']} registry entries "
+        f"({len(MONOREPO_RETIRED_ENTRIES)} retired from the monorepo); "
         f"{imported_entries} imported manifests and {package_count} package records "
         f"across {app_count} app directories are present"
     )
