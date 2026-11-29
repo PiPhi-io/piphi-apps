@@ -60,6 +60,10 @@ def test_shared_release_workflow_has_knx_exact_image_and_attestation_gates() -> 
     assert "Build and qualify KNX release candidate" in workflow
     assert "Qualify immutable published KNX image" in workflow
     assert "Verify KNX OCI attestations" in workflow
+    assert "resume_digest:" in workflow
+    assert "if: inputs.resume_digest == ''" in workflow
+    assert 'test "$actual_digest" = "$RESUME_DIGEST"' in workflow
+    assert "@${{ steps.artifact.outputs.digest }}" in workflow
     assert "scripts/qualify_release_image.py" in workflow
     assert "gh attestation verify" in workflow
     assert "imagetools inspect" in workflow

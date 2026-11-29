@@ -41,7 +41,7 @@ def test_release_workflow_qualifies_candidate_and_exact_published_digest() -> No
     script = (ROOT / "scripts" / "qualify_release_image.py").read_text()
     assert "Build and qualify Sense release candidate" in workflow
     assert "Qualify immutable published Sense image" in workflow
-    assert "@${{ steps.build.outputs.digest }}" in workflow
+    assert "@${{ steps.artifact.outputs.digest }}" in workflow
     assert '"--network", "none"' in script
     assert '"--read-only"' in script
     assert '"live_account_qualification": False' in script
