@@ -7,15 +7,15 @@
 
 ## Executive finding
 
-These seven packages are not one product class and should not share one release bar.
+These six packages are not one product class and should not share one release bar.
 
 * **Account-authenticated monitoring:** Airthings, Sense, SolarEdge, Kaiterra, and WeatherXM read data tied to a person, account, site, or owned device. They must prove credential lifecycle, tenant/device selection, reauthentication, outage behavior, identity stability, privacy, and real-account interoperability.
-* **Public tariff/market data:** Octopus Energy in this repository reads only caller-selected public tariff prices; Nord Pool reads published bidding-area prices. Neither package needs or should accept a household account credential. They require contract/licensing clarity, interval correctness, publication timing, and outage/cache behavior instead.
-* **Official APIs:** Airthings Consumer API, SolarEdge Monitoring API V1, Kaiterra API, and Octopus REST tariff endpoints are provider-documented APIs. **Sense is explicitly unofficial.** WeatherXM's `/api/v1/me/devices` mobile-account surface is vendor-hosted but not the documented WeatherXM Pro API and must be treated as **unofficial/unsupported** until WeatherXM says otherwise. Nord Pool's `dataportal-api` is a provider-hosted public-portal backend, but not the authenticated, documented Market Data API product; it is therefore **public first-party data over an unofficial endpoint**, with non-trivial redistribution/licensing risk.
+* **Public tariff data:** Octopus Energy in this repository reads only caller-selected public tariff prices. It does not need or accept a household account credential. It requires interval correctness, publication timing, and outage/cache behavior instead.
+* **Official APIs:** Airthings Consumer API, SolarEdge Monitoring API V1, Kaiterra API, and Octopus REST tariff endpoints are provider-documented APIs. **Sense is explicitly unofficial.** WeatherXM's `/api/v1/me/devices` mobile-account surface is vendor-hosted but not the documented WeatherXM Pro API and must be treated as **unofficial/unsupported** until WeatherXM says otherwise.
 
-There are real network clients in all seven packages, but maturity differs sharply:
+There are real network clients in all six packages, but maturity differs sharply:
 
-* **Substantive implementations:** Airthings, Sense, SolarEdge, Octopus Energy, Nord Pool.
+* **Substantive implementations:** Airthings, Sense, SolarEdge, and Octopus Energy.
 * **Executable scaffold-derived adapters:** Kaiterra API and WeatherXM. Their HTTP calls are real, but they retain generic scaffold routes/state, lack an owned continuous polling and recovery lifecycle, and have shallow provider-specific tests.
 
 No package contains a credential-gated real-account test, recorded provider contract test, canary result, or other reproducible evidence that the current release has communicated with a real account. Mocked tests are valuable but are not real-account evidence.
@@ -43,7 +43,6 @@ Each slice is scored **0–5**: 0 absent, 1 scaffold/unsafe, 2 partial, 3 usable
 | `piphi-network-kaiterra-api` | Device monitoring; **official API** | Executable scaffold-derived adapter | 1.5 | 2.5 | 1.0 | 2.0 | 1.0 | 1.5 | **1.6** | Not production-ready |
 | `piphi-network-weatherxm` | Account/station monitoring; **unofficial mobile-account API** | Executable scaffold-derived adapter | 1.0 | 1.5 | 1.0 | 1.5 | 0.5 | 1.5 | **1.2** | Do not release as an official-quality integration |
 | `piphi-network-octopus-energy` | **Public tariff data**; official unauthenticated REST endpoint | Real, deliberately narrow client | 4.0 | 2.5 | 2.5 | 3.5 | 4.0 | 2.5 | **3.2** | Releaseable as “public tariff prices,” never as account energy monitoring |
-| `piphi-network-nord-pool` | **Public market data**; first-party but unofficial portal endpoint | Real, interval-aware client | 2.0 | 3.0 | 3.0 | 4.0 | 4.0 | 2.5 | **3.1** | Technical beta only until data terms/endpoint support are resolved |
 
 The low absolute scores are intentional. Home Assistant's mature integrations add reauth/reconfigure flows, owner accountability, diagnostics redaction, >95% coverage, and provider-specific lifecycle tests. A passing generic contract suite is not equivalent.
 
@@ -105,33 +104,21 @@ The low absolute scores are intentional. Home Assistant's mature integrations ad
 
 **HA comparison.** There is no matching first-party HA Octopus Energy account integration at this cutoff. The correct analogues are public-price integrations and HA's energy-price entities, not authenticated utility-account integrations.
 
-### Nord Pool
-
-**Scope distinction.** This is public bidding-area market data, not a personal electricity tariff, retailer contract, tax/network fee, or account. Market area can weakly reveal region, but no household identifier or credential is required.
-
-**Strengths.** The package reads today and optional tomorrow, uses Europe/Oslo to determine the market day, validates response date/currency/size, preserves explicit source intervals, supports 15-minute MTUs, normalizes currency/MWh to currency/kWh, rejects overlaps, and refuses to invent a “next” price across a gap ([market client](https://github.com/PiPhi-io/piphi-apps/blob/e3eb2d3084645ab2cf4f80e925368b28f6fdb27e/apps/integrations/piphi-network-nord-pool/src/piphi_network_nord_pool/market_client.py), [normalizer](https://github.com/PiPhi-io/piphi-apps/blob/e3eb2d3084645ab2cf4f80e925368b28f6fdb27e/apps/integrations/piphi-network-nord-pool/src/piphi_network_nord_pool/pricing.py)). Nord Pool confirms the transition to 15-minute delivery intervals ([provider notice](https://developers.nordpoolgroup.com/reference/15-minute-mtu)).
-
-**Critical governance gap.** `dataportal-api.nordpoolgroup.com/api/DayAheadPrices` is the unauthenticated backend of Nord Pool's first-party website, not the documented, authenticated Market Data API. The official 2026 offering charges for API data and applies redistribution terms ([day-ahead market data](https://www.nordpoolgroup.com/en/services/power-market-data-services/day-ahead-market-data), [2026 fee schedule](https://www.nordpoolgroup.com/4a7b5e/globalassets/trading-and-services/nord-pool-fee-schedule-2026-market-data---data-services.pdf)). Technical accessibility does not grant redistribution rights. Legal/product approval is a P0 gate.
-
-**Runtime gaps.** On failure, the prior state is retained but `connected=false`; there is no explicit stale age or last successful source interval in the published state. Retry is a fixed 60 seconds without jitter or response-aware backoff. Tomorrow is queried every successful refresh even before publication. Market area syntax is validated but not constrained to supported areas. Full `chart_intervals` are computed but only current/next are published, so there is no backfill/history API. `data_updated_at` is discarded.
-
-**HA comparison.** HA 2026.11.0 marks Nord Pool **Platinum**, pins the owning `pynordpool==0.4.0`, injects HA's web session, polls hourly, updates listeners on 15-minute boundaries, keeps yesterday/today/tomorrow, and tolerates tomorrow being unavailable ([manifest](https://github.com/home-assistant/core/blob/74cf5a49c63ed8d4d87717844bf14f79c28c9cea/homeassistant/components/nordpool/manifest.json), [coordinator](https://github.com/home-assistant/core/blob/74cf5a49c63ed8d4d87717844bf14f79c28c9cea/homeassistant/components/nordpool/coordinator.py)). That demonstrates engineering maturity, not provider endorsement or redistribution permission; `pynordpool` is community-owned, not Nord Pool-owned.
-
 ## Evidence matrix
 
-| Area | Airthings | Sense | SolarEdge | Kaiterra | WeatherXM | Octopus | Nord Pool |
-|---|---|---|---|---|---|---|---|
-| Auth/key lifecycle | Client credentials; token expiry cache; no account chooser/repair | Password + one-shot MFA; no persisted token rotation | Long-lived V1 API key; no rotation/reauth | Static key in query string | Plain password/token; token lifetime unknown | None required; generic key is misleading | None required for portal backend |
-| Tenant/site/device identity | First account silently selected; serial stable | One account; monitor + appliance IDs | One site/runtime; numeric site ID | UDID | First station fallback; identity can drift | Product+tariff should be identity, currently generic runtime ID | Area+currency should be identity |
-| Polling/rates | Poll task; 429/5xx retry; wrong current retry header; no page loop | Reused session; fixed cadence; no backoff/429 | Reused session; bounded cadence; no quota backoff | No autonomous poller | No autonomous poller | Poller; no response-aware backoff | Poller; fixed one-minute failure retry |
-| Freshness/time zone | Source UTC sample used; no stale threshold | Monitor timezone present; periods not modeled | Vendor update visible; delivery uses poll time | Raw source string; no parse/stale check | Raw string/timezone; no validation | UTC interval parsed but interval discarded from state | Strong UTC interval normalization; updated time discarded |
-| Units/statistics | Mostly canonical; derived mold score provenance risk | Power/energy units; daily reset semantics unclear | W/kWh conversion; snapshots, no recorder-style statistics | Pass-through units; weak canonicalization | Fixed mappings; accumulated rain reset unclear | p/kWh incl. VAT; no interval metadata | Currency/kWh from currency/MWh; not a retail tariff |
-| Pagination/backfill | Sensor pagination omitted; no history | Fixed timeline count; no cursor/history | No historical import | None | None | Pagination ignored; narrow bounded window | Today/tomorrow only; no historical import |
-| Outage/reauth | Last state marked disconnected; no durable reauth | Generic disconnect; stale private values retained | Failure heartbeat; no reauth/quota repair | Exception escapes | Exception escapes | Last good state replaced | Last good values retained with connected false |
-| Sensitive data | Air quality + serial/home | Appliance/occupancy/timeline | Energy/revenue/site | Air quality + motion | Location/address/weather | Public tariff selection only | Public area price only |
-| Diagnostics/redaction | Authorized; state snapshots; no secrets shown | Generic IDs only | Poll errors/IDs; no key shown | Generic but key/raw live in registry | Generic but secrets/raw live in registry | Generic; no customer secret | Generic; public fields |
-| Tests | Client/runtime mocks, release tooling | Client/service/private endpoint/widget mocks | Client/service/TestKit/release mocks | Normalizer/routes/contracts | Client/routes/contracts | Parser/state/contracts | DST/15-min/gap/client/runtime/widget |
-| Real-account evidence | None found | None found | None found | None found | None found | Public endpoint not exercised live in tests | Public endpoint not exercised live in tests |
+| Area | Airthings | Sense | SolarEdge | Kaiterra | WeatherXM | Octopus |
+|---|---|---|---|---|---|---|
+| Auth/key lifecycle | Client credentials; token expiry cache; no account chooser/repair | Password + one-shot MFA; no persisted token rotation | Long-lived V1 API key; no rotation/reauth | Static key in query string | Plain password/token; token lifetime unknown | None required; generic key is misleading |
+| Tenant/site/device identity | First account silently selected; serial stable | One account; monitor + appliance IDs | One site/runtime; numeric site ID | UDID | First station fallback; identity can drift | Product+tariff should be identity, currently generic runtime ID |
+| Polling/rates | Poll task; 429/5xx retry; wrong current retry header; no page loop | Reused session; fixed cadence; no backoff/429 | Reused session; bounded cadence; no quota backoff | No autonomous poller | No autonomous poller | Poller; no response-aware backoff |
+| Freshness/time zone | Source UTC sample used; no stale threshold | Monitor timezone present; periods not modeled | Vendor update visible; delivery uses poll time | Raw source string; no parse/stale check | Raw string/timezone; no validation | UTC interval parsed but interval discarded from state |
+| Units/statistics | Mostly canonical; derived mold score provenance risk | Power/energy units; daily reset semantics unclear | W/kWh conversion; snapshots, no recorder-style statistics | Pass-through units; weak canonicalization | Fixed mappings; accumulated rain reset unclear | p/kWh incl. VAT; no interval metadata |
+| Pagination/backfill | Sensor pagination omitted; no history | Fixed timeline count; no cursor/history | No historical import | None | None | Pagination ignored; narrow bounded window |
+| Outage/reauth | Last state marked disconnected; no durable reauth | Generic disconnect; stale private values retained | Failure heartbeat; no reauth/quota repair | Exception escapes | Exception escapes | Last good state replaced |
+| Sensitive data | Air quality + serial/home | Appliance/occupancy/timeline | Energy/revenue/site | Air quality + motion | Location/address/weather | Public tariff selection only |
+| Diagnostics/redaction | Authorized; state snapshots; no secrets shown | Generic IDs only | Poll errors/IDs; no key shown | Generic but key/raw live in registry | Generic but secrets/raw live in registry | Generic; no customer secret |
+| Tests | Client/runtime mocks, release tooling | Client/service/private endpoint/widget mocks | Client/service/TestKit/release mocks | Normalizer/routes/contracts | Client/routes/contracts | Parser/state/contracts |
+| Real-account evidence | None found | None found | None found | None found | None found | Public endpoint not exercised live in tests |
 
 ## Analogical Home Assistant IQS assessment
 
@@ -145,21 +132,20 @@ This is an **analogy**, not an HA score: PiPhi packages are not HA config-entry 
 | Kaiterra API | **Below Bronze** | Connection can be tested, but configured polling is not implemented and secrets/error lifecycle are scaffold-grade |
 | WeatherXM | **Below Bronze** | Unsupported API contract, plain secrets, unstable first-device selection, and no polling/auth recovery lifecycle |
 | Octopus Energy | **Bronze-like narrow service** | Safe public endpoint and parser tests, but no interval/stale UX, pagination assertion, coverage proof, owner/reconfigure/diagnostic depth |
-| Nord Pool | **Bronze-like; several Gold/Platinum technical traits** | Good interval/outage tests and async client, but cumulative Silver is blocked by owner/coverage/recovery evidence; no injected session, terms gate, stale metadata, or provider-supported endpoint |
 
-The HA comparison also prevents false inference from names: HA's Nord Pool package is Platinum, HA's Kaiterra package is Legacy, while HA's Airthings/Sense/SolarEdge manifests have no declared scale at the pinned revision. A mature analogue does not automatically transfer quality to a PiPhi implementation.
+The HA comparison also prevents false inference from names: HA's Kaiterra package is Legacy, while HA's Airthings/Sense/SolarEdge manifests have no declared scale at the pinned revision. A mature analogue does not automatically transfer quality to a PiPhi implementation.
 
 ## Required data and privacy invariants
 
 These should become executable contract tests shared by the portfolio.
 
 1. **Credentials never become telemetry, state, events, diagnostics, exception text, URLs in logs, discovery output, or user-visible IDs.** Secrets use secret types and are stored only in the Core secret/config boundary. Query-string API keys are redacted before logging.
-2. **Public-data integrations accept no account credential.** Octopus tariff and Nord Pool area-price configurations must reject/ignore no secret field; docs must state that they do not show the user's tariff agreement, consumption, bill, taxes, or network charges.
+2. **Public-data integrations accept no account credential.** Octopus tariff configurations must reject secret fields; docs must state that they do not show the user's tariff agreement, consumption, bill, taxes, or network charges.
 3. **Account scope is explicit.** Never silently select `accounts[0]`, `devices[0]`, or the first site. Persist provider tenant/account/site/device identifiers and validate that they still belong together on every reconfigure.
-4. **Entity identity is immutable.** Display name, address, currency, and mutable labels cannot form identity. Airthings serial, Sense monitor/appliance ID, SolarEdge site/equipment ID, Kaiterra UDID, WeatherXM station ID, Octopus product+tariff+direction, and Nord Pool area+currency are the minimum provider keys.
+4. **Entity identity is immutable.** Display name, address, currency, and mutable labels cannot form identity. Airthings serial, Sense monitor/appliance ID, SolarEdge site/equipment ID, Kaiterra UDID, WeatherXM station ID, and Octopus product+tariff+direction are the minimum provider keys.
 5. **Source time and fetch time are separate.** Every observation/rate carries parsed timezone-aware `source_observed_at` or interval `[valid_from, valid_to)`, plus `fetched_at`. Naive, future, reversed, overlapping, and implausibly old timestamps are rejected or explicitly stale.
 6. **Last good data is never relabeled fresh.** Cloud failure preserves values only with `available=false`/`stale=true`, last-success time, age, and redacted error class. Unofficial Sense fallback caches must carry per-slice freshness.
-7. **Units and signs are canonical.** Raw units are validated against a provider mapping; conversions are explicit. Import/export and charge/discharge signs are tested. Market MWh→kWh conversion is exactly `/1000`; Octopus prices explicitly indicate pence and VAT inclusion.
+7. **Units and signs are canonical.** Raw units are validated against a provider mapping; conversions are explicit. Import/export and charge/discharge signs are tested. Octopus prices explicitly indicate pence and VAT inclusion.
 8. **Statistics semantics are explicit.** Instantaneous power is measurement data; day/month energy is a resetting period aggregate; lifetime energy is a monotonic total unless reset/correction is detected. Do not feed period snapshots into long-term sums as if they were monotonic counters.
 9. **Pagination is complete or bounded by proof.** Follow provider cursors/pages with hard page/record limits, or assert that a time/ID filter mathematically bounds the response. Store checkpoint + provider identity for any backfill and make replay idempotent.
 10. **Rate limits are shared and durable enough for the provider contract.** Honor provider-specific reset/retry headers, cap and jitter retries, avoid retry storms after restart, and budget discovery/config validation together with runtime polls.
@@ -172,20 +158,19 @@ These should become executable contract tests shared by the portfolio.
 
 ### P0 — release blockers
 
-1. **Nord Pool terms and endpoint decision:** obtain written approval for use/redistribution of `dataportal-api`, or move to the official authenticated Market Data API with licensed credentials. Label data as wholesale area price, never retail tariff.
-2. **WeatherXM contract decision:** migrate to documented WeatherXM Pro API and API-key lifecycle, or explicitly ship as unsupported/unofficial with owner approval. Remove username/password mobile-account login from a production release until its contract is documented.
-3. **Secret boundary:** convert Airthings/Kaiterra/WeatherXM secrets to secret types; prevent registry/config/discovery/raw/error/log propagation; add canary redaction tests for every endpoint. Remove Octopus/Nord Pool generic API-key fields.
-4. **Explicit selection and stable identity:** add Airthings account selection, WeatherXM station selection, SolarEdge site selection/multi-site policy, duplicate prevention, and immutable identity migration tests. Never pick the first result.
-5. **Make advertised polling true:** implement provider-owned poll/session/error lifecycles for Kaiterra and WeatherXM or stop advertising them as cloud-polling integrations. Add shutdown, retry/backoff, stale, and recovery behavior.
-6. **Real-service qualification:** add opt-in secret-gated canaries for all five account integrations and live public-feed smoke tests for Octopus/Nord Pool. Record date, endpoint contract/version, anonymized provider fixture hash, and pass/fail artifact; never require these in fork PR CI.
+1. **WeatherXM contract decision:** migrate to documented WeatherXM Pro API and API-key lifecycle, or explicitly ship as unsupported/unofficial with owner approval. Remove username/password mobile-account login from a production release until its contract is documented.
+2. **Secret boundary:** convert Airthings/Kaiterra/WeatherXM secrets to secret types; prevent registry/config/discovery/raw/error/log propagation; add canary redaction tests for every endpoint. Remove the Octopus generic API-key field.
+3. **Explicit selection and stable identity:** add Airthings account selection, WeatherXM station selection, SolarEdge site selection/multi-site policy, duplicate prevention, and immutable identity migration tests. Never pick the first result.
+4. **Make advertised polling true:** implement provider-owned poll/session/error lifecycles for Kaiterra and WeatherXM or stop advertising them as cloud-polling integrations. Add shutdown, retry/backoff, stale, and recovery behavior.
+5. **Real-service qualification:** add opt-in secret-gated canaries for all five account integrations and a live public-feed smoke test for Octopus. Record date, endpoint contract/version, anonymized provider fixture hash, and pass/fail artifact; never require these in fork PR CI.
 
 ### P1 — production reliability and truthful data
 
 1. Implement durable reauth/repair/reconfigure paths for Airthings, Sense, SolarEdge, Kaiterra, and WeatherXM; preserve entity identity while rotating credentials.
-2. Add provider-specific quota budgets: Airthings `X-RateLimit-*`, SolarEdge V1/V2 quotas, bounded exponential backoff with jitter, and publication-aware Nord Pool tomorrow fetches.
+2. Add provider-specific quota budgets: Airthings `X-RateLimit-*`, SolarEdge V1/V2 quotas, and bounded exponential backoff with jitter.
 3. Carry source interval/timestamp, fetch time, last success, stale age and source update time through state and telemetry. Retain last good values during outage with explicit staleness.
 4. Implement/verify pagination: Airthings sensors, Sense timeline if retained, WeatherXM device lists, and Octopus response `next`; cap loops and test duplicate/out-of-order pages.
-5. Define statistics contracts. Add SolarEdge historical import/checkpoints/correction handling if historical energy is a goal; otherwise call values snapshots. Model Sense daily reset timezone and Octopus/Nord Pool price validity intervals.
+5. Define statistics contracts. Add SolarEdge historical import/checkpoints/correction handling if historical energy is a goal; otherwise call values snapshots. Model Sense daily reset timezone and Octopus price validity intervals.
 6. Replace raw-payload caches with typed allowlisted models. Make Sense timeline/appliance activity, Kaiterra motion, and all location/address fields opt-in and retention-bounded.
 7. Add diagnostics schemas and snapshot tests proving redaction of secrets, tenant/device IDs, names, energy/occupancy/location values, raw URLs, and upstream exception bodies.
 
@@ -199,12 +184,12 @@ These should become executable contract tests shared by the portfolio.
 
 ## Validation performed and limits
 
-* Inspected all production Python sources, manifests, package locks/dependencies, provider-specific tests, generic runtime routes, release scripts, and repository workflow references for the seven packages at the audited commit.
+* Inspected all production Python sources, manifests, package locks/dependencies, provider-specific tests, generic runtime routes, release scripts, and repository workflow references for the six packages at the audited commit.
 * Compared against immutable Home Assistant 2026.11.0 sources at commit `74cf5a49c63ed8d4d87717844bf14f79c28c9cea`; dynamic provider docs were read as of the stated cutoff.
-* Offline syntax validation passed: `ast.parse` accepted all 193 Python files and `json.loads` accepted all 80 JSON files under the seven packages. These checks do not establish imports/dependency compatibility, API compatibility, quota behavior, data correctness, privacy compliance, or a successful release.
-* Test execution was attempted with `pdm run pytest -q` for all seven packages. The environment lacked the required Python 3.12 interpreter/runtime TestKit installation and PDM reused its own Python 3.13 environment; collection stopped with `ModuleNotFoundError: piphi_runtime_testkit_python`. No test-pass claim is made.
+* Offline syntax validation passed for the packages in the original audit. These checks do not establish imports/dependency compatibility, API compatibility, quota behavior, data correctness, privacy compliance, or a successful release.
+* Test execution was attempted with `pdm run pytest -q` for all packages in the original audit. The environment lacked the required Python 3.12 interpreter/runtime TestKit installation and PDM reused its own Python 3.13 environment; collection stopped with `ModuleNotFoundError: piphi_runtime_testkit_python`. No test-pass claim is made.
 * No credentials were available or used. No live provider call, cloud-outage simulation, rate-limit experiment, historical backfill, container build/push, image signature check, or real-account acceptance test was performed.
-* Public documentation and source cannot prove private provider SLAs, account edge cases, commercial redistribution rights, or production operation. In particular, Nord Pool legal approval and WeatherXM endpoint support require owner/provider confirmation rather than technical inference.
+* Public documentation and source cannot prove private provider SLAs, account edge cases, or production operation. In particular, WeatherXM endpoint support requires owner/provider confirmation rather than technical inference.
 
 ## Primary-source index
 
@@ -214,5 +199,4 @@ These should become executable contract tests shared by the portfolio.
 * Kaiterra: [HA 2026.11.0 integration and owning-library declaration](https://github.com/home-assistant/core/tree/74cf5a49c63ed8d4d87717844bf14f79c28c9cea/homeassistant/components/kaiterra).
 * WeatherXM: [provider docs](https://docs.weatherxm.com/weatherxm-pro), [provider-owned Pro MCP client](https://github.com/WeatherXM/weatherxm-pro-mcp).
 * Octopus Energy: [REST endpoint guide](https://developer.octopus.energy/rest/guides/endpoints), [API/auth/pagination basics](https://developer.octopus.energy/rest/guides/api-basics).
-* Nord Pool: [15-minute MTU notice](https://developers.nordpoolgroup.com/reference/15-minute-mtu), [official APIs](https://www.nordpoolgroup.com/en/trading/api), [day-ahead data product](https://www.nordpoolgroup.com/en/services/power-market-data-services/day-ahead-market-data), [2026 fee schedule](https://www.nordpoolgroup.com/4a7b5e/globalassets/trading-and-services/nord-pool-fee-schedule-2026-market-data---data-services.pdf), [HA 2026.11.0 Nord Pool source](https://github.com/home-assistant/core/tree/74cf5a49c63ed8d4d87717844bf14f79c28c9cea/homeassistant/components/nordpool).
 * Quality baseline: [Home Assistant IQS rules](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules) and [checklist](https://developers.home-assistant.io/docs/core/integration-quality-scale/checklist).
