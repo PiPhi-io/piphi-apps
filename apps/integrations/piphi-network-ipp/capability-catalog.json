@@ -1,0 +1,86 @@
+{
+  "catalog_version": "2.0",
+  "integration_id": "piphi-network-ipp",
+  "reviewed_at": "2026-11-29",
+  "sources": {
+    "ha_core_ipp": "https://github.com/home-assistant/core/tree/caed1d35c8939e89e5a4431cb4e0efb5429eefca/homeassistant/components/ipp",
+    "ha_core_tests": "https://github.com/home-assistant/core/tree/caed1d35c8939e89e5a4431cb4e0efb5429eefca/tests/components/ipp",
+    "aioipp": "https://github.com/brianegge/aioipp/tree/21aadac45b494c978578c6c26cc80e97823aa719",
+    "ipp_everywhere_11": "https://ftp.pwg.org/pub/pwg/candidates/cs-ippeve11-20200515-5100.14.pdf",
+    "ipp_20_fourth_edition": "https://ftp.pwg.org/pub/pwg/standards/std-ippbase23-20241108-5100.12.pdf"
+  },
+  "entries": [
+    {
+      "id": "printer-monitoring",
+      "status": "implemented",
+      "kind": "state",
+      "scope": ["Get-Printer-Attributes", "printer UUID identity", "state", "state reasons", "marker levels", "marker colors", "marker types", "page and impression counters", "availability", "freshness"],
+      "capabilities": ["available", "stale", "printer_state", "printer_state_reasons", "markers", "pages_completed", "impressions_completed", "media_sheets_completed", "monochrome_impressions_completed", "color_impressions_completed", "last_success_at", "last_attempt_at", "freshness_seconds"],
+      "source_refs": ["ha_core_ipp", "ha_core_tests", "aioipp", "ipp_everywhere_11"],
+      "permissions": ["local network access", "optional printer Basic authentication"],
+      "transport": ["ipp", "ipps with certificate verification"],
+      "reason": "Bounded v1 provides read-only printer health and consumable monitoring."
+    },
+    {
+      "id": "manual-refresh",
+      "status": "implemented",
+      "kind": "action",
+      "scope": ["one Get-Printer-Attributes request against one configured UUID"],
+      "capabilities": ["refresh"],
+      "source_refs": ["aioipp", "ipp_20_fourth_edition"],
+      "permissions": ["local network access"],
+      "safety": {"mutating": false, "fanout": false, "idempotent": true, "timeout_ms": 30000},
+      "reason": "Refresh is read-only and target-confined."
+    },
+    {
+      "id": "lan-discovery",
+      "status": "implemented",
+      "kind": "discovery",
+      "scope": ["_ipp._tcp.local.", "_ipps._tcp.local.", "manual URI"],
+      "capabilities": [],
+      "source_refs": ["ha_core_ipp", "ipp_everywhere_11"],
+      "permissions": ["multicast DNS", "local network access"],
+      "reason": "Matches IPP Everywhere and the maintained ecosystem discovery surface."
+    },
+    {
+      "id": "extended-printer-status",
+      "status": "planned",
+      "kind": "state",
+      "scope": ["input/output trays", "queued job count", "accepting-jobs", "media-ready", "printer alerts", "icons", "rated speed"],
+      "capabilities": [],
+      "source_refs": ["aioipp", "ipp_everywhere_11"],
+      "permissions": ["local network access"],
+      "reason": "The maintained client parses these fields, but v1 intentionally freezes a smaller cross-printer contract."
+    },
+    {
+      "id": "mutating-and-administrative-operations",
+      "status": "excluded",
+      "kind": "action",
+      "scope": ["print submission", "job creation", "job query", "job cancellation", "printer administration", "printer configuration", "firmware changes"],
+      "capabilities": [],
+      "source_refs": ["ipp_20_fourth_edition"],
+      "permissions": [],
+      "reason": "Explicitly outside the read-only v1 security boundary."
+    },
+    {
+      "id": "multifunction-services",
+      "status": "excluded",
+      "kind": "service",
+      "scope": ["scanning", "fax", "FaxOut", "3D printing"],
+      "capabilities": [],
+      "source_refs": ["ipp_20_fourth_edition"],
+      "permissions": [],
+      "reason": "These are separate services and are not printer monitoring."
+    },
+    {
+      "id": "insecure-ipps-fallback",
+      "status": "excluded",
+      "kind": "transport",
+      "scope": ["certificate bypass", "automatic downgrade from ipps to ipp", "public or link-local SSRF targets"],
+      "capabilities": [],
+      "source_refs": ["ipp_everywhere_11"],
+      "permissions": [],
+      "reason": "Configured IPPS is fail-closed; it never downgrades or disables verification."
+    }
+  ]
+}

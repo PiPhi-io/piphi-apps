@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "$schema": "../../../contracts/piphi-app.schema.json",
+  "slug": "piphi-network-ipp",
+  "source": {"scaffolded_from": "@piphi-network/cli@0.6.0"},
+  "languages": ["python"],
+  "toolchains": {"python": "3.14"},
+  "ci": {
+    "enforcement": "full",
+    "commands": ["pdm install --check -G dev", "pdm run pytest"],
+    "build_container": true
+  },
+  "packages": [
+    {
+      "id": "piphi-network-ipp",
+      "type": "integration",
+      "version": "0.1.0",
+      "manifest": "manifest.json",
+      "release": {"tag": "apps/{package_id}/v{version}", "commands": []},
+      "artifact": {
+        "kind": "oci",
+        "context": ".",
+        "dockerfile": "Dockerfile",
+        "platforms": ["linux/amd64", "linux/arm64"]
+      },
+      "publishing": {
+        "mode": "piphi_managed",
+        "environment": "release-ghcr-io",
+        "primary": {"registry": "ghcr.io", "repository": "piphi-io/piphi-network-ipp"},
+        "mirrors": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "office-printer",
+  "config_id": "office-printer",
+  "container_id": "replace-at-runtime",
+  "uri": "ipps://printer.local:631/ipp/print",
+  "alias": "Office printer",
+  "poll_interval_seconds": 60,
+  "request_timeout_seconds": 8,
+  "stale_after_seconds": 180
+}
