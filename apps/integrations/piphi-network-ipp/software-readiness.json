@@ -48,7 +48,7 @@
     "Deterministic fixtures and exact-image smoke evidence do not replace a physical printer qualification matrix."
   ],
   "qualification": {
-    "software": "deterministic-fixture-qualified",
+    "software": "deterministic-fixture-and-exact-artifact-qualified",
     "physical_live": "unverified",
     "claim": "This score does not establish physical or live-printer qualification."
   }
