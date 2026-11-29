@@ -37,8 +37,8 @@ Non-health endpoints fail closed unless Core provides `PIPHI_INTEGRATION_INTERNA
 The manifest requires a read-only, all-capabilities-dropped container and persistent `/var/lib/piphi/met-no` state:
 
 ```bash
-docker build -t piphi-network-met-no:0.1.0 .
-pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.0 --version 0.1.0 --revision "$(git rev-parse HEAD)"
+docker build -t piphi-network-met-no:0.1.1 .
+pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.1 --version 0.1.1 --revision "$(git rev-parse HEAD)"
 ```
 
 Scaffold and upstream reference provenance is recorded in `docs/provenance.md`.

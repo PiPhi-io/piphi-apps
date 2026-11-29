@@ -1,6 +1,6 @@
 [project]
 name = "piphi-network-met-no"
-version = "0.1.0"
+version = "0.1.1"
 description = "MET Norway Locationforecast cloud-polling integration for PiPhi."
 requires-python = ">=3.11"
 dependencies = [
