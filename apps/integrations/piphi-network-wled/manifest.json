@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-wled",
   "name": "WLED",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local control and monitoring for WLED 0.14+ lights and their existing segments.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -18,7 +18,7 @@
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-wled:0.1.0",
+  "image": "ghcr.io/piphi-io/piphi-network-wled:0.1.1",
   "platforms": [
     "linux"
   ],
@@ -26,7 +26,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-wled:0.1.0",
+        "image": "ghcr.io/piphi-io/piphi-network-wled:0.1.1",
         "ports": [
           {
             "container": 8090

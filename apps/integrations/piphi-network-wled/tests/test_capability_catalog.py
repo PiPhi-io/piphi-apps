@@ -26,8 +26,8 @@ def test_exact_release_contract_and_governance() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     app = json.loads((ROOT / "piphi-app.json").read_text())
     package = app["packages"][0]
-    assert manifest["version"] == package["version"] == "0.1.0"
-    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-wled:0.1.0"
+    assert manifest["version"] == package["version"] == "0.1.1"
+    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-wled:0.1.1"
     assert manifest["runtime"]["linux"]["container"]["image"] == manifest["image"]
     assert package["artifact"]["platforms"] == ["linux/amd64", "linux/arm64"]
     governance = manifest["marketplace"]["governance"]

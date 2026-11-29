@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 MAX_CONFIGS = 32
 MAX_CATALOG_ITEMS = 512
 MAX_NAME_LENGTH = 128
+COMMAND_TIMEOUT_SECONDS = 10.0
+POSTCONDITION_ATTEMPTS = 3
 
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID, integration_name=INTEGRATION_NAME, version=INTEGRATION_VERSION
@@ -77,17 +79,31 @@ def _catalog_name(items: dict[int, Any], item_id: Any) -> str | None:
     return str(item.name)[:MAX_NAME_LENGTH] if item is not None else None
 
 
+def _normalized_byte(value: Any) -> int | None:
+    return value if type(value) is int and 0 <= value <= 255 else None
+
+
+def _normalized_color(value: Any) -> tuple[list[int] | None, int | None]:
+    if not isinstance(value, (list, tuple)) or len(value) not in (3, 4):
+        return None, None
+    channels = [_normalized_byte(item) for item in value]
+    if any(item is None for item in channels):
+        return None, None
+    normalized = cast(list[int], channels)
+    return normalized[:3], normalized[3] if len(normalized) == 4 else None
+
+
 def _segment_metrics(device: Device, segment_id: int) -> dict[str, Any]:
     segment = device.state.segments[segment_id]
-    primary = list(segment.color.primary) if segment.color else None
+    rgb, white = _normalized_color(segment.color.primary if segment.color else None)
     return {
         "connected": True,
         "stale": False,
         "power": bool(segment.on),
-        "brightness": int(segment.brightness),
-        "rgb_color": primary[:3] if primary else None,
-        "white_channel": primary[3] if primary and len(primary) == 4 else None,
-        "color_temperature": int(segment.cct),
+        "brightness": _normalized_byte(segment.brightness),
+        "rgb_color": rgb,
+        "white_channel": white,
+        "color_temperature": _normalized_byte(segment.cct),
         "effect": _catalog_name(device.effects, segment.effect_id),
         "palette": _catalog_name(device.palettes, segment.palette_id),
         "effect_speed": int(segment.speed) if isinstance(segment.speed, int) else None,
@@ -100,7 +116,7 @@ def _master_metrics(device: Device) -> dict[str, Any]:
         "connected": True,
         "stale": False,
         "power": bool(device.state.on),
-        "brightness": int(device.state.brightness),
+        "brightness": _normalized_byte(device.state.brightness),
         "preset": _catalog_name(device.presets, device.state.preset_id),
     }
 
@@ -301,6 +317,7 @@ async def refresh_entry(entry: dict[str, Any], *, source: str = "poll") -> dict[
             device = await entry["client"].update()
             was_unavailable = entry.get("status") == "unavailable"
             _publish(entry, device, observed_at=time.monotonic(), source=source)
+            _ensure_websocket_task(entry)
             if was_unavailable:
                 append_runtime_event("wled.recovered", entry)
             return deepcopy(entry["last_good"])
@@ -350,14 +367,26 @@ async def _websocket_loop(entry: dict[str, Any]) -> None:
         finally:
             await entry["client"].disconnect()
             entry["ws_active"] = False
+        if registry.get(str(entry["config_id"])) is entry:
+            await refresh_entry(entry, source="websocket_reconcile")
         await asyncio.sleep(backoff)
         backoff = min(backoff * 2, 60)
 
 
+def _ensure_websocket_task(entry: dict[str, Any]) -> None:
+    device: Device | None = entry.get("device")
+    current = entry.get("ws_task")
+    if (
+        device is not None
+        and device.info.websocket is not None
+        and (not isinstance(current, asyncio.Task) or current.done())
+    ):
+        entry["ws_task"] = asyncio.create_task(_websocket_loop(entry), name=f"wled-ws-{entry['config_id']}")
+
+
 def _start_tasks(entry: dict[str, Any]) -> None:
     entry["poll_task"] = asyncio.create_task(_poll_loop(entry), name=f"wled-poll-{entry['config_id']}")
-    if entry["device"].info.websocket is not None:
-        entry["ws_task"] = asyncio.create_task(_websocket_loop(entry), name=f"wled-ws-{entry['config_id']}")
+    _ensure_websocket_task(entry)
 
 
 async def _stop_tasks(entry: dict[str, Any]) -> None:
@@ -418,20 +447,28 @@ async def apply_config(
                 config_id, deepcopy(entry.get("last_good") or {}), device_id=entry["device_id"]
             )
         if existing is not None:
-            await _stop_tasks(existing)
-        registry.set(config_id, entry)
+            async with existing["command_lock"]:
+                existing["retired"] = True
+                await _stop_tasks(existing)
+                registry.set(config_id, entry)
+        else:
+            registry.set(config_id, entry)
         await _persist()
-        if device is not None:
-            _start_tasks(entry)
+        _start_tasks(entry)
         append_runtime_event("runtime.config.restored" if restored else "runtime.config.applied", entry)
 
 
 async def remove_config(config_id: str) -> bool:
     async with config_lock:
-        entry = registry.remove(config_id)
+        entry = registry.get(config_id)
         if entry is None:
             return False
-        await _stop_tasks(entry)
+        async with entry["command_lock"]:
+            if registry.get(config_id) is not entry:
+                return False
+            entry["retired"] = True
+            registry.remove(config_id)
+            await _stop_tasks(entry)
         await _persist()
         append_runtime_event("runtime.config.removed", entry)
         return True
@@ -460,22 +497,68 @@ def _resolve_catalog(items: dict[int, Any], value: Any, name: str) -> int:
     raise ValueError(f"Unknown {name}; select an item advertised by this device")
 
 
+def _postcondition_matches(entry: dict[str, Any], segment_id: int | None, expected: tuple[str, Any]) -> bool:
+    device: Device | None = entry.get("device")
+    if device is None:
+        return False
+    name, value = expected
+    if segment_id is None:
+        master_observations: dict[str, Any] = {
+            "power": bool(device.state.on),
+            "brightness": _normalized_byte(device.state.brightness),
+            "preset": device.state.preset_id,
+        }
+        return bool(master_observations.get(name) == value)
+    segment = device.state.segments.get(segment_id)
+    if segment is None:
+        return False
+    rgb, white = _normalized_color(segment.color.primary if segment.color else None)
+    observations: dict[str, Any] = {
+        "power": bool(segment.on),
+        "brightness": _normalized_byte(segment.brightness),
+        "rgb": rgb,
+        "rgbw": [*rgb, white] if rgb is not None and white is not None else None,
+        "cct": _normalized_byte(segment.cct),
+        "effect": int(segment.effect_id),
+        "palette": int(segment.palette_id),
+        "speed": _normalized_byte(segment.speed),
+        "intensity": _normalized_byte(segment.intensity),
+    }
+    return bool(observations.get(name) == value)
+
+
+async def _reconcile_postcondition(
+    entry: dict[str, Any], segment_id: int | None, expected: tuple[str, Any], *, source: str
+) -> tuple[dict[str, Any], bool]:
+    result: dict[str, Any] = {}
+    for _attempt in range(POSTCONDITION_ATTEMPTS):
+        result = await refresh_entry(entry, source=source)
+        if _postcondition_matches(entry, segment_id, expected):
+            return result, True
+        await asyncio.sleep(0)
+    return result, False
+
+
 async def execute_command(
     entry: dict[str, Any], entity_id: str, command: str, params: dict[str, Any]
 ) -> dict[str, Any]:
-    device: Device | None = entry.get("device")
-    if device is None:
-        raise RuntimeError("WLED state is unavailable")
-    advertised = next((item for item in entities_for_entry(entry) if item["id"] == entity_id), None)
-    if advertised is None or command not in {item["id"] for item in advertised["available_commands"]}:
-        raise ValueError("Command is not available for this WLED entity")
     signature = json.dumps([entity_id, command, params], sort_keys=True, separators=(",", ":"))
     async with entry["command_lock"]:
+        if entry.get("retired") or registry.get(str(entry["config_id"])) is not entry:
+            raise RuntimeError("WLED configuration changed before the command could run")
+        device: Device | None = entry.get("device")
+        if device is None:
+            raise RuntimeError("WLED state is unavailable")
+        advertised = next((item for item in entities_for_entry(entry) if item["id"] == entity_id), None)
+        if advertised is None or command not in {item["id"] for item in advertised["available_commands"]}:
+            raise ValueError("Command is not available for this WLED entity")
         previous = entry.get("last_command")
         if previous and previous[0] == signature and time.monotonic() - previous[1] < 0.25:
             return deepcopy(previous[2])
         segment_id = advertised.get("attributes", {}).get("segment_id")
         client: SafeWLEDClient = entry["client"]
+        expected: tuple[str, Any] | None = None
+        write: Any = None
         if command == "refresh":
             result = await refresh_entry(entry, source="command")
         else:
@@ -483,10 +566,12 @@ async def execute_command(
                 on = params.get("on")
                 if type(on) is not bool:
                     raise ValueError("on must be a boolean")
-                await (client.master(on=on) if segment_id is None else client.segment(segment_id, on=on))
+                expected = ("power", on)
+                write = client.master(on=on) if segment_id is None else client.segment(segment_id, on=on)
             elif command == "set_brightness":
                 brightness = _bounded_byte(params.get("brightness"), "brightness")
-                await (
+                expected = ("brightness", brightness)
+                write = (
                     client.master(brightness=brightness, on=True)
                     if segment_id is None
                     else client.segment(segment_id, brightness=brightness, on=True)
@@ -499,7 +584,9 @@ async def execute_command(
                 if "cct" in params:
                     if LightCapability.COLOR_TEMPERATURE not in light:
                         raise ValueError("Segment does not support color temperature")
-                    await client.segment(segment_id, cct=_bounded_byte(params["cct"], "cct"), on=True)
+                    cct = _bounded_byte(params["cct"], "cct")
+                    expected = ("cct", cct)
+                    write = client.segment(segment_id, cct=cct, on=True)
                 else:
                     color = params.get("rgbw", params.get("rgb"))
                     if not isinstance(color, list) or len(color) not in (3, 4):
@@ -509,30 +596,52 @@ async def execute_command(
                         raise ValueError("Segment does not support RGB")
                     if len(channels) == 4 and LightCapability.WHITE_CHANNEL not in light:
                         raise ValueError("Segment does not support RGBW")
-                    await client.segment(segment_id, color_primary=channels, on=True)
+                    expected = ("rgb" if len(channels) == 3 else "rgbw", list(channels))
+                    write = client.segment(segment_id, color_primary=channels, on=True)
             elif command == "set_effect":
                 effect = _resolve_catalog(device.effects, params.get("effect"), "effect")
-                await client.segment(int(segment_id), effect=effect, on=True)
+                expected = ("effect", effect)
+                write = client.segment(int(segment_id), effect=effect, on=True)
             elif command == "set_palette":
                 palette = _resolve_catalog(device.palettes, params.get("palette"), "palette")
-                await client.segment(int(segment_id), palette=palette)
+                expected = ("palette", palette)
+                write = client.segment(int(segment_id), palette=palette)
             elif command == "set_effect_speed":
-                await client.segment(int(segment_id), speed=_bounded_byte(params.get("speed"), "speed"))
+                speed = _bounded_byte(params.get("speed"), "speed")
+                expected = ("speed", speed)
+                write = client.segment(int(segment_id), speed=speed)
             elif command == "set_effect_intensity":
-                await client.segment(
-                    int(segment_id), intensity=_bounded_byte(params.get("intensity"), "intensity")
-                )
+                intensity = _bounded_byte(params.get("intensity"), "intensity")
+                expected = ("intensity", intensity)
+                write = client.segment(int(segment_id), intensity=intensity)
             elif command == "activate_preset":
                 preset = _resolve_catalog(device.presets, params.get("preset"), "preset")
-                await client.preset(preset)
+                expected = ("preset", preset)
+                write = client.preset(preset)
             else:
                 raise ValueError("Unsupported WLED command")
-            result = await refresh_entry(entry, source="read_after_write")
+            try:
+                await asyncio.wait_for(write, timeout=COMMAND_TIMEOUT_SECONDS)
+            except (WLEDError, OSError, TimeoutError) as error:
+                result, confirmed = await _reconcile_postcondition(
+                    entry, segment_id, cast(tuple[str, Any], expected), source="ambiguous_write_reconcile"
+                )
+                if not confirmed:
+                    raise RuntimeError("WLED command outcome is ambiguous after reconciliation") from error
+                outcome = "confirmed_after_ambiguous_write"
+            else:
+                result, confirmed = await _reconcile_postcondition(
+                    entry, segment_id, cast(tuple[str, Any], expected), source="read_after_write"
+                )
+                if not confirmed:
+                    raise RuntimeError("WLED command postcondition was not observed")
+                outcome = "confirmed"
         response = {
             "command": command,
             "entity_id": entity_id,
             "config_id": entry["config_id"],
             "state": result,
+            "outcome": "read" if command == "refresh" else outcome,
         }
         entry["last_command"] = (signature, time.monotonic(), deepcopy(response))
         return response

@@ -16,6 +16,28 @@ def load_device(name: str = "rgb") -> Device:
     return Device.from_dict(data)
 
 
+def load_device_family(architecture: str, *, variant: str = "rgb") -> Device:
+    """Build deterministic ESP8266/ESP32 variants from captured official API shapes."""
+    data = json.loads((FIXTURES / f"{variant}.json").read_text())
+    data["presets"] = json.loads((FIXTURES / "presets.json").read_text())
+    info = data["info"]
+    info["arch"] = architecture
+    info["release"] = architecture.upper()
+    if architecture == "esp8266":
+        info["mac"] = "8266aabbccdd"
+        info["name"] = f"WLED ESP8266 {variant.upper()}"
+        info["ws"] = -1
+        info["leds"]["maxseg"] = 16
+    elif architecture == "esp32":
+        info["mac"] = "32aabbccddee"
+        info["name"] = f"WLED ESP32 {variant.upper()}"
+        info["ws"] = 1
+        info["leds"]["maxseg"] = 32
+    else:
+        raise ValueError(f"unsupported fixture architecture: {architecture}")
+    return Device.from_dict(data)
+
+
 class FakeClient:
     devices: ClassVar[dict[str, Device]] = {}
     errors: ClassVar[dict[str, Exception]] = {}
@@ -61,6 +83,8 @@ class FakeClient:
         ):
             if source in kwargs:
                 setattr(segment, target, kwargs[source])
+        if "color_primary" in kwargs and segment.color is not None:
+            segment.color.primary = tuple(kwargs["color_primary"])
 
     async def preset(self, preset: int | str) -> None:
         self.calls.append(("preset", {"preset": preset}))
@@ -73,6 +97,7 @@ def fake_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
     FakeClient.devices = {}
     FakeClient.errors = {}
+    state.registry.recent_events.clear()
     monkeypatch.setattr(state, "client_factory", FakeClient)
     monkeypatch.setenv("PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "state.json"))
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
