@@ -504,3 +504,120 @@ async def test_state_refresh_bounds_concurrent_provider_requests(
     finally:
         state.telemetry.core_base_url = original_url
         mock_core.shutdown()
+
+
+@pytest.mark.anyio
+async def test_inflight_refresh_cannot_resurrect_removed_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [NOW]
+    started = asyncio.Event()
+    release = asyncio.Event()
+    blocked = False
+    monkeypatch.setattr(state, "UTC_NOW", lambda: clock[0])
+
+    async def fetch(**_kwargs):
+        nonlocal blocked
+        if blocked:
+            started.set()
+            await release.wait()
+        return successful_result(clock[0])
+
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    await state.apply_config(DeviceConfig(id="home", latitude=59.9139, longitude=10.7522, elevation_m=23))
+    entry = state.registry.get("home")
+    clock[0] += timedelta(hours=3)
+    blocked = True
+    refresh = asyncio.create_task(state.refresh_entry(entry))
+    await started.wait()
+    assert await state.remove_config("home") is True
+    release.set()
+    assert await refresh == {}
+    assert state.registry.get("home") is None
+    assert json.loads(Path(os.environ["PIPHI_MET_NO_STATE_PATH"]).read_text())["entries"] == {}
+
+
+@pytest.mark.anyio
+async def test_inflight_refresh_cannot_overwrite_reconfigured_location(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [NOW]
+    started = asyncio.Event()
+    release = asyncio.Event()
+    block_old_refresh = False
+    monkeypatch.setattr(state, "UTC_NOW", lambda: clock[0])
+
+    async def fetch(**kwargs):
+        if block_old_refresh and kwargs["latitude"] == 59.9139:
+            started.set()
+            await release.wait()
+        return successful_result(clock[0])
+
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    await state.apply_config(DeviceConfig(id="home", latitude=59.9139, longitude=10.7522, elevation_m=23))
+    old_entry = state.registry.get("home")
+    clock[0] += timedelta(hours=3)
+    block_old_refresh = True
+    refresh = asyncio.create_task(state.refresh_entry(old_entry))
+    await started.wait()
+    await state.apply_config(DeviceConfig(id="home", latitude=60.3913, longitude=5.3221, elevation_m=12))
+    replacement = state.registry.get("home")
+    release.set()
+    await refresh
+    assert state.registry.get("home") is replacement
+    assert replacement["location_id"] == location_id(60.3913, 5.3221, 12)
+    persisted = json.loads(Path(os.environ["PIPHI_MET_NO_STATE_PATH"]).read_text())
+    assert persisted["entries"]["home"]["config"]["latitude"] == 60.3913
+
+
+@pytest.mark.anyio
+async def test_unexpected_refresh_failure_isolated_and_marked_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [NOW]
+    setup = True
+    monkeypatch.setattr(state, "UTC_NOW", lambda: clock[0])
+    monkeypatch.setattr(state, "retry_deadline", lambda _headers, now, _failures: now + timedelta(hours=3))
+
+    async def fetch(**kwargs):
+        if not setup and kwargs["latitude"] == 59.9139:
+            raise RuntimeError("unexpected provider defect")
+        return successful_result(clock[0])
+
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    await state.apply_config(DeviceConfig(id="bad", latitude=59.9139, longitude=10.7522, elevation_m=23))
+    await state.apply_config(DeviceConfig(id="good", latitude=60.3913, longitude=5.3221, elevation_m=12))
+    setup = False
+    clock[0] += timedelta(hours=3)
+    await state.poll_forecasts_once()
+
+    bad = state._state_for("bad")
+    good = state._state_for("good")
+    assert bad["connected"] is False
+    assert bad["data_stale"] is True
+    assert bad["stale_reason"] == "unexpected_refresh_error"
+    assert good["connected"] is True
+    assert good["data_stale"] is False
+
+
+@pytest.mark.anyio
+async def test_background_task_failure_is_consumed_and_shutdown_cancels_tasks(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def fail() -> None:
+        raise RuntimeError("telemetry defect")
+
+    failed = asyncio.create_task(fail())
+    state._background_tasks.add(failed)
+    failed.add_done_callback(state._finish_background_task)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert failed not in state._background_tasks
+    assert "met_no_background_task_failed" in caplog.text
+
+    pending = asyncio.create_task(asyncio.Event().wait())
+    state._background_tasks.add(pending)
+    pending.add_done_callback(state._finish_background_task)
+    await state.cancel_background_tasks()
+    assert pending.cancelled()
+    assert not state._background_tasks

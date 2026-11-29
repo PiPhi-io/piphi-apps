@@ -8,7 +8,7 @@ from piphi_runtime_kit_python import runtime_lifespan
 
 import asyncio
 
-from .state import poll_forecasts, restore_persisted_state, runtime
+from .state import cancel_background_tasks, poll_forecasts, restore_persisted_state, runtime
 
 
 async def startup_sync(_runtime, _client) -> None:
@@ -26,3 +26,4 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         finally:
             poller.cancel()
             await asyncio.gather(poller, return_exceptions=True)
+            await cancel_background_tasks()

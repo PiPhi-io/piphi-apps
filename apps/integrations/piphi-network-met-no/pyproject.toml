@@ -14,10 +14,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8.0.0",
-  "pytest-asyncio>=0.24.0",
-  "hypothesis>=6.130.0",
-  "piphi-runtime-testkit-python>=0.2.0,<1.0.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "hypothesis>=6.130.0",
+    "piphi-runtime-testkit-python>=0.2.0,<1.0.0",
+    "pytest-cov>=6.0.0",
 ]
 
 
@@ -38,3 +39,4 @@ packages = ["src/piphi_network_met_no"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+addopts = "--cov=piphi_network_met_no --cov-report=term-missing --cov-fail-under=85"

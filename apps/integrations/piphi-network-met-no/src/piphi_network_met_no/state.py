@@ -101,7 +101,25 @@ def _schedule_telemetry(entry: dict[str, Any], state: dict[str, Any]) -> None:
     if len(_background_tasks) >= MAX_BACKGROUND_TASKS:
         task.cancel(); return
     _background_tasks.add(task)
-    task.add_done_callback(lambda done: _background_tasks.discard(done))
+    task.add_done_callback(_finish_background_task)
+
+
+def _finish_background_task(task: asyncio.Task[Any]) -> None:
+    _background_tasks.discard(task)
+    if task.cancelled():
+        return
+    try:
+        task.result()
+    except Exception:
+        logger.exception("met_no_background_task_failed")
+
+
+async def cancel_background_tasks() -> None:
+    tasks = list(_background_tasks)
+    for task in tasks:
+        task.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _fetch_state(config: DeviceConfig, cached: dict[str, Any] | None, now: datetime) -> tuple[dict[str, Any], dict[str, Any], str]:
@@ -146,31 +164,71 @@ async def refresh_entry(entry: dict[str, Any], *, force_due: bool = False) -> di
     try:
         state, cache, next_fetch_at = await _fetch_state(config, entry.get("cache"), now)
     except (ProviderError, ValueError) as exc:
-        entry["failures"] = min(int(entry.get("failures", 0)) + 1, 7)
-        headers = getattr(exc, "headers", {})
-        deadline = retry_deadline(headers, now, entry["failures"])
-        entry["next_fetch_at"] = deadline.isoformat()
-        previous = _state_for(entry["config_id"])
-        state = {**previous, "connected": False, "data_stale": True, "last_fetch_attempt_at": now.isoformat(), "stale_reason": getattr(exc, "kind", "normalization_failed"), "provider_status": getattr(exc, "status", None)}
+        async with _config_lock:
+            if registry.get(entry["config_id"]) is not entry:
+                return _state_for(entry["config_id"])
+            entry["failures"] = min(int(entry.get("failures", 0)) + 1, 7)
+            headers = getattr(exc, "headers", {})
+            deadline = retry_deadline(headers, now, entry["failures"])
+            entry["next_fetch_at"] = deadline.isoformat()
+            previous = _state_for(entry["config_id"])
+            state = {**previous, "connected": False, "data_stale": True, "last_fetch_attempt_at": now.isoformat(), "stale_reason": getattr(exc, "kind", "normalization_failed"), "provider_status": getattr(exc, "status", None)}
+            registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
+            _persist()
+            return state
+    async with _config_lock:
+        if registry.get(entry["config_id"]) is not entry:
+            return _state_for(entry["config_id"])
+        recovered = bool(_state_for(entry["config_id"]).get("data_stale"))
+        entry.update(cache=cache, next_fetch_at=next_fetch_at, failures=0)
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
-        _persist()
-        return state
-    recovered = bool(_state_for(entry["config_id"]).get("data_stale"))
-    entry.update(cache=cache, next_fetch_at=next_fetch_at, failures=0)
-    registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
-    _persist(); _schedule_telemetry(entry, state)
+        _persist(); _schedule_telemetry(entry, state)
     if recovered:
         append_runtime_event("weather.forecast.recovered", entry, {"source_updated_at": state.get("source_updated_at")})
     return state
 
 
+async def _refresh_entry_isolated(entry: dict[str, Any]) -> None:
+    try:
+        await refresh_entry(entry)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("met_no_refresh_failed config_id=%s", entry.get("config_id"))
+        async with _config_lock:
+            if registry.get(entry.get("config_id")) is not entry:
+                return
+            now = UTC_NOW()
+            previous = _state_for(entry["config_id"])
+            state = {**previous, "connected": False, "data_stale": True, "last_fetch_attempt_at": now.isoformat(), "stale_reason": "unexpected_refresh_error"}
+            entry["next_fetch_at"] = retry_deadline({}, now, int(entry.get("failures", 0)) + 1).isoformat()
+            entry["failures"] = min(int(entry.get("failures", 0)) + 1, 7)
+            registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
+            _persist()
+
+
+async def poll_forecasts_once() -> None:
+    now = UTC_NOW()
+    due: list[dict[str, Any]] = []
+    for entry in list(registry.entries.values()):
+        try:
+            if datetime.fromisoformat(entry.get("next_fetch_at") or now.isoformat()) <= now:
+                due.append(entry)
+        except (TypeError, ValueError):
+            await _refresh_entry_isolated(entry)
+    for offset in range(0, len(due), MAX_CONCURRENT_REFRESHES):
+        await asyncio.gather(*(_refresh_entry_isolated(entry) for entry in due[offset:offset + MAX_CONCURRENT_REFRESHES]))
+
+
 async def poll_forecasts() -> None:
     while True:
         await asyncio.sleep(30 + random.uniform(0, 30))
-        now = UTC_NOW()
-        due = [entry for entry in list(registry.entries.values()) if datetime.fromisoformat(entry.get("next_fetch_at") or now.isoformat()) <= now]
-        for offset in range(0, len(due), MAX_CONCURRENT_REFRESHES):
-            await asyncio.gather(*(refresh_entry(entry) for entry in due[offset:offset + MAX_CONCURRENT_REFRESHES]))
+        try:
+            await poll_forecasts_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("met_no_poll_iteration_failed")
 
 
 async def remove_config(config_id: str) -> bool:
