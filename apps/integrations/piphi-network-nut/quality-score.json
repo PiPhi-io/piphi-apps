@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "rubric": "PiPhi shared six-category package-local rubric",
+  "rubric_source": "../../../docs/cloud-monitoring-account-quality-comparison.md#scoring-method",
+  "rubric_revision": "06de1a754d2e48b8f70e4929db62cca09ca9c06d",
+  "adaptation": "The shared API/auth and identity/tenancy categories are applied to the local NUT protocol, STARTTLS/read credentials, server identity, and multi-UPS lifecycle.",
+  "reviewed_at": "2026-11-29",
+  "score": 95,
+  "maximum": 100,
+  "marketplace_quality_tier": "unrated",
+  "qualification_status": "unverified",
+  "physical_qualification_claim": false,
+  "categories": {
+    "api_protocol_and_auth": {
+      "rating": 4.8,
+      "maximum": 5,
+      "evidence": ["src/piphi_network_nut/protocol.py", "src/piphi_network_nut/runtime_auth.py", "tests/test_protocol.py", "tests/test_security.py"]
+    },
+    "identity_tenancy_and_lifecycle": {
+      "rating": 4.8,
+      "maximum": 5,
+      "evidence": ["src/piphi_network_nut/normalization.py", "src/piphi_network_nut/service.py", "tests/test_service.py"]
+    },
+    "polling_and_resilience": {
+      "rating": 4.8,
+      "maximum": 5,
+      "evidence": ["src/piphi_network_nut/service.py", "src/piphi_network_nut/persistence.py", "tests/test_service.py"]
+    },
+    "data_semantics": {
+      "rating": 4.7,
+      "maximum": 5,
+      "evidence": ["src/piphi_network_nut/normalization.py", "tests/fixtures/upsd", "tests/test_driver_fixtures.py", "tests/test_normalization.py"]
+    },
+    "privacy_diagnostics_and_safety": {
+      "rating": 5.0,
+      "maximum": 5,
+      "evidence": ["src/piphi_network_nut/security.py", "src/piphi_network_nut/routes/commands.py", "tests/test_conformance.py", "tests/test_security.py"]
+    },
+    "verification_and_delivery": {
+      "rating": 4.4,
+      "maximum": 5,
+      "evidence": ["piphi-app.json", "scripts/qualify_release_image.py", "tests/test_runtime_testkit.py", "../../../.github/workflows/release-app.yml"]
+    }
+  },
+  "limitations": [
+    "No physical UPS, driver, firmware, USB, serial, or SNMP qualification is claimed.",
+    "Synthetic fixtures prove protocol and runtime behavior, not model compatibility.",
+    "The marketplace listing remains draft with zero rollout, unrated quality, and unverified qualification."
+  ]
+}

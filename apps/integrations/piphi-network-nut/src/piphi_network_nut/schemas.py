@@ -24,8 +24,10 @@ class DeviceConfig(RuntimeConfig):
             raise ValueError("host must be a non-empty DNS name or IP address")
         if bool(self.username) != bool(self.password):
             raise ValueError("username and password must be supplied together")
+        if any(value and any(char in "\r\n\x00" for char in value) for value in (self.username, self.password)):
+            raise ValueError("credentials must not contain protocol control characters")
         if self.username and self.tls_policy != "required":
             raise ValueError("credentials require tls_policy=required")
-        if self.custom_ca_path and self.tls_policy == "disabled":
-            raise ValueError("custom_ca_path requires TLS")
+        if self.custom_ca_path and self.tls_policy != "required":
+            raise ValueError("custom_ca_path requires tls_policy=required")
         return self

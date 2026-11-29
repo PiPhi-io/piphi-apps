@@ -1,0 +1,35 @@
+{
+  "driver": "snmp-ups",
+  "protocol_variant": "modern-lf",
+  "upses": {
+    "rack-a": {
+      "description": "Rack A network UPS",
+      "variables": {
+        "device.mfr": "APC",
+        "device.model": "Network Management Card",
+        "device.serial": "fixture-rack-a",
+        "ups.status": "OL",
+        "battery.charge": "96",
+        "battery.runtime": "2700",
+        "ups.load": "31",
+        "input.voltage": "208",
+        "output.voltage": "208"
+      }
+    },
+    "rack-b": {
+      "description": "Rack B network UPS",
+      "variables": {
+        "device.mfr": "Eaton",
+        "device.model": "Network-M2",
+        "device.serial": "fixture-rack-b",
+        "ups.status": "OL BYPASS ALARM",
+        "ups.alarm": "Maintenance bypass active",
+        "battery.charge": "88",
+        "battery.runtime": "1500",
+        "ups.load": "54",
+        "input.voltage": "230",
+        "output.voltage": "230"
+      }
+    }
+  }
+}

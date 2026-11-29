@@ -29,11 +29,12 @@ def test_catalog_manifest_and_runtime_agree() -> None:
 
 def test_release_contract_is_exact() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
-    assert manifest["version"] == "0.1.1"
-    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-nut:0.1.1"
+    assert manifest["version"] == "0.1.2"
+    assert manifest["image"] == "ghcr.io/piphi-io/piphi-network-nut:0.1.2"
     assert manifest["runtime"]["linux"]["container"]["read_only"] is True
     assert manifest["marketplace"]["quality_tier"] == "unrated"
     assert manifest["marketplace"]["governance"] == {"schema_version": 1, "publication_status": "draft", "rollout_percent": 0, "lifecycle_status": "active", "qualification": {"status": "unverified"}}
+    assert "ENV PIPHI_NUT_STATE_PATH=/data/nut-state.json" in (ROOT / "Dockerfile").read_text()
     dockerfile = (ROOT / "Dockerfile").read_text()
     assert "USER 65532:65532" in dockerfile
     assert "linux/amd64" not in dockerfile

@@ -1,0 +1,22 @@
+{
+  "driver": "apcsmart",
+  "protocol_variant": "legacy-crlf",
+  "starttls_response": "ERR FEATURE-NOT-SUPPORTED",
+  "upses": {
+    "smartups": {
+      "description": "APC Smart-UPS legacy serial",
+      "variables": {
+        "ups.mfr": "APC",
+        "ups.model": "Smart-UPS 1000",
+        "ups.serial": "fixture-apc-001",
+        "ups.status": "OB",
+        "battery.charge": "73",
+        "battery.runtime": "640",
+        "ups.load": "42",
+        "input.voltage": "0",
+        "output.voltage": "118",
+        "input.frequency": "60.0"
+      }
+    }
+  }
+}

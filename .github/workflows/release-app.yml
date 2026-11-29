@@ -159,6 +159,22 @@ jobs:
           else
             echo "behaviors_sha256=not-applicable" >> "$GITHUB_OUTPUT"
           fi
+      - name: Build and qualify Network UPS Tools release candidate
+        if: needs.plan.outputs.package_id == 'piphi-network-nut' && inputs.resume_digest == ''
+        working-directory: ${{ needs.plan.outputs.app_path }}
+        run: |
+          docker build --tag piphi-network-nut:release-candidate \
+            --build-arg RELEASE_VERSION='${{ needs.plan.outputs.version }}' \
+            --build-arg SOURCE_REVISION='${{ github.sha }}' \
+            --build-arg SOURCE_REPOSITORY='https://github.com/PiPhi-io/piphi-apps' \
+            --build-arg MANIFEST_SHA256='${{ steps.contracts.outputs.manifest_sha256 }}' \
+            --build-arg BEHAVIORS_SHA256='${{ steps.contracts.outputs.behaviors_sha256 }}' .
+          python scripts/qualify_release_image.py \
+            --image piphi-network-nut:release-candidate \
+            --version '${{ needs.plan.outputs.version }}' \
+            --revision '${{ github.sha }}' \
+            --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}' \
+            --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
       - name: Build and qualify Bermuda Presence release candidate
         if: needs.plan.outputs.package_id == 'piphi-network-bermuda-presence' && inputs.resume_digest == ''
         working-directory: ${{ needs.plan.outputs.app_path }}
@@ -466,6 +482,16 @@ jobs:
         working-directory: ${{ needs.plan.outputs.app_path }}
         run: >-
           pdm run python scripts/qualify_release_image.py
+          --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
+          --version '${{ needs.plan.outputs.version }}'
+          --revision '${{ steps.artifact.outputs.revision }}'
+          --manifest-sha256 '${{ steps.contracts.outputs.manifest_sha256 }}'
+          --behaviors-sha256 '${{ steps.contracts.outputs.behaviors_sha256 }}'
+      - name: Qualify immutable published Network UPS Tools image
+        if: needs.plan.outputs.package_id == 'piphi-network-nut' && inputs.publish
+        working-directory: ${{ needs.plan.outputs.app_path }}
+        run: >-
+          python scripts/qualify_release_image.py
           --image '${{ needs.plan.outputs.image }}@${{ steps.artifact.outputs.digest }}'
           --version '${{ needs.plan.outputs.version }}'
           --revision '${{ steps.artifact.outputs.revision }}'
