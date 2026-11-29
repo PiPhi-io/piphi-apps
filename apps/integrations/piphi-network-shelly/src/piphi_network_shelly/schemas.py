@@ -47,7 +47,11 @@ class DeviceConfig(RuntimeConfig):
         if value is None:
             return None
         path = Path(value)
-        if not path.is_absolute() or not str(path).startswith("/app/certs/"):
+        if (
+            not path.is_absolute()
+            or ".." in path.parts
+            or path.parts[:3] != ("/", "app", "certs")
+        ):
             raise ValueError("custom_ca_path must be an absolute path under /app/certs")
         return str(path)
 

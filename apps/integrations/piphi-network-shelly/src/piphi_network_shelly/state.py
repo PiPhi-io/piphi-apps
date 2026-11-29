@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import math
 import os
 from collections import deque
@@ -35,6 +36,8 @@ from .shelly_client import (
     merge_status,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID,
     integration_name=INTEGRATION_NAME,
@@ -56,6 +59,7 @@ ClientFactory = Callable[[DeviceConfig], ShellyClientProtocol]
 client_factory: ClientFactory = AioShellyClient
 runtime_configs: dict[str, DeviceConfig] = {}
 sessions: dict[str, DeviceSession] = {}
+config_locks: dict[str, asyncio.Lock] = {}
 MAX_NOTIFICATION_QUEUE = 128
 MAX_EVENT_DEDUP = 256
 
@@ -66,6 +70,11 @@ def utc_now() -> str:
 
 def opaque_host(host: str) -> str:
     return hashlib.sha256(host.encode()).hexdigest()[:12]
+
+
+def config_lock(config_id: str) -> asyncio.Lock:
+    """Serialize lifecycle and commands for one stable Core configuration."""
+    return config_locks.setdefault(config_id, asyncio.Lock())
 
 
 def make_entry(config: DeviceConfig, snapshot: ShellySnapshot) -> dict[str, Any]:
@@ -221,6 +230,8 @@ class DeviceSession:
         self.seen_events: deque[str] = deque(maxlen=MAX_EVENT_DEDUP)
         self.reconcile_requested = asyncio.Event()
         self.connected = True
+        self.queue_saturations = 0
+        self.dropped_notifications = 0
 
     @property
     def config_id(self) -> str:
@@ -230,9 +241,11 @@ class DeviceSession:
         try:
             self.queue.put_nowait((method, params))
         except asyncio.QueueFull:
+            self.queue_saturations += 1
             while not self.queue.empty():
                 try:
                     self.queue.get_nowait()
+                    self.dropped_notifications += 1
                 except asyncio.QueueEmpty:
                     break
             self.reconcile_requested.set()
@@ -372,7 +385,14 @@ class DeviceSession:
                 delay = 1.0
             except asyncio.CancelledError:
                 raise
-            except (ShellyClientError, RuntimeError, TimeoutError):
+            # This is the background-task isolation boundary: malformed device
+            # payloads must make this session unavailable, not kill its loop.
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning(
+                    "Shelly session loop failed for config %s: %s",
+                    self.config_id,
+                    type(exc).__name__,
+                )
                 self._mark_unavailable("reconciliation_failed")
                 await self.client.close()
                 await asyncio.sleep(delay)
@@ -380,7 +400,14 @@ class DeviceSession:
                 try:
                     await self.client.connect(self.notify)
                     await self.reconcile()
-                except (ShellyClientError, RuntimeError, TimeoutError):
+                # Reconnect has the same isolation requirement; the next loop
+                # iteration retries with bounded exponential backoff.
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning(
+                        "Shelly session reconnect failed for config %s: %s",
+                        self.config_id,
+                        type(exc).__name__,
+                    )
                     continue
 
     async def close(self) -> None:
@@ -396,6 +423,11 @@ class DeviceSession:
 
 async def apply_config(config: DeviceConfig) -> None:
     config_id = str(config.config_id or config.id)
+    async with config_lock(config_id):
+        await _apply_config_locked(config_id, config)
+
+
+async def _apply_config_locked(config_id: str, config: DeviceConfig) -> None:
     client = client_factory(config)
     holder: dict[str, DeviceSession] = {}
 
@@ -431,14 +463,15 @@ async def apply_config(config: DeviceConfig) -> None:
 
 
 async def remove_config(config_id: str) -> bool:
-    runtime_configs.pop(config_id, None)
-    if session := sessions.pop(config_id, None):
-        await session.close()
-    entry = registry.remove(config_id)
-    if entry is None:
-        return False
-    append_runtime_event("runtime.config.removed", entry, {"model": entry.get("model")})
-    return True
+    async with config_lock(config_id):
+        runtime_configs.pop(config_id, None)
+        if session := sessions.pop(config_id, None):
+            await session.close()
+        entry = registry.remove(config_id)
+        if entry is None:
+            return False
+        append_runtime_event("runtime.config.removed", entry, {"model": entry.get("model")})
+        return True
 
 
 async def shutdown_runtime() -> None:
@@ -453,6 +486,7 @@ async def reset_runtime_state() -> None:
     registry.entries.clear()
     registry.state_snapshots.clear()
     registry.recent_events.clear()
+    config_locks.clear()
 
 
 async def _refresh_all_state() -> None:
@@ -465,44 +499,46 @@ starter.state.provide(_refresh_all_state, source=INTEGRATION_ID)
 
 async def _refresh(request: AutomationActionRequest) -> AutomationActionResult:
     config_id = str(request.config_id or "")
-    session = sessions.get(config_id)
-    if session is None:
-        return AutomationActionResult.failure("Unknown Shelly configuration.", retryable=False)
-    try:
-        snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
-    except (ShellyClientError, RuntimeError, TimeoutError):
-        return AutomationActionResult.failure("Shelly snapshot refresh failed.", retryable=True)
-    return AutomationActionResult.success({"component_count": len(snapshot.status)})
+    async with config_lock(config_id):
+        session = sessions.get(config_id)
+        if session is None:
+            return AutomationActionResult.failure("Unknown Shelly configuration.", retryable=False)
+        try:
+            snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
+        except (ShellyClientError, RuntimeError, TimeoutError):
+            return AutomationActionResult.failure("Shelly snapshot refresh failed.", retryable=True)
+        return AutomationActionResult.success({"component_count": len(snapshot.status)})
 
 
 async def _set_switch(request: AutomationActionRequest) -> AutomationActionResult:
     config_id = str(request.config_id or "")
-    session = sessions.get(config_id)
-    if session is None:
-        return AutomationActionResult.failure("Unknown Shelly configuration.", retryable=False)
-    channel = request.args.get("channel")
-    on = request.args.get("on")
-    if not isinstance(channel, int) or isinstance(channel, bool) or not isinstance(on, bool):
-        return AutomationActionResult.failure("channel must be an integer and on must be boolean.", retryable=False)
-    if channel not in session.config.allowed_switches:
-        return AutomationActionResult.failure("Switch channel is not allowlisted.", retryable=False)
-    key = f"switch:{channel}"
-    if key not in session.snapshot_data.status or "Switch.Set" not in session.snapshot_data.methods:
-        return AutomationActionResult.failure("Switch channel is not supported by this device.", retryable=False)
-    try:
-        await asyncio.wait_for(session.client.set_switch(channel, on), timeout=5)
-        # Read-after-write is mandatory; a timeout is an unknown outcome and is never retried here.
-        snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
-    except (ShellyClientError, RuntimeError, TimeoutError):
-        return AutomationActionResult.failure(
-            "Switch outcome is unknown; state reconciliation failed.",
-            retryable=False,
-            metadata={"delivery_status": "ambiguous"},
-        )
-    observed = snapshot.status.get(key, {}).get("output")
-    if observed is not on:
-        return AutomationActionResult.failure("Switch did not reach the requested state.", retryable=False)
-    return AutomationActionResult.success({"channel": channel, "on": on})
+    async with config_lock(config_id):
+        session = sessions.get(config_id)
+        if session is None:
+            return AutomationActionResult.failure("Unknown Shelly configuration.", retryable=False)
+        channel = request.args.get("channel")
+        on = request.args.get("on")
+        if not isinstance(channel, int) or isinstance(channel, bool) or not isinstance(on, bool):
+            return AutomationActionResult.failure("channel must be an integer and on must be boolean.", retryable=False)
+        if channel not in session.config.allowed_switches:
+            return AutomationActionResult.failure("Switch channel is not allowlisted.", retryable=False)
+        key = f"switch:{channel}"
+        if key not in session.snapshot_data.status or "Switch.Set" not in session.snapshot_data.methods:
+            return AutomationActionResult.failure("Switch channel is not supported by this device.", retryable=False)
+        try:
+            await asyncio.wait_for(session.client.set_switch(channel, on), timeout=5)
+            # Read-after-write is mandatory; a timeout is an unknown outcome and is never retried here.
+            snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
+        except (ShellyClientError, RuntimeError, TimeoutError):
+            return AutomationActionResult.failure(
+                "Switch outcome is unknown; state reconciliation failed.",
+                retryable=False,
+                metadata={"delivery_status": "ambiguous"},
+            )
+        observed = snapshot.status.get(key, {}).get("output")
+        if observed is not on:
+            return AutomationActionResult.failure("Switch did not reach the requested state.", retryable=False)
+        return AutomationActionResult.success({"channel": channel, "on": on})
 
 
 automations.action("refresh", label="Refresh Shelly snapshot")(_refresh)

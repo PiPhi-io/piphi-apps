@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "deterministic_protocol_fixture_matrix",
+  "physical_qualification": false,
+  "cases": [
+    {
+      "id": "gen2-pro3em-em",
+      "device_info": {"gen": 2, "model": "SPEM-003CEBEU", "ver": "1.6.1", "mac": "020000000001", "auth_en": true},
+      "status": {"em:0": {"a_current": 1.1, "a_voltage": 230.1, "a_act_power": 101.0, "b_current": 2.2, "b_voltage": 231.2, "b_act_power": 202.0, "c_current": 3.3, "c_voltage": 232.3, "c_act_power": 303.0, "total_act_power": 606.0}},
+      "expected_components": ["em"]
+    },
+    {
+      "id": "gen2-proem50-em1",
+      "device_info": {"gen": 2, "model": "SPEM-002CEBEU50", "ver": "1.5.1", "mac": "020000000002", "auth_en": false},
+      "status": {"em1:0": {"act_power": 320.5, "voltage": 229.8, "current": 1.4, "aenergy": {"total": 12034.0}}},
+      "expected_components": ["em1"]
+    },
+    {
+      "id": "gen3-2pm-switch-input",
+      "device_info": {"gen": 3, "model": "S3SW-002P16EU", "ver": "1.6.1", "mac": "030000000001", "auth_en": false},
+      "status": {"switch:0": {"output": true, "apower": 17.2, "voltage": 230.0, "current": 0.08, "aenergy": {"total": 42.0}, "temperature": {"tC": 31.0}}, "input:0": {"state": false}},
+      "expected_components": ["input", "switch"]
+    },
+    {
+      "id": "gen3-pm-mini-pm1",
+      "device_info": {"gen": 3, "model": "S3PM-001PCEU16", "ver": "1.4.4", "mac": "030000000002", "auth_en": true},
+      "status": {"pm1:0": {"apower": 85.4, "voltage": 231.4, "current": 0.37, "aenergy": {"total": 902.0}, "temperature": {"tC": 29.5}}},
+      "expected_components": ["pm1"]
+    },
+    {
+      "id": "gen4-power-strip-switch",
+      "device_info": {"gen": 4, "model": "S4PL-00416EU", "ver": "1.8.99-dev134818", "mac": "040000000001", "auth_en": true},
+      "status": {"switch:0": {"output": false, "apower": 0.0, "voltage": 232.0, "current": 0.0, "aenergy": {"total": 12.5}}, "light:0": {"output": true}, "switch:200": {"output": true}},
+      "expected_components": ["switch"]
+    }
+  ]
+}
