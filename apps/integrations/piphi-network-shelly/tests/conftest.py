@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from piphi_runtime_kit_python import SQLiteAutomationIdempotencyStore
 
 from piphi_network_shelly import state
 from piphi_network_shelly.shelly_client import ShellySnapshot
@@ -69,8 +70,7 @@ class FakeShellyClient:
         self.callback(method, params)
 
 
-@pytest.fixture
-def fake_clients(monkeypatch: pytest.MonkeyPatch):
+def _fake_client_factory(monkeypatch: pytest.MonkeyPatch) -> list[FakeShellyClient]:
     clients: list[FakeShellyClient] = []
 
     def factory(config):
@@ -79,14 +79,30 @@ def fake_clients(monkeypatch: pytest.MonkeyPatch):
         return client
 
     monkeypatch.setattr(state, "client_factory", factory)
+    return clients
+
+
+@pytest.fixture
+def fake_clients(monkeypatch: pytest.MonkeyPatch):
+    clients = _fake_client_factory(monkeypatch)
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
     monkeypatch.setattr(state, "schedule_event_delivery", lambda **_kwargs: None)
     return clients
 
 
+@pytest.fixture
+def fake_clients_with_delivery(monkeypatch: pytest.MonkeyPatch):
+    return _fake_client_factory(monkeypatch)
+
+
 @pytest.fixture(autouse=True)
-async def clean_runtime():
+async def clean_runtime(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     await state.reset_runtime_state()
+    monkeypatch.setattr(
+        state.automations,
+        "idempotency_store",
+        SQLiteAutomationIdempotencyStore(tmp_path / "automation-actions.sqlite3"),
+    )
     object.__setattr__(state.runtime.auth, "container_id", "")
     object.__setattr__(state.runtime.auth, "internal_token", "")
     yield
