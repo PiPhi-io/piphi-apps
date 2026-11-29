@@ -11,6 +11,20 @@ CORE_REQUEST_TIMEOUT_SECONDS = 10.0
 
 
 async def startup_sync(_runtime_context, core_http_client) -> None:
+    try:
+        persisted = runtime_module.config_store.load()
+        for raw_config in persisted.values():
+            await runtime_module.apply_config(runtime_module.AqaraCloudConfig.model_validate(raw_config))
+        if persisted:
+            runtime_module.logger.info(
+                "aqara_startup_restore_complete loaded=%s source=local",
+                len(persisted),
+            )
+    except Exception as exc:
+        runtime_module.logger.warning(
+            "aqara_startup_local_restore_failed error_type=%s",
+            type(exc).__name__,
+        )
     result = await runtime_module.starter.rehydrate_configs(
         client=core_http_client,
         apply_snapshot=runtime_module.apply_runtime_config_snapshot,

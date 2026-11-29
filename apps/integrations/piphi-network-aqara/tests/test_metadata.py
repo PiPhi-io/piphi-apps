@@ -18,26 +18,7 @@ def test_manifest_and_behaviors_align() -> None:
     assert manifest["id"] == "aqara-open-api"
     assert manifest["api"]["endpoints"]["config_sync"] == "/configs/sync"
     assert behavior_capabilities == manifest_capabilities
-    assert {
-        "refresh",
-        "turn_on",
-        "turn_off",
-        "open",
-        "close",
-        "set_position",
-        "set_brightness",
-        "set_color_temperature",
-        "set_hue",
-        "set_saturation",
-        "set_temperature",
-        "set_fan_speed",
-        "set_hvac_mode",
-        "set_fan_mode",
-        "set_swing_mode",
-        "set_airflow_direction",
-        "stop_cover",
-        "run_scene",
-    } == behavior_actions
+    assert {"refresh"} == behavior_actions
     behavior_triggers = {
         item["runtime"]["event"]
         for item in behaviors["devices"][0]["triggers"]

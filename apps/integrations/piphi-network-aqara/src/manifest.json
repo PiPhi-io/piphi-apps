@@ -2,7 +2,7 @@
   "manifest_version": "1.0",
   "id": "aqara-open-api",
   "name": "Aqara (Open API)",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Cloud integration for Aqara accounts using the Aqara Open API.",
   "maintainer": {
     "name": "PiPhi Network",
@@ -93,7 +93,16 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/aqara-open-api:0.1.4",
+        "image": "ghcr.io/piphi-io/aqara-open-api:0.2.0",
+        "read_only": true,
+        "privileged": false,
+        "cap_drop": ["ALL"],
+        "volumes": [
+          {
+            "container": "/var/lib/piphi/aqara",
+            "mode": "rw"
+          }
+        ],
         "ports": [
           {
             "container": 3671,
@@ -101,7 +110,9 @@
           }
         ],
         "environment": {
-          "LOG_LEVEL": "info"
+          "LOG_LEVEL": "info",
+          "PIPHI_AQARA_CONFIG_STORE": "/var/lib/piphi/aqara/configs.json",
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/var/lib/piphi/aqara/automation-actions.sqlite3"
         },
         "restart_policy": {
           "name": "unless-stopped",
@@ -223,6 +234,8 @@
   },
   "identity": {
     "fields": [
+      "region",
+      "open_id",
       "did"
     ]
   },
@@ -703,24 +716,7 @@
     "refresh": {
       "label": "Refresh",
       "description": "Fetch the latest Aqara device resource values right now."
-    },
-    "turn_on": {"label": "Turn on", "description": "Turn on a negotiated writable Aqara resource."},
-    "turn_off": {"label": "Turn off", "description": "Turn off a negotiated writable Aqara resource."},
-    "open": {"label": "Open", "description": "Open a negotiated writable Aqara cover."},
-    "close": {"label": "Close", "description": "Close a negotiated writable Aqara cover."},
-    "set_position": {"label": "Set position", "description": "Set a negotiated Aqara cover position within its advertised bounds."},
-    "set_brightness": {"label": "Set brightness", "description": "Set a negotiated Aqara light brightness within its advertised bounds."},
-    "set_color_temperature": {"label": "Set color temperature", "description": "Set a negotiated Aqara color-temperature resource within its advertised bounds."},
-    "set_hue": {"label": "Set hue", "description": "Set a negotiated Aqara light hue from 0 through 360 degrees."},
-    "set_saturation": {"label": "Set saturation", "description": "Set a negotiated Aqara light saturation from 0 through 100 percent."},
-    "set_temperature": {"label": "Set temperature", "description": "Set a negotiated Aqara thermostat setpoint within its advertised bounds."},
-    "set_fan_speed": {"label": "Set fan speed", "description": "Set a negotiated Aqara fan speed from 0 through 100 percent."},
-    "set_hvac_mode": {"label": "Set HVAC mode", "description": "Set a vendor-advertised Aqara heating or cooling mode."},
-    "set_fan_mode": {"label": "Set fan mode", "description": "Set a vendor-advertised Aqara fan mode."},
-    "set_swing_mode": {"label": "Set swing mode", "description": "Set a vendor-advertised Aqara swing mode."},
-    "set_airflow_direction": {"label": "Set airflow direction", "description": "Set a vendor-advertised Aqara airflow direction."},
-    "stop_cover": {"label": "Stop cover", "description": "Stop a cover only when Aqara resource metadata advertises a stop, pause, or hold enum value."},
-    "run_scene": {"label": "Run scene", "description": "Run a scene selected from the vendor-discovered scenes associated with this Aqara device."}
+    }
   },
   "security": {
     "contract_version": "1",

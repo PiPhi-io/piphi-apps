@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "standard": "Home Assistant Integration Quality Scale",
+  "standard_url": "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/",
+  "reviewed_at": "2026-11-28",
+  "target_tier": "bronze",
+  "certification_claim": false,
+  "qualification": "PiPhi evidence mapping only; not Home Assistant certification or a marketplace tier promotion",
+  "comparator": "Home Assistant config-flow, entity, coordinator, diagnostics, and IQS testing philosophy adapted to Aqara's official supported cloud API",
+  "rules": {
+    "action-setup": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_hardening.py"]},
+    "appropriate-polling": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_runtime_flow.py"]},
+    "brands": {"status": "exempt", "comment": "PiPhi is not Home Assistant Core; publisher, support, compatibility, and official Aqara source links are package metadata."},
+    "common-modules": {"status": "done", "evidence": ["src/piphi_network_aqara/cloud/client.py", "src/piphi_network_aqara/oauth.py", "src/piphi_network_aqara/security.py"]},
+    "config-flow": {"status": "done", "evidence": ["src/piphi_network_aqara/oauth.py", "src/piphi_network_aqara/app.py", "tests/test_hardening.py"]},
+    "config-flow-test-coverage": {"status": "done", "evidence": ["tests/test_hardening.py", "tests/test_app.py"]},
+    "dependency-transparency": {"status": "done", "evidence": ["pyproject.toml", "pdm.lock", "piphi-app.json"]},
+    "docs-actions": {"status": "done", "evidence": ["README.md"]},
+    "docs-conditions": {"status": "done", "evidence": ["README.md", "src/behaviors.json"]},
+    "docs-high-level-description": {"status": "done", "evidence": ["README.md"]},
+    "docs-installation-instructions": {"status": "done", "evidence": ["README.md"]},
+    "docs-removal-instructions": {"status": "done", "evidence": ["README.md"]},
+    "docs-triggers": {"status": "done", "evidence": ["README.md", "src/behaviors.json"]},
+    "entity-event-setup": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_runtime_flow.py"]},
+    "entity-unique-id": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_hardening.py"]},
+    "has-entity-name": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_app.py"]},
+    "runtime-data": {"status": "done", "evidence": ["src/piphi_network_aqara/persistence.py", "src/piphi_network_aqara/runtime.py"]},
+    "test-before-configure": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_hardening.py"]},
+    "test-before-setup": {"status": "done", "evidence": ["src/piphi_network_aqara/oauth.py", "src/piphi_network_aqara/runtime.py", "tests/test_hardening.py"]},
+    "unique-config-entry": {"status": "done", "evidence": ["src/piphi_network_aqara/runtime.py", "tests/test_app.py"]}
+  }
+}

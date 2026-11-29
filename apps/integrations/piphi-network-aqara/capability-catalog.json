@@ -21,8 +21,8 @@
       "scope": ["switches", "plugs", "relays", "energy-reporting-loads"],
       "source_refs": ["aqara_traits", "aqara_resources"],
       "state": ["switch_on", "power_w", "energy_kwh", "voltage_v", "current_a", "frequency_hz", "power_factor"],
-      "actions": ["turn_on", "turn_off"],
-      "reason": "Writes are exposed only for resources whose Aqara access metadata marks them writable."
+      "actions": [],
+      "reason": "State is capability-derived; writes are disabled until an authoritative per-model allowlist is reviewed."
     },
     {
       "id": "lighting",
@@ -30,8 +30,8 @@
       "scope": ["on-off", "dimmable", "tunable-white", "color-light"],
       "source_refs": ["aqara_traits", "aqara_resources"],
       "state": ["switch_on", "brightness_percent", "color_temperature", "hue_degrees", "saturation_percent"],
-      "actions": ["turn_on", "turn_off", "set_brightness", "set_color_temperature", "set_hue", "set_saturation"],
-      "reason": "Aqara documents OnOff, CurrentLevel, ColorTemperature, Hue, and Saturation as readable, writable, and reportable traits. Color-temperature writes additionally require device-advertised bounds."
+      "actions": [],
+      "reason": "Readable traits are implemented; generic writable metadata is not treated as a release-safe model authorization."
     },
     {
       "id": "covers",
@@ -39,8 +39,8 @@
       "scope": ["curtains", "shades", "window-openers"],
       "source_refs": ["aqara_traits", "aqara_resources"],
       "state": ["cover_position", "cover_movement_state"],
-      "actions": ["open", "close", "set_position", "stop_cover"],
-      "reason": "Position writes are bounded to the writable resource range. Stop is exposed only when resource enum metadata explicitly advertises stop, pause, or hold."
+      "actions": [],
+      "reason": "Cover observation is implemented; movement controls await an authoritative model/resource allowlist."
     },
     {
       "id": "thermostats",
@@ -48,8 +48,8 @@
       "scope": ["thermostats", "radiator-thermostats"],
       "source_refs": ["aqara_traits", "aqara_resources"],
       "state": ["temperature_c", "target_temperature_c", "humidity_percent", "battery_percent", "hvac_mode", "fan_mode", "swing_mode", "airflow_direction"],
-      "actions": ["set_temperature", "set_hvac_mode", "set_fan_mode", "set_swing_mode", "set_airflow_direction"],
-      "reason": "SetTemperature requires explicit resource bounds. Modes and airflow controls are exposed only from writable trait definitions with unambiguous supportedValues metadata."
+      "actions": [],
+      "reason": "Thermostat observation is implemented; consequential climate controls are disabled pending an authoritative model allowlist."
     },
     {
       "id": "fans-and-air-purifiers",
@@ -57,8 +57,8 @@
       "scope": ["fans", "air-purifiers"],
       "source_refs": ["aqara_traits", "aqara_resources"],
       "state": ["switch_on", "fan_speed_percent", "filter_life_percent", "pm25_ugm3", "fan_mode", "swing_mode", "airflow_direction"],
-      "actions": ["turn_on", "turn_off", "set_fan_speed", "set_fan_mode", "set_swing_mode", "set_airflow_direction"],
-      "reason": "FanSpeed is bounded as a percentage. Enum controls require writable trait definitions with unambiguous supportedValues metadata."
+      "actions": [],
+      "reason": "Fan and purifier observation is implemented; inferred controls are disabled."
     },
     {
       "id": "locks-and-access-observation",
@@ -102,8 +102,8 @@
       "scope": ["buttons", "rotary-controls", "cubes", "vibration-sensors", "device-associated-scenes"],
       "source_refs": ["aqara_traits", "aqara_scenes"],
       "state": [],
-      "actions": ["run_scene"],
-      "reason": "Button, rotation, cube, and vibration events are subscribed only from reportable model traits and decoded only through vendor-advertised enum values. Scene execution accepts only opaque selectors mapped to scene IDs returned by Aqara for the configured device."
+      "actions": [],
+      "reason": "Button, rotation, cube, and vibration events are decoded from vendor-advertised values. Scene execution is consequential and disabled pending explicit allowlist governance."
     },
     {
       "id": "dynamic-endpoint-gating",
@@ -113,6 +113,15 @@
       "state": [],
       "actions": [],
       "reason": "When enabled by model metadata, EndpointArrayDynamic filters state and controls to currently available endpoints; malformed non-empty endpoint lists and commands that remain ambiguous across multiple endpoints fail closed."
+    },
+    {
+      "id": "consequential-controls",
+      "status": "excluded",
+      "scope": ["switches", "lighting", "covers", "thermostats", "fans", "scenes"],
+      "source_refs": ["aqara_traits", "aqara_resources", "aqara_scenes"],
+      "state": [],
+      "actions": ["turn_on", "turn_off", "open", "close", "set_position", "set_brightness", "set_color_temperature", "set_hue", "set_saturation", "set_temperature", "set_fan_speed", "set_hvac_mode", "set_fan_mode", "set_swing_mode", "set_airflow_direction", "stop_cover", "run_scene"],
+      "reason": "Aqara's generic metadata does not provide the reviewed per-model/resource allowlist required for consequential PiPhi controls; no generic or inferred write is shipped."
     },
     {
       "id": "enum-and-complex-traits",

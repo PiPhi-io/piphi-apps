@@ -5,6 +5,7 @@ import hashlib
 import logging
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -34,6 +35,8 @@ DEFAULT_API_DOMAINS = {
 DEFAULT_HTTP_TIMEOUT_SECONDS = 20.0
 DEFAULT_RETRY_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY_SECONDS = 1.0
+MAX_RETRY_DELAY_SECONDS = 30.0
+MAX_PAGINATION_PAGES = 100
 
 
 class AqaraCloudError(RuntimeError):
@@ -61,6 +64,10 @@ class AqaraCloudClient:
         retry_delay_seconds: float = DEFAULT_RETRY_DELAY_SECONDS,
         http_client: httpx.AsyncClient | None = None,
         test_api_base_url: str | None = None,
+        nonce_factory: Callable[[int], str] = secrets.token_hex,
+        wall_clock: Callable[[], float] = time.time,
+        sleeper: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        max_pagination_pages: int = MAX_PAGINATION_PAGES,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.retry_attempts = max(int(retry_attempts), 1)
@@ -68,6 +75,10 @@ class AqaraCloudClient:
         self._http_client = http_client
         self._owns_http_client = http_client is None
         self._test_api_base_url = str(test_api_base_url or "").strip().rstrip("/") or None
+        self._nonce_factory = nonce_factory
+        self._wall_clock = wall_clock
+        self._sleeper = sleeper
+        self.max_pagination_pages = max(1, int(max_pagination_pages))
         if self._test_api_base_url and http_client is None:
             raise ValueError("test_api_base_url requires an injected test HTTP client.")
         self._resource_cache: dict[str, list[AqaraResourceInfo]] = {}
@@ -102,8 +113,8 @@ class AqaraCloudClient:
         *,
         access_token: str | None,
     ) -> dict[str, str]:
-        nonce = secrets.token_hex(8)
-        request_time = str(int(time.time() * 1000))
+        nonce = self._nonce_factory(8)
+        request_time = str(int(self._wall_clock() * 1000))
         parts: list[tuple[str, str]] = []
         if access_token:
             parts.append(("Accesstoken", access_token))
@@ -132,25 +143,26 @@ class AqaraCloudClient:
     ) -> dict[str, Any]:
         client = await self._client()
         url = f"{self._base_url(credentials)}/v3.0/open/api"
-        headers = self._signed_headers(
-            credentials,
-            access_token=credentials.access_token if include_access_token else None,
-        )
         last_error: Exception | None = None
         for attempt in range(1, self.retry_attempts + 1):
+            headers = self._signed_headers(
+                credentials,
+                access_token=credentials.access_token if include_access_token else None,
+            )
             try:
                 response = await client.post(url, headers=headers, json=payload)
                 if response.status_code == 429:
                     if attempt >= self.retry_attempts:
                         raise AqaraCloudRateLimitError("Aqara cloud API rate limit exceeded.")
-                    delay = self.retry_delay_seconds * attempt
-                    await asyncio.sleep(delay)
+                    retry_after = _coerce_number(response.headers.get("Retry-After"))
+                    delay = min(float(retry_after or self.retry_delay_seconds * attempt), MAX_RETRY_DELAY_SECONDS)
+                    await self._sleeper(max(delay, 0.0))
                     continue
                 if response.status_code >= 500:
                     if attempt >= self.retry_attempts:
                         break
-                    delay = self.retry_delay_seconds * attempt
-                    await asyncio.sleep(delay)
+                    delay = min(self.retry_delay_seconds * attempt, MAX_RETRY_DELAY_SECONDS)
+                    await self._sleeper(delay)
                     continue
                 if response.status_code in {401, 403}:
                     raise AqaraCloudAuthError(
@@ -187,8 +199,8 @@ class AqaraCloudClient:
                 last_error = exc
                 if attempt >= self.retry_attempts:
                     break
-                delay = self.retry_delay_seconds * attempt
-                await asyncio.sleep(delay)
+                delay = min(self.retry_delay_seconds * attempt, MAX_RETRY_DELAY_SECONDS)
+                await self._sleeper(delay)
         if last_error is not None:
             raise AqaraCloudRequestError(
                 f"Aqara cloud request failed: {type(last_error).__name__}: {last_error}"
@@ -268,8 +280,9 @@ class AqaraCloudClient:
         page_size: int = 100,
     ) -> list[AqaraCloudDevice]:
         devices: list[AqaraCloudDevice] = []
+        seen_dids: set[str] = set()
         page_num = 1
-        while True:
+        while page_num <= self.max_pagination_pages:
             result = await self._request_intent(
                 credentials,
                 intent="query.device.info",
@@ -287,8 +300,9 @@ class AqaraCloudClient:
                 if not isinstance(item, dict):
                     continue
                 did = str(item.get("did") or "").strip()
-                if not did:
+                if not did or did in seen_dids:
                     continue
+                seen_dids.add(did)
                 devices.append(
                     AqaraCloudDevice(
                         did=did,
@@ -311,6 +325,10 @@ class AqaraCloudClient:
             elif len(raw_devices) < page_size:
                 break
             page_num += 1
+        else:
+            raise AqaraCloudRequestError(
+                f"Aqara device pagination exceeded the {self.max_pagination_pages}-page safety bound."
+            )
         logger.info(
             "Aqara devices listed region=%s discovered=%s",
             credentials.region,
