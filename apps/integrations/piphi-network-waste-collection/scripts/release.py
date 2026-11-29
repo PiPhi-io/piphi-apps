@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -293,6 +292,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as exc:
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"release.py failed: {exc}", file=sys.stderr)
         raise SystemExit(1)

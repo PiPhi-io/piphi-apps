@@ -8,7 +8,6 @@ import pytest
 
 from piphi_network_waste_collection.main import app
 
-
 ROOT = Path(__file__).parents[1]
 CATALOG = json.loads((ROOT / "capability-catalog.json").read_text())
 MANIFEST = json.loads((ROOT / "manifest.json").read_text())
@@ -117,7 +116,12 @@ async def test_config_apply_emits_the_implemented_behavior_event() -> None:
         try:
             response = await client.post(
                 "/config",
-                json={"id": config_id, "host": "127.0.0.1", "alias": "Coverage Test"},
+                json={
+                    "id": config_id,
+                    "alias": "Coverage Test",
+                    "schedule_timezone": "UTC",
+                    "streams": [{"id": "refuse", "waste_type": "Refuse", "dates": ["2099-01-01"]}],
+                },
             )
             assert response.status_code == 200
             events = (await client.get("/events")).json()["events"]
@@ -131,7 +135,7 @@ async def test_config_apply_emits_the_implemented_behavior_event() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("command", ["set_power", "identify", "send_arbitrary_command"])
+@pytest.mark.parametrize("command", ["sync_provider", "import_calendar", "scrape_municipality", "fetch_arbitrary_url"])
 async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

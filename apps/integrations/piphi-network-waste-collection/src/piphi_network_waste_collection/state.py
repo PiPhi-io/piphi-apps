@@ -3,6 +3,10 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
@@ -16,7 +20,8 @@ from piphi_runtime_kit_python import (
 )
 
 from .contract import CAPABILITIES, COMMANDS
-from .manual_schedule import resolve_manual_pickup
+from .manual_schedule import StreamSnapshot, evaluate_schedule
+from .persistence import ScheduleStore
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -34,19 +39,44 @@ automations = AutomationRegistry(
         os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3")
     )
 )
-
 capabilities = CAPABILITIES
 commands = COMMANDS
+
+_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+_store_override: ScheduleStore | None = None
+_refresh_limit = asyncio.Semaphore(4)
+
+
+def set_clock(clock: Callable[[], datetime]) -> None:
+    global _clock
+    _clock = clock
+
+
+def set_store(store: ScheduleStore | None) -> None:
+    global _store_override
+    _store_override = store
+
+
+def schedule_store() -> ScheduleStore:
+    if _store_override is not None:
+        return _store_override
+    return ScheduleStore(
+        Path(os.getenv("PIPHI_SCHEDULE_DB_PATH", "./data/manual-schedules.sqlite3"))
+    )
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
     identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
     return {
         **identity,
-        "host": config.host,
+        "host": "manual-schedule",
         "alias": config.alias,
-        "config": config.model_dump(exclude={"api_key"}),
+        "config": config.model_dump(mode="json"),
     }
+
+
+def stream_device_id(entry: dict[str, Any], stream_id: str) -> str:
+    return f"{entry['config_id']}:{stream_id}"
 
 
 def append_runtime_event(
@@ -72,45 +102,67 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
     return entry
 
 
-async def apply_config(config: DeviceConfig) -> None:
+def _snapshot_metrics(snapshots: list[StreamSnapshot]) -> dict[str, Any]:
+    upcoming = [item for item in snapshots if item.next_collection_date is not None]
+    earliest = min(upcoming, key=lambda item: (item.next_collection_date or "", item.stream_id)) if upcoming else None
+    metrics: dict[str, Any] = {
+        "connected": True,
+        "source_status": "manual",
+        "schedule_stale": not upcoming,
+        "stream_count": len(snapshots),
+        "streams": [asdict(item) for item in snapshots],
+    }
+    if earliest is not None:
+        metrics.update(
+            {
+                "next_collection_date": earliest.next_collection_date,
+                "next_collection_type": earliest.waste_type,
+                "days_until_collection": earliest.days_until_collection,
+            }
+        )
+    previous = [item for item in snapshots if item.previous_collection_date is not None]
+    if previous:
+        latest = max(previous, key=lambda item: (item.previous_collection_date or "", item.stream_id))
+        metrics.update(
+            {
+                "previous_collection_date": latest.previous_collection_date,
+                "previous_collection_type": latest.waste_type,
+            }
+        )
+    return metrics
+
+
+async def apply_config(
+    config: DeviceConfig,
+    *,
+    persist: bool = True,
+    emit_event: bool = True,
+) -> None:
+    """Validate and persist before replacing a live entry (transactional reconfigure)."""
     entry = make_entry(config)
+    snapshots = evaluate_schedule(config.streams, config.schedule_timezone, now=_clock())
+    metrics = _snapshot_metrics(snapshots)
+    if persist:
+        store = schedule_store()
+        store.migrate()
+        store.save(entry["config_id"], config.model_dump(mode="json"), _clock().isoformat())
     registry.set(entry["config_id"], entry)
     registry.update_state(
-        entry["config_id"],
-        {
-            "connected": False,
-            "host": config.host,
-            "alias": config.alias,
-            "config_id": entry["config_id"],
-        },
-        device_id=entry["device_id"],
+        entry["config_id"], metrics, device_id=entry["device_id"]
     )
-    await refresh_entry(entry)
-    append_runtime_event(
-        "runtime.config.applied",
-        entry,
-        {"host": config.host, "alias": config.alias},
-    )
+    entry["next_poll_at"] = time.monotonic() + 900
+    if emit_event:
+        append_runtime_event(
+            "runtime.config.applied",
+            entry,
+            {"stream_count": len(config.streams), "source_status": "manual"},
+        )
 
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     config = DeviceConfig.model_validate(entry["config"])
-    try:
-        pickup = resolve_manual_pickup(
-            config.next_collection_date or "",
-            config.collection_type or "",
-            config.schedule_timezone or "UTC",
-        )
-    except ValueError:
-        state = {"connected": False, "reason": "manual_schedule_unavailable"}
-        registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
-        return state
-    metrics = {
-        "connected": True,
-        "next_collection_date": pickup.collection_date,
-        "next_collection_type": pickup.collection_type,
-        "days_until_collection": pickup.days_until_collection,
-    }
+    snapshots = evaluate_schedule(config.streams, config.schedule_timezone, now=_clock())
+    metrics = _snapshot_metrics(snapshots)
     registry.update_state(entry["config_id"], metrics, device_id=entry["device_id"])
     entry["next_poll_at"] = time.monotonic() + 900
     task = schedule_telemetry_delivery(
@@ -125,34 +177,58 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     )
     if task is not None:
         task.add_done_callback(
-            lambda completed: (
-                completed.exception() if not completed.cancelled() else None
-            )
+            lambda completed: completed.exception() if not completed.cancelled() else None
         )
     return metrics
+
+
+async def _bounded_refresh(entry: dict[str, Any]) -> None:
+    async with _refresh_limit:
+        try:
+            await asyncio.wait_for(refresh_entry(entry), timeout=5)
+        except (TimeoutError, ValueError):
+            registry.update_state(
+                entry["config_id"],
+                {"connected": False, "source_status": "manual", "reason": "schedule_evaluation_failed"},
+                device_id=entry["device_id"],
+            )
 
 
 async def poll_manual_schedules() -> None:
     while True:
         await asyncio.sleep(60)
         now = time.monotonic()
-        for entry in list(registry.entries.values()):
-            if entry.get("next_poll_at", 0) > now:
-                continue
-            entry["next_poll_at"] = now + 900
-            await refresh_entry(entry)
+        due = [
+            entry
+            for entry in list(registry.entries.values())
+            if entry.get("next_poll_at", 0) <= now
+        ]
+        if due:
+            await asyncio.gather(*(_bounded_refresh(entry) for entry in due))
+
+
+async def restore_configs() -> None:
+    store = schedule_store()
+    store.migrate()
+    for payload in store.load_all():
+        await apply_config(DeviceConfig.model_validate(payload), persist=False, emit_event=False)
 
 
 async def remove_config(config_id: str) -> bool:
-    entry = registry.remove(config_id)
+    entry = registry.get(config_id)
     if entry is None:
         return False
-    append_runtime_event(
-        "runtime.config.removed",
-        entry,
-        {"host": entry.get("host"), "alias": entry.get("alias")},
-    )
-    return True
+    store = schedule_store()
+    store.migrate()
+    store.delete(config_id)
+    removed = registry.remove(config_id)
+    if removed is not None:
+        append_runtime_event(
+            "runtime.config.removed",
+            removed,
+            {"source_status": "manual"},
+        )
+    return removed is not None
 
 
 def _register_automation_actions() -> None:
@@ -161,35 +237,24 @@ def _register_automation_actions() -> None:
         async def handler(request, *, _command_name=command_name):
             target = getattr(request, "target", None)
             target = target if isinstance(target, dict) else {}
-            device_id = str(
-                request.device_id or target.get("device_id") or "demo-device"
-            )
-            config_id = str(request.config_id or target.get("config_id") or device_id)
+            config_id = str(request.config_id or target.get("config_id") or "")
+            if not config_id:
+                raise ValueError("A configured schedule target is required")
             entry = registry.get(config_id)
             if entry is None:
                 raise ValueError("Unknown configured collection schedule")
             metrics = await refresh_entry(entry)
-            if not metrics.get("connected"):
-                raise RuntimeError("Collection schedule is unavailable")
             event = append_runtime_event(
                 "runtime.command.received",
                 entry,
-                {
-                    "command": _command_name,
-                    "device_id": device_id,
-                    "entity_id": request.entity_id,
-                    "args": request.args,
-                    "target": target,
-                },
+                {"command": _command_name, "config_id": config_id},
             )
             return {
                 "event": event,
                 "command": _command_name,
-                "device_id": device_id,
+                "device_id": entry["device_id"],
                 "config_id": config_id,
-                "target": target,
-                "params": request.args,
-                "days_until_collection": metrics["days_until_collection"],
+                "schedule_stale": metrics["schedule_stale"],
             }
 
         automations.action(
@@ -199,11 +264,12 @@ def _register_automation_actions() -> None:
 
 
 _register_automation_actions()
+
+
 async def _refresh_all_state() -> None:
-    for entry_id in registry.ids():
-        entry = registry.get(entry_id)
-        if entry is not None:
-            await refresh_entry(entry)
+    await asyncio.gather(
+        *(refresh_entry(entry) for entry in list(registry.entries.values()))
+    )
 
 
 starter.state.provide(_refresh_all_state, source=INTEGRATION_ID)

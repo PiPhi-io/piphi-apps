@@ -224,9 +224,10 @@
     },
     "piphi-network-waste-collection": {
       "kind": "architecture",
-      "name": "Home Assistant ReCollect Waste and HA IQS",
+      "name": "Home Assistant calendar, entity, config-flow, and IQS patterns; no provider equivalence",
       "sources": [
-        "https://github.com/home-assistant/core/tree/dev/homeassistant/components/recollect_waste",
+        "https://developers.home-assistant.io/docs/core/entity/calendar/",
+        "https://developers.home-assistant.io/docs/config_entries_config_flow_handler/",
         "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"
       ]
     },
@@ -363,6 +364,27 @@
       "verified_at": "2026-11-28",
       "verification_note": "Release workflow 46209317063 qualified the exact published digest with deterministic official-SDK fixtures, controlled clocks, injected failures, and networking disabled. The multi-architecture index and platform manifests, OCI labels, SBOM, provenance, GitHub attestation, non-root read-only execution, fail-closed routes, restart restoration, and simulator write postconditions were verified. No live LG account, PAT lifecycle, MQTT entitlement, quota behavior, country eligibility, or physical appliance/model write qualification is claimed; live writes remain disabled and qualification remains unverified."
     },
+    "piphi-network-waste-collection": {
+      "platforms_verified": true,
+      "platform_digests": {
+        "linux/amd64": "sha256:dd3e684d96669e1c3d4a762d1372abf73b903e631c625c1738ff33e5a1b55e9a",
+        "linux/arm64": "sha256:22c22d66a0e4735bdf8858a555f47d003cfd1f6c029625c58cfc2fa568b9c728"
+      },
+      "oci_labels_verified": true,
+      "sbom_verified": true,
+      "provenance_verified": true,
+      "attestations_verified": true,
+      "non_root_verified": true,
+      "source_revision": "75f097f65668fa926a733411e6ac18ca502e227c",
+      "registry_revision": "caae353667098f62631af112ca67cb2da312d5a9",
+      "release_url": "https://github.com/PiPhi-io/piphi-network-waste-collection/releases/tag/v0.2.0",
+      "release_workflow_url": "https://github.com/PiPhi-io/piphi-network-waste-collection/actions/runs/46274181294",
+      "source_pr_url": "https://github.com/PiPhi-io/piphi-network-waste-collection/pull/4",
+      "registry_pr_url": "https://github.com/PiPhi-io/piphi-nework-registry/pull/156",
+      "registry_ci_url": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46274851447",
+      "verified_at": "2026-11-29",
+      "verification_note": "Release workflow 46274181294 qualified the exact published digest with controlled clocks, IANA timezone data, frozen synthetic fixtures with provenance, injected persistence failures, migration/restart tests, Runtime TestKit helpers, and property tests. The multi-architecture index and platform manifests, OCI labels, SBOM, provenance, GitHub and OCI attestations, non-root read-only execution, health, and fail-closed runtime routes were verified. Scope remains provider-independent manual data: no municipality lookup, scraping, automatic provider sync, calendar import, Home Assistant certification, or PiPhi qualification is claimed; governance remains draft, 0% rollout, active, unrated, and qualification unverified."
+    },
     "piphi-network-llm-vision": {
       "platforms_verified": true,
       "sbom_verified": true,
@@ -399,6 +421,7 @@
       "apps/integrations/piphi-network-thinqconnect/QUALIFICATION.md"
     ],
     "piphi-network-tuya": ["docs/cloud-home-account-quality-comparison.md"],
+    "piphi-network-waste-collection": ["apps/integrations/piphi-network-waste-collection/docs/contract.md"],
     "piphi-network-weatherxm": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-zigbee": ["apps/integrations/piphi-network-zigbee/docs/home-assistant-quality-comparison.md"],
     "piphi-network-zwave": ["apps/integrations/piphi-network-zwave/docs/home-assistant-quality-comparison.md"],

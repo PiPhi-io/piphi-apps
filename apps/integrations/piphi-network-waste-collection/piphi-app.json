@@ -23,7 +23,7 @@
     {
       "id": "piphi-network-waste-collection",
       "type": "integration",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "manifest": "manifest.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",
@@ -39,7 +39,7 @@
         ]
       },
       "publishing": {
-        "mode": "piphi_managed",
+        "mode": "external",
         "environment": "release-ghcr-io",
         "primary": {
           "registry": "ghcr.io",

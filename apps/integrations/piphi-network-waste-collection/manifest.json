@@ -3,21 +3,21 @@
   "manifest_version": "1.0",
   "id": "piphi-network-waste-collection",
   "name": "Waste collection",
-  "version": "0.1.0",
-  "description": "Track the next manually configured household waste or recycling collection.",
+  "version": "0.2.0",
+  "description": "Track provider-independent waste schedules entered and maintained by the homeowner.",
   "metadata": {
     "generator": "piphi-network-create",
     "scaffold_version": "0.3.0",
-    "preset": "cloud-polling-api",
-    "domain": "cloud-api",
-    "preset_summary": "Cloud API starter with vendor endpoint and token-oriented configuration."
+    "preset": "sensor-device",
+    "domain": "local-data",
+    "preset_summary": "Local manual calendar data with no provider or network source."
   },
   "maintainer": {
     "name": "PiPhi Network",
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "docker.io/piphinetwork/piphi-network-waste-collection:0.1.0",
+  "image": "ghcr.io/piphi-io/piphi-network-waste-collection:0.2.0",
   "platforms": [
     "linux"
   ],
@@ -25,7 +25,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "docker.io/piphinetwork/piphi-network-waste-collection:0.1.0",
+        "image": "ghcr.io/piphi-io/piphi-network-waste-collection:0.2.0",
         "ports": [
           {
             "container": 4205,
@@ -33,8 +33,13 @@
           }
         ],
         "environment": {
-          "LOG_LEVEL": "info"
+          "LOG_LEVEL": "info",
+          "PIPHI_SCHEDULE_DB_PATH": "/app/data/manual-schedules.sqlite3",
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/app/data/automation-actions.sqlite3"
         },
+        "volumes": [
+          {"source": "piphi-network-waste-collection-data", "target": "/app/data"}
+        ],
         "restart_policy": {
           "name": "unless-stopped",
           "maximum_retry_count": 0
@@ -73,9 +78,8 @@
     "required": true,
     "editable_fields": [
       "alias",
-      "next_collection_date",
-      "collection_type",
-      "schedule_timezone"
+      "schedule_timezone",
+      "streams"
     ],
     "runtime_fields": [
       "id",
@@ -83,50 +87,54 @@
       "container_id",
       "device_id"
     ],
-    "identity_fields": [
-      "collection_type"
-    ]
+    "identity_fields": ["id", "streams[].id"]
   },
   "identity": {
-    "fields": [
-      "collection_type"
-    ]
+    "fields": ["id", "streams[].id"]
   },
   "capabilities": {
     "connected": {
       "kind": "sensor",
       "unit": "bool"
     },
+    "source_status": {"kind": "sensor", "value_kind": "text"},
+    "schedule_stale": {"kind": "sensor", "unit": "bool"},
     "next_collection_date": {"kind": "sensor", "value_kind": "text"},
     "next_collection_type": {"kind": "sensor", "value_kind": "text"},
     "days_until_collection": {"kind": "sensor", "value_kind": "numeric", "unit": "days"},
+    "previous_collection_date": {"kind": "sensor", "value_kind": "text"},
+    "previous_collection_type": {"kind": "sensor", "value_kind": "text"},
     "refresh": {
       "kind": "action"
     }
   },
   "commands": {
     "refresh": {
-      "description": "Refresh the device state.",
+      "description": "Re-evaluate the user-maintained schedule.",
       "timeout_ms": 5000
     }
   },
   "entities": [
     {
-      "id": "demo-device",
-      "name": "Demo Device",
-      "device_id": "demo-device",
-      "entity_type": "sensor",
+      "id": "schedule-stream",
+      "name": "Manual collection stream",
+      "device_id": "schedule-stream",
+      "entity_type": "calendar",
       "capabilities": [
         "connected",
+        "source_status",
+        "schedule_stale",
         "next_collection_date",
         "next_collection_type",
         "days_until_collection",
+        "previous_collection_date",
+        "previous_collection_type",
         "refresh"
       ],
       "available_commands": [
         {
           "id": "refresh",
-          "label": "Refresh",
+          "label": "Re-evaluate schedule",
           "kind": "action"
         }
       ],
@@ -148,7 +156,7 @@
   "marketplace": {
     "metadata_version": 2,
     "display_name": "Waste collection",
-    "summary": "Track the next manually configured household waste or recycling collection.",
+    "summary": "Track recurring and one-off waste dates that you enter and maintain yourself.",
     "category": "other",
     "regions": [
       "WW"
@@ -167,7 +175,7 @@
     "compatibility": [
       {
         "brand": "PiPhi",
-        "model": "User-maintained collection date"
+        "model": "User-maintained collection schedule"
       }
     ],
     "documentation_url": "https://github.com/PiPhi-io/piphi-network-waste-collection",
@@ -187,7 +195,7 @@
       "waste collection schedule"
     ],
     "protocols": [
-      "manual date configuration"
+      "manual schedule configuration"
     ],
     "discovery_methods": [
       "manual configuration"
