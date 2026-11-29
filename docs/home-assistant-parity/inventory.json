@@ -1342,6 +1342,13 @@
     {
       "id": "piphi-network-eufy-security",
       "type": "integration",
+      "disposition": {
+        "monorepo": "retired",
+        "retired_at": "2026-11-29",
+        "evidence": "docs/eufy-security-retirement.md",
+        "standalone_repository": "preserved",
+        "canonical_registry": "unchanged"
+      },
       "source": {
         "folder": "apps/integrations/piphi-network-eufy-security",
         "source_version": "0.1.0",
@@ -1409,10 +1416,11 @@
         ]
       },
       "audit": {
-        "status": "audited",
+        "status": "retired",
         "evidence": [
           "docs/cloud-home-account-quality-comparison.md",
-          "docs/home-assistant-parity/ledger.md"
+          "docs/home-assistant-parity/ledger.md",
+          "docs/eufy-security-retirement.md"
         ]
       }
     },

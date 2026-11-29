@@ -76,14 +76,6 @@
       "name": "Home Assistant IQS; no current direct Core Dyson equivalent",
       "sources": ["https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"]
     },
-    "piphi-network-eufy-security": {
-      "kind": "architecture",
-      "name": "Home Assistant EufyHome is a different product surface; use HA IQS",
-      "sources": [
-        "https://github.com/home-assistant/core/tree/dev/homeassistant/components/eufy",
-        "https://developers.home-assistant.io/docs/core/integration-quality-scale/rules"
-      ]
-    },
     "piphi-network-huawei-solar": {
       "kind": "quality_standard",
       "name": "Home Assistant IQS; no direct Core Huawei Solar equivalent",
@@ -402,7 +394,6 @@
     "piphi-network-bacnet": ["apps/integrations/piphi-network-bacnet/docs/home-assistant-quality-comparison.md"],
     "piphi-network-daikin-onecta": ["docs/cloud-home-account-quality-comparison.md"],
     "piphi-network-dyson": ["docs/cloud-home-account-quality-comparison.md"],
-    "piphi-network-eufy-security": ["docs/cloud-home-account-quality-comparison.md"],
     "piphi-network-i2c": ["apps/integrations/piphi-network-i2c/docs/home-assistant-quality-comparison.md"],
     "piphi-network-kaiterra-api": ["docs/cloud-monitoring-account-quality-comparison.md"],
     "piphi-network-kia-hyundai-connect": ["docs/cloud-vehicle-account-quality-comparison.md"],
