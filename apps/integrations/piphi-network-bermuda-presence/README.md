@@ -89,7 +89,7 @@ pdm run ruff check src tests
 pdm run mypy
 pdm run pip-audit --ignore-vuln PYSEC-2026-1845
 pdm run python scripts/validate.py
-docker build -t ghcr.io/piphi-io/piphi-network-bermuda-presence:0.2.2 .
+docker build -t ghcr.io/piphi-io/piphi-network-bermuda-presence:0.2.3 .
 ```
 
 The audit exemption is limited to the TestKit-constrained, development-only
@@ -107,7 +107,7 @@ platform and is therefore intentionally not advertised.
 
 ## Quality and release status
 
-Version 0.2.2 is a Bronze quality candidate. `quality-scale.yaml` records the
+Version 0.2.3 is a Bronze quality candidate. `quality-scale.yaml` records the
 Home Assistant IQS mapping and evidence. Package metadata requests full CI
 (tests, lint, typing, validation, dependency audit, and OCI build); marketplace
 rollout remains independently governed and starts at zero. This package-local

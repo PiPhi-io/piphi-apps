@@ -1,5 +1,5 @@
 FROM python:3.12-slim
-ARG RELEASE_VERSION=0.2.2
+ARG RELEASE_VERSION=0.2.3
 ARG SOURCE_REVISION=unknown
 ARG SOURCE_REPOSITORY=https://github.com/PiPhi-io/piphi-apps
 ARG MANIFEST_SHA256=unknown

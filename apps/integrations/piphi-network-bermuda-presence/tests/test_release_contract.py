@@ -25,7 +25,7 @@ def _config() -> dict[str, object]:
         "Volumes": {"/var/lib/piphi/bermuda-presence": {}},
         "Healthcheck": {"Test": ["CMD", "true"]},
         "Labels": {
-            "org.opencontainers.image.version": "0.2.2",
+            "org.opencontainers.image.version": "0.2.3",
             "org.opencontainers.image.revision": "a" * 40,
             "io.piphi.manifest.sha256": "b" * 64,
             "io.piphi.behaviors.sha256": "c" * 64,
@@ -37,7 +37,7 @@ def test_release_candidate_metadata_contract(monkeypatch) -> None:
     module = _load("qualify_release_image")
     monkeypatch.setattr(module, "run", lambda *_args, **_kwargs: type("Result", (), {"stdout": json.dumps([{"Config": _config()}])})())
     module.validate_image_metadata(
-        "bermuda:test", version="0.2.2", revision="a" * 40,
+        "bermuda:test", version="0.2.3", revision="a" * 40,
         manifest_sha256="b" * 64, behaviors_sha256="c" * 64,
     )
 
@@ -48,6 +48,6 @@ def test_exact_published_digest_contract_rejects_missing_attestations() -> None:
     images = {platform: {"config": _config()} for platform in module.REQUIRED_PLATFORMS}
     with pytest.raises(AssertionError, match="attestations"):
         module.validate_published_image(
-            inspection, images, digest="sha256:" + "d" * 64, version="0.2.2",
+            inspection, images, digest="sha256:" + "d" * 64, version="0.2.3",
             revision="a" * 40, manifest_sha256="b" * 64, behaviors_sha256="c" * 64,
         )
