@@ -6,7 +6,7 @@
   "package_version": "0.1.3",
   "assessment_date": "2026-11-29",
   "assessor": "PiPhi Shelly rubric lead",
-  "claimed_score": 81,
+  "claimed_score": 100,
   "criteria": [
     {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-matrix.json", "tests/test_contract.py"]},
     {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_shelly/state.py::make_entry", "tests/test_reconciliation.py::test_dhcp_move_preserves_mac_but_rejects_identity_change"]},
@@ -33,22 +33,22 @@
 
     {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_shelly/settings.py", "Dockerfile"]},
     {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/verify_exact_image.py"]},
-    {"id": "immutable_multiarch", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The changed 0.1.3 runtime image is not published yet."},
-    {"id": "sbom_provenance", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The changed 0.1.3 runtime image is not published yet."},
-    {"id": "released_cli_gates", "status": "not_awarded", "points": 0, "evidence": ["npx --yes @piphi-network/cli@0.6.1 validate -C .", "npx --yes @piphi-network/cli@0.6.1 inspect -C .", "npx --yes @piphi-network/cli@0.6.1 publish-check -C .", "npx --yes @piphi-network/cli@0.6.1 registry prepare", "npx --yes @piphi-network/cli@0.6.1 registry verify"], "limitation": "Submit is deferred until the immutable 0.1.3 digest exists."},
+    {"id": "immutable_multiarch", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.3.json", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-shelly/v0.1.3"]},
+    {"id": "sbom_provenance", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.3.json", "https://github.com/PiPhi-io/piphi-apps/actions/runs/46321774586"]},
+    {"id": "released_cli_gates", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.3.json", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46322398925"]},
 
     {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_shelly/routes/health.py", "tests/test_hardening.py::test_notification_queue_saturation_is_bounded_observable_and_reconciled"]},
-    {"id": "exact_image_smoke", "status": "not_awarded", "points": 0, "evidence": ["scripts/verify_exact_image.py"], "limitation": "The script requires the unpublished 0.1.3 immutable digest."},
-    {"id": "release_record", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.3 release record does not exist yet."},
-    {"id": "registry_review", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The reviewed 0.1.3 digest update is deferred until publication."},
+    {"id": "exact_image_smoke", "status": "awarded", "points": 4, "evidence": ["scripts/verify_exact_image.py", "docs/software-readiness-0.1.3.json"]},
+    {"id": "release_record", "status": "awarded", "points": 3, "evidence": ["docs/software-readiness-0.1.3.json", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-shelly/v0.1.3"]},
+    {"id": "registry_review", "status": "awarded", "points": 3, "evidence": ["https://github.com/PiPhi-io/piphi-nework-registry/pull/171", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46322544318"]},
     {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["docs/qualification.md", "manifest.json", "docs/software-readiness-rubric.md"]}
   ],
   "limitations": [
     "No physical Shelly, model/firmware compatibility, network-environment, or soak qualification is claimed.",
-    "Release-only criteria remain unawarded until the exact changed 0.1.3 image and reviewed registry digest exist."
+    "Deterministic fixtures and exact-image smoke evidence do not replace physical model, firmware, network-environment, or soak qualification."
   ],
   "qualification": {
-    "software": "deterministic-fixture-qualified",
+    "software": "deterministic-fixture-and-exact-artifact-qualified",
     "physical_live": "unverified",
     "claim": "This score does not establish physical Shelly model or firmware qualification."
   }
