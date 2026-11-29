@@ -1,6 +1,6 @@
 # Registry migration
 
-The initial migration covers the 66 entries currently published by the PiPhi registry: 45 integrations, 11 platform services, and 10 widgets.
+The migration inventory covers 65 entries: 44 integrations, 11 platform services, and 10 widgets.
 
 Migration is intentionally staged:
 
