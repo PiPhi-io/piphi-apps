@@ -5,7 +5,7 @@
 groups = ["default", "dev"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:54718898374d5d0eb936eda8d737e8a7006b1f1f3a478986a0e008fae797cbd9"
+content_hash = "sha256:62a3eb49d0431cc7e6b6ece627d57d2ee77a18d685b6e59d83d4688d14b10e7b"
 
 [[metadata.targets]]
 requires_python = "==3.12.*"
@@ -512,6 +512,49 @@ files = [
 ]
 
 [[package]]
+name = "hypothesis"
+version = "6.170.23"
+requires_python = ">=3.11"
+summary = "The property-based testing library for Python"
+groups = ["dev"]
+dependencies = [
+    "sortedcontainers<3.0.0,>=2.1.0",
+]
+files = [
+    {file = "hypothesis-6.170.23-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:26518fdd019582426adc07965809d06ddd3cf28118d497c15fcba1a9d7e19aae"},
+    {file = "hypothesis-6.170.23-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:9d9651ce7679caf128b8a6d8ecc7b2ac49d14ee0281fc1790a3b1a1dfef45ba1"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux1_i686.manylinux_2_5_i686.whl", hash = "sha256:0651a9c7543d97502ff94cfba6c1fd8909d266cbe92074caafcfae7842aecd7d"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:4ccac99b3cef81f85c696dc6a0bf23fd48372fd72a99663386948e0dbd53d80d"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:49a8de45a95f3fc833cb199c00c0d218770f4ed1b9058c3e87f63a533561c7dd"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl", hash = "sha256:8a61ab12249fc509b7828797bd23edf08135aa7dbdb64c41842a11a5724e7240"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:02cb54270ae307df334bb7962276813e7e1c003811f535220422785eedc8541f"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4a1554d9d6b0506bfed175419356ea1c117a86b3be83e487cba00d2e2ab59248"},
+    {file = "hypothesis-6.170.23-cp311-abi3-manylinux_2_31_riscv64.whl", hash = "sha256:730dd1ebf3598b2e6811f6f08a91a9508a073b0ba7866629e03a1afc508a2ada"},
+    {file = "hypothesis-6.170.23-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a48fdad7a052b97b71cfeb821bfa6eb3ae734b9c4ea18dc66f641e2d2a89d130"},
+    {file = "hypothesis-6.170.23-cp311-abi3-musllinux_1_2_armv7l.whl", hash = "sha256:dd713f67e0466b77a062ff51c3831bf4d6c9a05c238dac4913dc8fa6a7faa1dd"},
+    {file = "hypothesis-6.170.23-cp311-abi3-musllinux_1_2_i686.whl", hash = "sha256:3274bbe7a6c4cd325d8e88f1a32f343b6560463ca5bdf908bd4c71a195a56d9f"},
+    {file = "hypothesis-6.170.23-cp311-abi3-musllinux_1_2_ppc64le.whl", hash = "sha256:0efc9fc41e951fef3b8d167fe838213e0317d16788962569b04ae8dcd96ea6f4"},
+    {file = "hypothesis-6.170.23-cp311-abi3-musllinux_1_2_riscv64.whl", hash = "sha256:097be930b2b2f6ae12816e4ac7dceff84b14e735e1d4a3eec984f1ac3a8e0d14"},
+    {file = "hypothesis-6.170.23-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:32d6d501b4634bc507896a33a7f539c64a2030d332d92c1a23d7121dbb757800"},
+    {file = "hypothesis-6.170.23-cp311-abi3-win32.whl", hash = "sha256:8698157182f16c1a60a8c45210efe0f76ca728b20ab415a3814ea4d206470bdb"},
+    {file = "hypothesis-6.170.23-cp311-abi3-win_amd64.whl", hash = "sha256:dbce930a0ff3dbec3fe4730f25cde270d2b67e083bd805d24d9ac73825653385"},
+    {file = "hypothesis-6.170.23-cp311-abi3-win_arm64.whl", hash = "sha256:44a02995404645d7db41c8b1860fb8da13a670e3f038f95808ef48073bc931ae"},
+    {file = "hypothesis-6.170.23-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:df1a9f3eb601203accf95681dc3a3571f981e138b313452b356f88a62980bf9b"},
+    {file = "hypothesis-6.170.23-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:557fd0c6f0cf68809a4dfe23d51f73365718d621529a532185ae27a30da61a52"},
+    {file = "hypothesis-6.170.23-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:6e308bab0eb90039a75c0dd0428dffa4b9682215cb196934837fa806c48fa075"},
+    {file = "hypothesis-6.170.23-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f2d70a195a8eeb131e5a0d6f6790a0920c0f8dc16cb1ae34e13e48beac13fff8"},
+    {file = "hypothesis-6.170.23-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:8cf8b5e3436580b3182b653fa264bed71b60a22b58c9352dbd84943fa6e3aa1a"},
+    {file = "hypothesis-6.170.23-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:d401008b79bcb9fb2c15a35d8d54ce140823dc101652ba994d425f32cb36e302"},
+    {file = "hypothesis-6.170.23-cp312-cp312-win_amd64.whl", hash = "sha256:1961b416507eeda167c36e486a899c33c8eb0287c54495610a341dad9846dcc7"},
+    {file = "hypothesis-6.170.23-pp312-pypy312_pp80-macosx_10_12_x86_64.whl", hash = "sha256:d9c31eebbe072eb3b526c338fe72efd93d5d0c9b41e6e44036c0a14000172b56"},
+    {file = "hypothesis-6.170.23-pp312-pypy312_pp80-macosx_11_0_arm64.whl", hash = "sha256:8923dfaa0c708a8c3ddf8b64a65d7e9cc998f1884a05317c77f90a9211f157fe"},
+    {file = "hypothesis-6.170.23-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a70262c5e6f7f87ab11ed028d3245272572a05734b704b8b72611aecec6a65f1"},
+    {file = "hypothesis-6.170.23-pp312-pypy312_pp80-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2ffa42fca86cd270f0d1e64278f3d189f739c4b3cf04b730685227216e5b3b35"},
+    {file = "hypothesis-6.170.23-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:ce3d5ecad89220469c2932f32bdfcd563912a97285a96bd0b62b7e0968650523"},
+    {file = "hypothesis-6.170.23.tar.gz", hash = "sha256:96d966475f85255277d36e94c10b6854c46aa7c768124de79439b8017b9c5809"},
+]
+
+[[package]]
 name = "idna"
 version = "3.13"
 requires_python = ">=3.8"
@@ -960,6 +1003,16 @@ groups = ["default"]
 files = [
     {file = "shellingham-1.5.4-py2.py3-none-any.whl", hash = "sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686"},
     {file = "shellingham-1.5.4.tar.gz", hash = "sha256:8dbca0739d487e5bd35ab3ca4b36e11c4078f3a234bfce294b0a0291363404de"},
+]
+
+[[package]]
+name = "sortedcontainers"
+version = "2.4.0"
+summary = "Sorted Containers -- Sorted List, Sorted Dict, Sorted Set"
+groups = ["dev"]
+files = [
+    {file = "sortedcontainers-2.4.0-py2.py3-none-any.whl", hash = "sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0"},
+    {file = "sortedcontainers-2.4.0.tar.gz", hash = "sha256:25caa5a06cc30b6b83d11423433f65d1f9d76c4c6a0c90e3379eaa43b9bfdb88"},
 ]
 
 [[package]]

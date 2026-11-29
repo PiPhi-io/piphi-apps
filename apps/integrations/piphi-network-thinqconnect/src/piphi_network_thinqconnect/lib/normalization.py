@@ -13,6 +13,7 @@ from piphi_network_thinqconnect.lib.refrigerator import (
 
 
 CLIENT_ID_NAMESPACE = uuid.UUID("2bea399e-5cf7-41e7-8652-70c1fb44cff7")
+ACCOUNT_ID_NAMESPACE = uuid.UUID("9e07b777-7b8d-40eb-b9a3-013f87f29414")
 
 DEVICE_TYPE_CATALOG: dict[str, dict[str, Any]] = {
     "DEVICE_AIR_CONDITIONER": {
@@ -297,6 +298,16 @@ def stable_client_id(*, access_token: str, country_code: str, device_id: str | N
         ]
     )
     return str(uuid.uuid5(CLIENT_ID_NAMESPACE, payload))
+
+
+def stable_account_id(*, access_token: str, country_code: str) -> str:
+    """Return a private, stable account selector without retaining the PAT."""
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    value = uuid.uuid5(
+        ACCOUNT_ID_NAMESPACE,
+        f"{country_code.strip().upper()}|{token_hash}",
+    )
+    return f"thinq-account-{value}"
 
 
 def slugify_token(value: Any) -> str:
@@ -1121,6 +1132,18 @@ def build_command_catalog(
         if command["id"] in filtered_command_map or command["id"] == "refresh"
     ]
 
+    for definition in deduped_commands:
+        command_id = str(definition.get("id") or "")
+        definition["risk"] = (
+            "read_only"
+            if command_id == "refresh"
+            else "bounded_adjustment"
+            if command_id in {"set_brightness", "set_fan_speed"}
+            else "consequential"
+        )
+        definition["qualification"] = (
+            "not_applicable" if command_id == "refresh" else "simulator_only_unverified"
+        )
     return deduped_commands, filtered_command_map
 
 

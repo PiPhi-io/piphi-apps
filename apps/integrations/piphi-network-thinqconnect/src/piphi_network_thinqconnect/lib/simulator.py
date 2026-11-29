@@ -69,7 +69,14 @@ class SimulatedThinQClient:
         self._snapshots = deepcopy(_SNAPSHOTS)
 
     async def discover_devices(self, **_kwargs: Any) -> list[dict[str, Any]]:
-        return [normalize_discovered_device(deepcopy(device)) for device in _DEVICES]
+        return [
+            {
+                **normalize_discovered_device(deepcopy(device)),
+                "account_id": "thinq-account-simulator",
+                "country_code": "US",
+            }
+            for device in _DEVICES
+        ]
 
     async def fetch_device_snapshot(self, *, device_id: str, **_kwargs: Any) -> dict[str, Any]:
         raw_device = next((device for device in _DEVICES if device["deviceId"] == device_id), None)

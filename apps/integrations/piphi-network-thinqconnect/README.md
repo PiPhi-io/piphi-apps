@@ -73,6 +73,11 @@ ThinQ onboarding is account-based. Discovery requires:
 Users discover devices from their ThinQ account first, then save one PiPhi
 runtime config per selected device.
 
+Discovery returns an account identity derived from the PAT and selected country.
+The account and country must be selected explicitly before a device. PiPhi
+rejects duplicate enrollment of the same account/device pair while allowing
+multiple distinct devices from one account.
+
 For local development, enable `simulation_mode` instead of supplying an LG
 token. Discovery then returns representative washer, refrigerator, and air
 conditioner fixtures. The fixtures pass through the same normalization,
@@ -109,6 +114,32 @@ into this standard refrigerator representation.
 
 Configured devices are polled on a background loop. The default polling
 interval is 60 seconds and can be overridden per config.
+
+MQTT is optional and polling remains authoritative. Disconnects, malformed or
+excess messages, and queue saturation degrade to polling. Rate limits use bounded
+backoff; the last good state remains available with `freshness.stale=true`.
+
+## Control safety and qualification
+
+Readable capabilities and controls are negotiated from the official SDK device
+profile. Controls are labeled by risk. All profile-derived writes currently
+remain **simulator-only and unverified**. Consequential writes require the frozen
+simulator mapping, an online precondition, idempotency, and state readback that
+confirms the postcondition. A live profile can never enable a write in this
+release. This is PiPhi evidence, not Home Assistant certification.
+
+## Removal, reauthentication, and privacy
+
+Use `POST /deconfigure` to unload polling/MQTT work and remove the in-memory PAT.
+Revoke the PAT separately in the LG ThinQ Developer portal when retiring an
+account. Expired or revoked PATs return a guided `replace_pat` repair response;
+replacement is validated before the existing identity is replaced.
+
+State, events, logs, and diagnostics recursively redact tokens, authorization
+headers, account labels, device names, email/IP values, and raw provider bodies.
+The runtime retains only the bounded last-good state, recent bounded events, and
+the durable automation idempotency ledger. Core remains the source of truth for
+configuration restoration after restart.
 
 ## Compatibility notes
 

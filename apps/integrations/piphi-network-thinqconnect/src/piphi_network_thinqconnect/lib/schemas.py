@@ -13,6 +13,7 @@ class ThinQDeviceConfig(RuntimeConfig):
     device_type: str
     access_token: str = ""
     country_code: str
+    account_id: str | None = None
     client_id: str | None = None
     alias: str | None = None
     poll_interval_seconds: int | None = 60

@@ -67,7 +67,23 @@ async def _run_discovery(
             },
         ) from exc
 
-    return build_discovery_response(devices).model_dump()
+    response = build_discovery_response(devices).model_dump()
+    account_ids = sorted(
+        {
+            str(device.get("account_id"))
+            for device in devices
+            if isinstance(device, dict) and device.get("account_id")
+        }
+    )
+    response["accounts"] = [
+        {
+            "account_id": account_id,
+            "country_code": resolved_country_code or "US",
+            "qualification": "unverified",
+        }
+        for account_id in account_ids
+    ]
+    return response
 
 
 @router.get("/discover")

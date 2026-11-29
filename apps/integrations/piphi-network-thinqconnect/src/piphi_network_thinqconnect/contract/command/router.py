@@ -65,6 +65,49 @@ automation_registry = AutomationRegistry(
 )
 
 
+def _assert_verified_postcondition(
+    command: str,
+    args: dict[str, Any],
+    result: dict[str, Any],
+    state: dict[str, Any],
+) -> None:
+    """Fail closed unless the simulator readback confirms the requested write."""
+    if command == "refresh":
+        return
+    if result.get("simulated") is not True:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "postcondition_unverified", "command": command},
+        )
+    projected = state.get("state") if isinstance(state.get("state"), dict) else state
+    metrics = projected.get("metrics") if isinstance(projected.get("metrics"), dict) else {}
+    summary = projected.get("summary") if isinstance(projected.get("summary"), dict) else {}
+    expectations: list[tuple[Any, Any]] = []
+    if "temperature" in args:
+        expectations.append((metrics.get("target_temperature_c", metrics.get("target_temperature")), args["temperature"]))
+    if "mode" in args:
+        expectations.append((summary.get("mode", metrics.get("mode")), args["mode"]))
+    if "speed" in args:
+        expectations.append((metrics.get("wind_strength", metrics.get("fan_speed")), args["speed"]))
+    if "brightness" in args:
+        expectations.append((metrics.get("light_brightness", metrics.get("brightness")), args["brightness"]))
+    if command in {"start", "pause", "stop"}:
+        expectations.append(
+            (
+                summary.get("job_state", metrics.get("appliance_state")),
+                {"start": "RUNNING", "pause": "PAUSED", "stop": "STOPPED"}[command],
+            )
+        )
+    if command.startswith(("enable_", "disable_")):
+        stem = command.removeprefix("enable_").removeprefix("disable_")
+        expectations.append((metrics.get(f"{stem}_enabled"), command.startswith("enable_")))
+    if not expectations or any(observed != expected for observed, expected in expectations):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "postcondition_failed", "command": command},
+        )
+
+
 async def _execute_registered_command(
     action_request: AutomationActionRequest,
 ) -> AutomationActionResult:
@@ -86,6 +129,12 @@ async def _execute_registered_command(
             args=action_request.args,
         )
         refreshed_state = await trigger_refresh(device_id)
+        _assert_verified_postcondition(
+            action_request.command,
+            action_request.args,
+            command_result,
+            refreshed_state,
+        )
     except HTTPException as exc:
         return AutomationActionResult.failure(
             str(exc.detail),

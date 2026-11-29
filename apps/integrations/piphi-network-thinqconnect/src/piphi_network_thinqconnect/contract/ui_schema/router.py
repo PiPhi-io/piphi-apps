@@ -12,7 +12,7 @@ async def get_ui_schema() -> dict:
         "title": "LG ThinQ Configuration",
         "description": "Configure an LG ThinQ device discovered from your ThinQ account.",
         "type": "object",
-        "required": ["device_id", "device_type", "country_code"],
+        "required": ["account_id", "device_id", "device_type", "country_code"],
         "properties": {
             "simulation_mode": {
                 "type": "boolean",
@@ -24,6 +24,11 @@ async def get_ui_schema() -> dict:
                 "type": "string",
                 "title": "Device ID",
                 "description": "ThinQ device id selected from account discovery.",
+            },
+            "account_id": {
+                "type": "string",
+                "title": "ThinQ Account",
+                "description": "Account identity returned by discovery. Select it explicitly with the country before selecting a device.",
             },
             "device_name": {
                 "type": "string",
@@ -72,6 +77,13 @@ async def get_ui_schema() -> dict:
                 "title": "Enable near-real-time ThinQ events",
                 "description": "Use LG's MQTT event service for faster updates while retaining polling as a fallback. Requires event and push scopes on the ThinQ token.",
                 "default": False,
+            },
+            "live_writes_enabled": {
+                "type": "boolean",
+                "title": "Live appliance controls",
+                "description": "Unavailable: profile-derived writes remain simulator-only and unverified.",
+                "default": False,
+                "readOnly": True,
             },
         },
     }

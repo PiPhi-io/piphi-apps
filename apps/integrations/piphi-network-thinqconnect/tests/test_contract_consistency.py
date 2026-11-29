@@ -15,6 +15,7 @@ from piphi_network_thinqconnect.lib.schemas import ThinQDeviceConfig
 from piphi_network_thinqconnect.lib.store import INTEGRATION_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = ROOT.parents[2]
 
 
 def _load_json(relative_path: str) -> dict:
@@ -278,7 +279,7 @@ def test_all_runtime_and_widget_version_projections_match() -> None:
 
 def test_release_image_binds_source_manifest_and_behavior_provenance() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    workflow = (REPOSITORY_ROOT / ".github/workflows/release-app.yml").read_text(encoding="utf-8")
     required_labels = {
         "org.opencontainers.image.version": "RELEASE_VERSION",
         "org.opencontainers.image.revision": "SOURCE_REVISION",
@@ -286,53 +287,23 @@ def test_release_image_binds_source_manifest_and_behavior_provenance() -> None:
         "io.piphi.manifest.sha256": "MANIFEST_SHA256",
         "io.piphi.behaviors.sha256": "BEHAVIORS_SHA256",
     }
-    workflow_labels = {
-        "org.opencontainers.image.version=${{ steps.version.outputs.version }}",
-        "org.opencontainers.image.revision=${{ steps.contracts.outputs.revision }}",
-        "org.opencontainers.image.source=https://github.com/PiPhi-io/piphi-network-thinqconnect",
-        "io.piphi.manifest.sha256=${{ steps.contracts.outputs.manifest_sha256 }}",
-        "io.piphi.behaviors.sha256=${{ steps.contracts.outputs.behaviors_sha256 }}",
-    }
-
     for label, build_argument in required_labels.items():
         assert f'ARG {build_argument}=' in dockerfile
         assert f'{label}="${{{build_argument}}}"' in dockerfile
-    for label in workflow_labels:
-        assert label in workflow
-    assert "revision=$(git rev-parse HEAD)" in workflow
-    assert "manifest_sha256=$(sha256sum src/manifest.json" in workflow
+    assert "manifest_sha256=$(sha256sum '${{ needs.plan.outputs.manifest }}'" in workflow
     assert "behaviors_sha256=$(sha256sum src/behaviors.json" in workflow
-    assert "SOURCE_REVISION=${{ steps.contracts.outputs.revision }}" in workflow
+    assert "SOURCE_REVISION=${{ github.sha }}" in workflow
     assert "MANIFEST_SHA256=${{ steps.contracts.outputs.manifest_sha256 }}" in workflow
     assert "BEHAVIORS_SHA256=${{ steps.contracts.outputs.behaviors_sha256 }}" in workflow
-    assert workflow.index("Validate bumped release contract") < workflow.index(
-        "Commit release metadata"
-    )
-    assert workflow.index("Publish immutable release revision") < workflow.index(
-        "Build and push image"
-    )
+    assert "provenance: mode=max" in workflow
+    assert "sbom: true" in workflow
 
 
-def test_release_workflow_can_publish_an_existing_tag_without_mutating_source() -> None:
-    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+def test_release_workflow_is_namespaced_and_rejects_existing_tags() -> None:
+    workflow = (REPOSITORY_ROOT / ".github/workflows/release-app.yml").read_text(encoding="utf-8")
 
-    assert "existing_tag:" in workflow
-    assert "permissions: {}" in workflow
-    assert "preflight:" in workflow
-    assert "contents: read" in workflow
-    assert "Require default branch dispatch" in workflow
-    assert '[[ "${GITHUB_REF_NAME}" == "${{ github.event.repository.default_branch }}" ]]' in workflow
-    assert '[[ "${EXISTING_TAG}" =~ ^v(0|[1-9][0-9]*)' in workflow
-    assert 'git fetch --no-tags origin "refs/tags/${EXISTING_TAG}"' in workflow
-    assert 'TAG_COMMIT=$(git rev-parse "FETCH_HEAD^{commit}")' in workflow
-    assert "needs: preflight" in workflow
-    assert "ref: ${{ needs.preflight.outputs.tag_commit || github.ref }}" in workflow
-    assert '[[ "${EXISTING_TAG}" == "${TAG}" ]]' in workflow
-    assert '[[ "$(git rev-parse HEAD)" == "${TAG_COMMIT}" ]]' in workflow
-    assert '[[ "$(git rev-parse "FETCH_HEAD^{commit}")" == "${TAG_COMMIT}" ]]' in workflow
-    assert workflow.count("if: ${{ needs.preflight.outputs.existing_tag == '' }}") == 2
-    assert "DOCKERHUB_OIDC_EXPIREIN: 21600" in workflow
-    assert workflow.index("Resolve existing release tag") < workflow.index("Install and test")
-    assert workflow.index("Validate bumped release contract") < workflow.index(
-        "Build and push image"
-    )
+    assert "Require the protected default branch" in workflow
+    assert "Ensure release tag does not exist" in workflow
+    assert "tag_name: ${{ needs.plan.outputs.tag }}" in workflow
+    assert "subject-digest: ${{ steps.build.outputs.digest }}" in workflow
+    assert "Write immutable release evidence" in workflow

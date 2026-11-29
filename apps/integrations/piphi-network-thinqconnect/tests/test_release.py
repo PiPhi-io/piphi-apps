@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = ROOT.parents[2]
 
 
 def _json(path: Path) -> dict:
@@ -58,12 +59,15 @@ def test_release_updates_every_version_projection(tmp_path) -> None:
 
 
 def test_release_pipeline_enforces_widget_and_supply_chain_gates() -> None:
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    release = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    app_contract = (ROOT / "piphi-app.json").read_text()
+    release = (REPOSITORY_ROOT / ".github" / "workflows" / "release-app.yml").read_text()
 
-    for command in ("npm run build", "npm test", "npm run validate", "npm run conformance"):
-        assert command in ci
-        assert command in release
+    for command in ("run build", "test", "run validate", "run conformance"):
+        assert command in app_contract
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "COPY pyproject.toml pdm.lock" in dockerfile
+    assert "pdm export --prod" in dockerfile
+    assert "--require-hashes" in dockerfile
     assert "provenance: mode=max" in release
     assert "sbom: true" in release
-    assert "SHA256SUMS" in release
+    assert "release-evidence.json" in release
