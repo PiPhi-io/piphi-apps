@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "normalization": {"absent_values": ["", "(null)", "null", "N/A", "n/a"], "unknown_variables": "vendor_opaque", "malformed_numeric": "omit_metric_and_record_invalid_numeric", "unknown_status_tokens": "preserve_in_status_unknown_without_inference"},
+  "entries": [
+    {"id": "status", "upstream": "ups.status", "kind": "state", "status": "implemented", "outputs": ["status_raw", "online", "on_battery", "low_battery"], "source": "NUT nut-names A.4"},
+    {"id": "alarms", "upstream": "ups.alarm", "kind": "state", "status": "implemented", "outputs": ["alarms"], "source": "NUT nut-names A.4", "handling": "opaque"},
+    {"id": "battery_charge", "upstream": "battery.charge", "kind": "telemetry", "status": "implemented", "outputs": ["battery_charge_percent"], "unit": "%"},
+    {"id": "battery_runtime", "upstream": "battery.runtime", "kind": "telemetry", "status": "implemented", "outputs": ["battery_runtime_seconds"], "unit": "s"},
+    {"id": "load", "upstream": "ups.load", "kind": "telemetry", "status": "implemented", "outputs": ["load_percent"], "unit": "%"},
+    {"id": "input_voltage", "upstream": "input.voltage", "kind": "telemetry", "status": "implemented", "outputs": ["input_voltage_v"], "unit": "V"},
+    {"id": "output_voltage", "upstream": "output.voltage", "kind": "telemetry", "status": "implemented", "outputs": ["output_voltage_v"], "unit": "V"},
+    {"id": "identity", "upstream": ["device.mfr", "ups.mfr", "device.model", "ups.model", "device.serial", "ups.serial", "ups.firmware"], "kind": "diagnostics", "status": "implemented"},
+    {"id": "on_battery_transitions", "upstream": "ups.status:OB", "kind": "trigger", "status": "implemented", "events": ["ups.on_battery", "ups.utility_restored"]},
+    {"id": "low_battery_transitions", "upstream": "ups.status:LB", "kind": "trigger", "status": "implemented", "events": ["ups.low_battery", "ups.low_battery_cleared"]},
+    {"id": "set_var", "upstream": "SET VAR", "kind": "action", "status": "excluded", "reason": "v1 is strictly read-only"},
+    {"id": "instant_commands", "upstream": "INSTCMD", "kind": "action", "status": "excluded", "reason": "arbitrary commands, outlet switching, tests and beeper control are out of scope"},
+    {"id": "shutdown", "upstream": ["FSD", "LOGIN", "PRIMARY", "MASTER", "shutdown.*"], "kind": "administration", "status": "excluded", "reason": "shutdown orchestration is separate future infrastructure"},
+    {"id": "local_drivers", "upstream": ["USB", "serial", "SNMP", "ups.conf drivers"], "kind": "infrastructure", "status": "excluded", "reason": "this integration connects only to an existing network upsd"}
+  ]
+}

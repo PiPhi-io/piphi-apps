@@ -1,0 +1,23 @@
+{
+  "behaviorSchemaVersion": "integration.behaviors.v2",
+  "templates": [],
+  "devices": [{
+    "id": "nut_ups", "name": "NUT UPS", "description": "Read-only UPS state and power-transition events.", "deviceClass": "sensor_device", "entityType": "sensor",
+    "capabilities": ["connected", "available", "stale", "online", "on_battery", "low_battery", "status_raw", "alarms", "battery_charge_percent", "battery_runtime_seconds", "load_percent", "input_voltage_v", "output_voltage_v", "freshness_timestamp"],
+    "targeting": {"scopes": ["config", "selection"], "fanout": {"supported": false, "defaultMode": "selection", "allowedModes": ["config", "selection"]}},
+    "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"},
+    "ui": {"icon": "battery-charging", "category": "energy"},
+    "triggers": [
+      {"id": "on_battery", "label": "UPS switched to battery", "description": "Starts after a baseline when OB first appears.", "capability": "on_battery", "runtime": {"event": "ups.on_battery", "source": "integration"}, "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"}, "ui": {"group": "when"}},
+      {"id": "utility_restored", "label": "Utility power restored", "description": "Starts when OB clears.", "capability": "on_battery", "runtime": {"event": "ups.utility_restored", "source": "integration"}, "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"}, "ui": {"group": "when"}},
+      {"id": "low_battery", "label": "UPS battery is low", "description": "Starts after a baseline when LB first appears.", "capability": "low_battery", "runtime": {"event": "ups.low_battery", "source": "integration"}, "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"}, "ui": {"group": "when"}},
+      {"id": "low_battery_cleared", "label": "Low battery cleared", "description": "Starts when LB clears.", "capability": "low_battery", "runtime": {"event": "ups.low_battery_cleared", "source": "integration"}, "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"}, "ui": {"group": "when"}}
+    ],
+    "intents": [{"id": "monitor_backup_power", "label": "Monitor backup power", "description": "Build notifications from read-only UPS transitions."}],
+    "conditions": [
+      {"id": "on_battery", "label": "UPS is on battery", "description": "Checks current normalized OB state.", "type": "boolean", "capability": "on_battery", "operators": ["eq"], "runtime": {"source": "state", "field": "on_battery", "operator": "eq"}, "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"}, "ui": {"group": "only_if"}, "params": [{"name": "value", "label": "On battery", "type": "boolean", "required": true}]},
+      {"id": "low_battery", "label": "UPS battery is low", "description": "Checks current normalized LB state.", "type": "boolean", "capability": "low_battery", "operators": ["eq"], "runtime": {"source": "state", "field": "low_battery", "operator": "eq"}, "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"}, "ui": {"group": "only_if"}, "params": [{"name": "value", "label": "Low battery", "type": "boolean", "required": true}]}
+    ],
+    "actions": []
+  }]
+}

@@ -1,0 +1,13 @@
+{
+  "entities": [{
+    "id": "nut-ups-0123456789abcdef0123",
+    "name": "Primary UPS",
+    "config_id": "home-ups-server",
+    "device_id": "nut-ups-0123456789abcdef0123",
+    "parent_device_id": "nut-server-0123456789abcdef0123",
+    "entity_type": "sensor",
+    "capabilities": ["connected", "available", "stale", "online", "on_battery", "low_battery", "status_raw", "alarms", "battery_charge_percent", "battery_runtime_seconds", "load_percent", "input_voltage_v", "output_voltage_v", "freshness_timestamp"],
+    "available_commands": []
+  }],
+  "commands": {}
+}

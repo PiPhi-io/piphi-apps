@@ -1,0 +1,9 @@
+{
+  "id": "home-ups-server",
+  "host": "upsd.lan",
+  "port": 3493,
+  "alias": "Home UPSes",
+  "tls_policy": "required",
+  "poll_interval_seconds": 30,
+  "stale_after_seconds": 120
+}
