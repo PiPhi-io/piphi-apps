@@ -7,12 +7,26 @@ from typing import Any
 import httpx
 import pytest
 from piphi_network_octopus_energy.main import app
+from piphi_network_octopus_energy import state
+from piphi_network_octopus_energy.tariffs import TariffRates
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformance.json").read_text())
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_fetch(*_args, **_kwargs):
+        return TariffRates(
+            12.5,
+            18.25,
+            "2026-11-28T12:30:00+00:00",
+            "2026-11-28T12:00:00+00:00",
+            "2026-11-28T12:30:00+00:00",
+            "2026-11-28T13:00:00+00:00",
+            "2026-11-28T12:15:00+00:00",
+        )
+
+    monkeypatch.setattr(state, "fetch_rates", fake_fetch)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         try:

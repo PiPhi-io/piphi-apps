@@ -3,7 +3,7 @@
   "identity": {
     "publisher_id": "io.piphi",
     "package_id": "octopus-rates",
-    "version": "0.1.1"
+    "version": "0.2.0"
   },
   "name": "Octopus Tariff Rates",
   "description": "Current and upcoming VAT-inclusive electricity unit rates from the configured public Octopus tariff.",

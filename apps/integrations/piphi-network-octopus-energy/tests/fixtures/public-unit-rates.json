@@ -1,0 +1,18 @@
+{
+  "provenance": {
+    "authority": "Octopus Energy public REST API",
+    "documentation": "https://developer.octopus.energy/rest/guides/endpoints/",
+    "endpoint_shape": "/v1/products/{product_code}/electricity-tariffs/{tariff_code}/standard-unit-rates/",
+    "captured_at": "2026-11-28",
+    "fixture_kind": "frozen synthetic response matching the documented public payload",
+    "contains_account_or_meter_data": false,
+    "contains_real_credentials": false,
+    "live_qualification": false
+  },
+  "query_instant": "2026-10-25T01:15:00Z",
+  "results": [
+    {"valid_from": "2026-10-25T01:30:00Z", "valid_to": "2026-10-25T02:00:00Z", "value_inc_vat": 18.25, "payment_method": null},
+    {"valid_from": "2026-10-25T01:00:00Z", "valid_to": "2026-10-25T01:30:00Z", "value_inc_vat": 12.5, "payment_method": null},
+    {"valid_from": "2026-10-25T01:00:00Z", "valid_to": "2026-10-25T01:30:00Z", "value_inc_vat": 12.5, "payment_method": null}
+  ]
+}

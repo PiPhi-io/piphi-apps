@@ -19,5 +19,5 @@ digest, and creates namespaced release evidence and a registry proposal.
 Current image target:
 
 ```text
-ghcr.io/piphi-io/piphi-network-octopus-energy:0.1.1
+ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0
 ```
