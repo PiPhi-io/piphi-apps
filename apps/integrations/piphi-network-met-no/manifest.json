@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-met-no",
   "name": "MET Norway Locationforecast",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Current conditions and hourly/daily forecasts for one configured location from MET Norway Locationforecast.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -14,7 +14,7 @@
   },
   "maintainer": {"name": "PiPhi Integrations Team", "website": "https://github.com/PiPhi-io"},
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.0",
+  "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.1",
   "runtime_requirements": ["internet_access", "persistent_app_data"],
   "platforms": [
     "linux"
@@ -23,7 +23,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.0",
+        "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.1",
         "read_only": true,
         "privileged": false,
         "cap_drop": ["ALL"],
