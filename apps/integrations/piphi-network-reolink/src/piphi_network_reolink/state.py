@@ -20,6 +20,8 @@ from piphi_runtime_kit_python import (
 )
 
 from .contract import CAPABILITIES, COMMANDS
+from .persistence import InventoryStore
+from .push import BoundedPushQueue, PushSignal
 from .reolink_client import ReolinkClient, ReolinkSetupError
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
@@ -52,9 +54,28 @@ class ReolinkRuntimeData:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     config_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     client_connector: Callable[..., Awaitable[ReolinkClient]] = ReolinkClient.connect
+    monotonic: Callable[[], float] = time.monotonic
+    wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    inventory_store: InventoryStore = field(
+        default_factory=lambda: InventoryStore(
+            os.getenv("PIPHI_REOLINK_INVENTORY_PATH", "./data/reolink-inventory.json")
+        )
+    )
+    push_queue: BoundedPushQueue = field(default_factory=BoundedPushQueue)
+    push_sequence: int = 0
+    subscriptions: set[str] = field(default_factory=set)
 
 
 runtime_data = ReolinkRuntimeData()
+
+
+def _validate_snapshot_identity(snapshot: dict[str, Any]) -> None:
+    channels = list(snapshot.get("channels") or [])
+    identities = [channel.get("hardware_id") for channel in channels]
+    if any(not value for value in identities):
+        raise ReolinkSetupError("stable_channel_identity_unavailable")
+    if len(identities) != len(set(identities)):
+        raise ReolinkSetupError("duplicate_channel_identity")
 
 
 def make_entry(config: DeviceConfig, snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -70,9 +91,9 @@ def make_entry(config: DeviceConfig, snapshot: dict[str, Any]) -> dict[str, Any]
             mode="json",
         ),
         "channels": list(snapshot.get("channels") or []),
-        "next_poll_at": time.monotonic(),
+        "next_poll_at": runtime_data.monotonic(),
         "consecutive_failures": 0,
-        "last_success_at": datetime.now(UTC).isoformat(),
+        "last_success_at": runtime_data.wall_clock().isoformat(),
         "last_error_category": None,
         "availability": "online",
     }
@@ -114,10 +135,66 @@ async def _close_client(client: ReolinkClient, config_id: str) -> None:
         logger.debug(
             "reolink_client_close_failed config_id=%s error=%s", config_id, type(exc).__name__
         )
+    runtime_data.subscriptions.discard(config_id)
+
+
+def _persist_inventory() -> None:
+    try:
+        runtime_data.inventory_store.save(registry.entries)
+    except OSError as exc:
+        logger.warning("reolink_inventory_persist_failed error=%s", type(exc).__name__)
+
+
+def restore_inventory() -> int:
+    restored = 0
+    for config_id, persisted in runtime_data.inventory_store.load().items():
+        if registry.get(config_id) is not None or not persisted.get("hardware_id"):
+            continue
+        entry = {
+            **persisted,
+            "config_id": config_id,
+            "id": config_id,
+            "availability": "restored_stale",
+            "last_error_category": "restart_pending_config_sync",
+            "next_poll_at": float("inf"),
+        }
+        registry.set(config_id, entry)
+        registry.update_state(
+            config_id,
+            {
+                "connected": False,
+                "camera_count": len(entry.get("channels", [])),
+                "stale": True,
+                "channels": _channel_states(entry.get("channels", []), connected=False),
+            },
+            device_id=entry["device_id"],
+        )
+        restored += 1
+    return restored
+
+
+async def _subscribe_client(config_id: str, client: ReolinkClient) -> None:
+    subscribe = getattr(client, "subscribe", None)
+    if subscribe is None:
+        return
+
+    async def callback() -> None:
+        runtime_data.push_sequence += 1
+        runtime_data.push_queue.offer(
+            PushSignal(
+                config_id=config_id,
+                event_id=str(runtime_data.push_sequence),
+                payload={"source": "baichuan"},
+            )
+        )
+
+    if await subscribe(callback, f"piphi:{config_id}"):
+        runtime_data.subscriptions.add(config_id)
 
 
 async def apply_config(config: DeviceConfig) -> None:
     config_id = str(config.config_id or config.id)
+    candidate: ReolinkClient | None = None
     try:
         candidate = await runtime_data.client_connector(
             host=config.host,
@@ -127,9 +204,14 @@ async def apply_config(config: DeviceConfig) -> None:
             use_https=config.use_https,
         )
         snapshot = await candidate.refresh()
+        _validate_snapshot_identity(snapshot)
     except ReolinkSetupError as exc:
+        if candidate is not None:
+            await _close_client(candidate, config_id)
         raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
     except Exception as exc:
+        if candidate is not None:
+            await _close_client(candidate, config_id)
         logger.warning("reolink_setup_failed config_id=%s error=%s", config_id, type(exc).__name__)
         raise HTTPException(status_code=422, detail={"error": "cannot_connect"}) from exc
 
@@ -165,6 +247,8 @@ async def apply_config(config: DeviceConfig) -> None:
         raise
     if old_client is not None and old_client is not candidate:
         await _close_client(old_client, config_id)
+    await _subscribe_client(config_id, candidate)
+    _persist_inventory()
     append_runtime_event(
         "runtime.config.applied",
         entry,
@@ -179,6 +263,7 @@ async def remove_config(config_id: str) -> bool:
     entry = registry.remove(config_id)
     if entry is None:
         return False
+    _persist_inventory()
     append_runtime_event(
         "runtime.config.removed",
         entry,
@@ -202,11 +287,57 @@ async def _client_for(config_id: str) -> ReolinkClient:
         use_https=config.use_https,
     )
     runtime_data.clients[config_id] = client
+    await _subscribe_client(config_id, client)
     return client
+
+
+def _channel_states(channels: list[dict[str, Any]], *, connected: bool | None = None) -> dict[str, Any]:
+    return {
+        str(channel.get("hardware_id") or channel["channel"]): {
+            "connected": bool(channel.get("online")) if connected is None else connected,
+            "sleeping": bool(channel.get("sleeping")),
+            "detections": dict(channel.get("detections") or {}),
+        }
+        for channel in channels
+    }
+
+
+def _emit_detection_transitions(
+    entry: dict[str, Any],
+    previous: list[dict[str, Any]],
+    current: list[dict[str, Any]],
+) -> None:
+    if not previous:
+        return
+    previous_by_id = {
+        str(channel.get("hardware_id") or channel["channel"]): channel for channel in previous
+    }
+    event_names = {
+        "motion": "motion.detected",
+        "person": "person.detected",
+        "vehicle": "vehicle.detected",
+        "pet": "pet.detected",
+        "visitor": "doorbell.pressed",
+        "package": "package.detected",
+    }
+    for channel in current:
+        channel_id = str(channel.get("hardware_id") or channel["channel"])
+        old = previous_by_id.get(channel_id)
+        if old is None:
+            continue
+        old_detections = old.get("detections") or {}
+        for detection, active in (channel.get("detections") or {}).items():
+            if active and not old_detections.get(detection) and detection in event_names:
+                append_runtime_event(
+                    event_names[detection],
+                    entry,
+                    {"channel_id": channel_id, "detection": detection},
+                )
 
 
 def _publish_state(entry: dict[str, Any], snapshot: dict[str, Any]) -> None:
     config_id = str(entry["config_id"])
+    previous_channels = list(entry.get("channels") or [])
     entry["channels"] = list(snapshot.get("channels") or [])
     entry["device_name"] = snapshot.get("name")
     entry["model"] = snapshot.get("model")
@@ -215,22 +346,18 @@ def _publish_state(entry: dict[str, Any], snapshot: dict[str, Any]) -> None:
     entry["is_nvr"] = bool(snapshot.get("is_nvr"))
     entry["is_battery"] = bool(snapshot.get("is_battery"))
     entry["availability"] = "online"
-    entry["last_success_at"] = datetime.now(UTC).isoformat()
+    entry["last_success_at"] = runtime_data.wall_clock().isoformat()
     entry["last_error_category"] = None
     entry["consecutive_failures"] = 0
     state = {
         "connected": bool(snapshot.get("connected")),
         "camera_count": int(snapshot.get("camera_count") or 0),
         "stale": False,
-        "channels": {
-            str(channel.get("hardware_id") or channel["channel"]): {
-                "connected": bool(channel.get("online")),
-                "sleeping": bool(channel.get("sleeping")),
-            }
-            for channel in entry["channels"]
-        },
+        "channels": _channel_states(entry["channels"]),
     }
     registry.update_state(config_id, state, device_id=entry["device_id"])
+    _emit_detection_transitions(entry, previous_channels, entry["channels"])
+    _persist_inventory()
     task = schedule_telemetry_delivery(
         process_state=runtime.process_state,
         telemetry_client=telemetry,
@@ -252,6 +379,7 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     async with runtime_data.locks.setdefault(config_id, asyncio.Lock()):
         try:
             snapshot = await (await _client_for(config_id)).refresh()
+            _validate_snapshot_identity(snapshot)
         except Exception as exc:  # noqa: BLE001 - upstream exposes a broad error surface
             await _discard_client(config_id)
             logger.warning(
@@ -271,13 +399,7 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
                 "connected": False,
                 "camera_count": len(entry.get("channels", [])),
                 "stale": True,
-                "channels": {
-                    str(channel.get("hardware_id") or channel["channel"]): {
-                        "connected": False,
-                        "sleeping": bool(channel.get("sleeping")),
-                    }
-                    for channel in entry.get("channels", [])
-                },
+                "channels": _channel_states(entry.get("channels", []), connected=False),
             }
             registry.update_state(config_id, state, device_id=entry["device_id"])
             if was_online:
@@ -301,14 +423,16 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             interval = max(interval, 900)
         failures = int(entry.get("consecutive_failures", 0))
         interval = min(900, interval * (2 ** min(failures, 4)))
-        entry["next_poll_at"] = time.monotonic() + interval
+        if config_id in runtime_data.subscriptions:
+            interval = max(interval, 300)
+        entry["next_poll_at"] = runtime_data.monotonic() + interval
         return snapshot
 
 
 async def poll_devices() -> None:
     while True:
         await asyncio.sleep(2)
-        now = time.monotonic()
+        now = runtime_data.monotonic()
         due: list[dict[str, Any]] = []
         for config_id in registry.ids():
             entry = registry.get(config_id)
@@ -323,6 +447,12 @@ async def poll_devices() -> None:
 async def close_clients() -> None:
     for config_id in list(runtime_data.clients):
         await _discard_client(config_id)
+
+
+async def process_push_signal(signal: PushSignal) -> None:
+    entry = registry.get(signal.config_id)
+    if entry is not None:
+        await refresh_entry(entry)
 
 
 def _register_automation_actions() -> None:

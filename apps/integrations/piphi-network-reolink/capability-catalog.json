@@ -2,7 +2,7 @@
   "catalog_version": "1.0",
   "integration_id": "piphi-network-reolink",
   "coverage_mode": "model_negotiated_reolink_camera_and_nvr",
-  "reviewed_at": "2026-10-22",
+  "reviewed_at": "2026-11-28",
   "sources": {
     "reolink_aio": "https://github.com/starkillerOG/reolink_aio",
     "reolink_aio_api": "https://github.com/starkillerOG/reolink_aio/blob/main/reolink_aio/api.py",
@@ -17,19 +17,19 @@
       "source_refs": ["reolink_aio", "core_vocabulary"],
       "reason": "The first milestone securely configures a host, refreshes host data, discovers NVR channels, publishes aggregate availability, and exposes read-only refresh.",
       "state": ["connected", "camera_count"],
-      "events": ["runtime.config.applied"],
+      "events": ["runtime.config.applied", "device.unavailable", "device.restored"],
       "conditions": ["connected_is"],
       "actions": ["refresh"]
     },
     {
       "id": "detection-state-and-events",
-      "status": "planned",
+      "status": "implemented",
       "scope": ["models-advertising-each-detection-type"],
       "source_refs": ["reolink_aio_api"],
-      "reason": "Motion and AI detections need baseline suppression, transition deduplication, TCP push subscription recovery, and representative model fixtures.",
+      "reason": "Model-scoped detection state uses baseline suppression, transition deduplication, bounded Baichuan push refresh, reconnect, and polling fallback.",
       "state": ["motion_detected", "person_detected", "vehicle_detected", "pet_detected", "visitor_detected", "package_detected"],
       "events": ["motion.detected", "person.detected", "vehicle.detected", "pet.detected", "doorbell.pressed", "package.detected"],
-      "conditions": ["motion_is_detected", "detection_type_is"],
+      "conditions": [],
       "actions": []
     },
     {

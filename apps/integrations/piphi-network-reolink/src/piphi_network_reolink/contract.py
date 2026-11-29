@@ -22,6 +22,12 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     "connected": {"kind": "sensor", "unit": "bool"},
     "camera_count": {"kind": "sensor", "unit": "cameras"},
     "refresh": {"kind": "action"},
+    "motion_detected": {"kind": "sensor", "unit": "bool"},
+    "person_detected": {"kind": "sensor", "unit": "bool"},
+    "vehicle_detected": {"kind": "sensor", "unit": "bool"},
+    "pet_detected": {"kind": "sensor", "unit": "bool"},
+    "visitor_detected": {"kind": "sensor", "unit": "bool"},
+    "package_detected": {"kind": "sensor", "unit": "bool"},
 }
 
 COMMANDS: dict[str, dict[str, Any]] = {

@@ -1,10 +1,19 @@
 FROM python:3.12-slim
 WORKDIR /app
-ENV PDM_CHECK_UPDATE=false PDM_USE_VENV=false
+LABEL org.opencontainers.image.title="PiPhi Network Reolink" \
+      org.opencontainers.image.source="https://github.com/PiPhi-io/piphi-network-reolink" \
+      org.opencontainers.image.licenses="Apache-2.0"
+ENV PDM_CHECK_UPDATE=false PDM_USE_VENV=false PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY pyproject.toml pdm.lock ./
 RUN pip install --no-cache-dir "pdm==2.29.7" \
     && pdm sync --prod --no-self
 COPY src ./src
-RUN pdm sync --prod --no-editable
+RUN pdm sync --prod --no-editable \
+    && mkdir -p /app/data \
+    && chown -R 65532:65532 /app/data
+USER 65532:65532
+VOLUME ["/app/data"]
 EXPOSE 4225
-CMD ["pdm", "run", "uvicorn", "piphi_network_reolink.main:app", "--host", "0.0.0.0", "--port", "4225"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4225/health', timeout=3).read()"]
+CMD ["pdm", "run", "python", "-m", "uvicorn", "piphi_network_reolink.main:app", "--host", "0.0.0.0", "--port", "4225"]

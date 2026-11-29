@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-reolink",
   "name": "Reolink cameras",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "description": "Securely verify and monitor local powered Reolink cameras and NVR channels.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -17,7 +17,7 @@
     "website": "https://piphi.io"
   },
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-reolink:0.2.0",
+  "image": "ghcr.io/piphi-io/piphi-network-reolink:0.3.1",
   "platforms": [
     "linux"
   ],
@@ -25,7 +25,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-reolink:0.2.0",
+        "image": "ghcr.io/piphi-io/piphi-network-reolink:0.3.1",
         "ports": [
           {
             "container": 4225,
@@ -34,7 +34,8 @@
         ],
         "environment": {
           "LOG_LEVEL": "info",
-          "PIPHI_AUTOMATION_LEDGER_PATH": "/app/data/automation-actions.sqlite3"
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/app/data/automation-actions.sqlite3",
+          "PIPHI_REOLINK_INVENTORY_PATH": "/app/data/reolink-inventory.json"
         },
         "volumes": [
           {
@@ -113,6 +114,30 @@
     },
     "refresh": {
       "kind": "action"
+    },
+    "motion_detected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "person_detected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "vehicle_detected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "pet_detected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "visitor_detected": {
+      "kind": "sensor",
+      "unit": "bool"
+    },
+    "package_detected": {
+      "kind": "sensor",
+      "unit": "bool"
     }
   },
   "commands": {
@@ -212,7 +237,7 @@
       "manual"
     ],
     "connectivity": "local",
-    "offline_support": "Last-known inventory and stale availability remain visible without internet; the device must be reachable on the local network."
+    "offline_support": "partial"
   },
   "onboarding": {
     "mode": "manual"

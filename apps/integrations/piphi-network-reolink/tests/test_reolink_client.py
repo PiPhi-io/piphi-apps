@@ -80,8 +80,9 @@ async def test_refresh_normalizes_nvr_channels_and_filters_features() -> None:
         "online": True,
         "sleeping": False,
         "is_doorbell": False,
-        "features": ["ptz", "snapshot", "stream"],
-    }
+            "features": ["ptz", "snapshot", "stream"],
+            "detections": {},
+        }
     assert snapshot["channels"][1]["features"] == ["battery", "stream"]
 
 

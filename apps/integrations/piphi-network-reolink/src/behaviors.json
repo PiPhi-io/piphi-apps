@@ -8,7 +8,7 @@
       "description": "A configured Reolink camera, NVR, or NVR channel.",
       "deviceClass": "camera",
       "entityType": "camera",
-      "capabilities": ["connected", "camera_count", "refresh"],
+      "capabilities": ["connected", "camera_count", "motion_detected", "person_detected", "vehicle_detected", "pet_detected", "visitor_detected", "package_detected", "refresh"],
       "targeting": {
         "scopes": ["config", "selection"],
         "fanout": {
@@ -27,6 +27,78 @@
           "capability": "runtime.configuration",
           "runtime": {"event": "runtime.config.applied", "source": "integration"},
           "freshness": {"maxAgeSeconds": 300, "staleDataMode": "block"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "device_unavailable",
+          "label": "Reolink device unavailable",
+          "description": "Start after a configured host becomes unavailable.",
+          "capability": "connected",
+          "runtime": {"event": "device.unavailable", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 300, "staleDataMode": "allow"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "device_restored",
+          "label": "Reolink device restored",
+          "description": "Start after a configured host recovers.",
+          "capability": "connected",
+          "runtime": {"event": "device.restored", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 300, "staleDataMode": "allow"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "motion_detected",
+          "label": "Motion detected",
+          "description": "Start on a negotiated channel motion transition.",
+          "capability": "motion_detected",
+          "runtime": {"event": "motion.detected", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 60, "staleDataMode": "block"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "person_detected",
+          "label": "Person detected",
+          "description": "Start on a negotiated channel person transition.",
+          "capability": "person_detected",
+          "runtime": {"event": "person.detected", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 60, "staleDataMode": "block"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "vehicle_detected",
+          "label": "Vehicle detected",
+          "description": "Start on a negotiated channel vehicle transition.",
+          "capability": "vehicle_detected",
+          "runtime": {"event": "vehicle.detected", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 60, "staleDataMode": "block"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "pet_detected",
+          "label": "Pet detected",
+          "description": "Start on a negotiated channel pet transition.",
+          "capability": "pet_detected",
+          "runtime": {"event": "pet.detected", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 60, "staleDataMode": "block"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "visitor_detected",
+          "label": "Doorbell pressed",
+          "description": "Start on a negotiated doorbell visitor transition.",
+          "capability": "visitor_detected",
+          "runtime": {"event": "doorbell.pressed", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 60, "staleDataMode": "block"},
+          "ui": {"group": "when"}
+        },
+        {
+          "id": "package_detected",
+          "label": "Package detected",
+          "description": "Start on a negotiated package transition.",
+          "capability": "package_detected",
+          "runtime": {"event": "package.detected", "source": "integration"},
+          "freshness": {"maxAgeSeconds": 60, "staleDataMode": "block"},
           "ui": {"group": "when"}
         }
       ],

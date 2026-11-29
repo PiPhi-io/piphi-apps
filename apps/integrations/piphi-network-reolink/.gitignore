@@ -1,4 +1,7 @@
 .venv/
+.pdm-python
+.hypothesis/
+.coverage
 __pycache__/
 *.pyc
 .env
@@ -6,3 +9,4 @@ dist/
 build/
 *.spec
 data/*.sqlite3
+data/*.json
