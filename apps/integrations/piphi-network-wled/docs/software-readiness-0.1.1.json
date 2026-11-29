@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "package_id": "piphi-network-wled",
+  "version": "0.1.1",
+  "software_readiness_score": 92,
+  "source": {
+    "repository": "https://github.com/PiPhi-io/piphi-apps",
+    "revision": "09b7468e17f327bb6e8b409f3680e99d36923023",
+    "source_pr": "https://github.com/PiPhi-io/piphi-apps/pull/170",
+    "tag": "apps/piphi-network-wled/v0.1.1"
+  },
+  "release": {
+    "url": "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-wled/v0.1.1",
+    "workflow_run": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46321424094",
+    "image": "ghcr.io/piphi-io/piphi-network-wled@sha256:a42ec28a46a99febca6308499fe16ed0c687040b824e96a4eedd71f3f3004961",
+    "index_digest": "sha256:a42ec28a46a99febca6308499fe16ed0c687040b824e96a4eedd71f3f3004961",
+    "platform_manifests": {
+      "linux/amd64": "sha256:60f61310f2566c62cd6e9625ba2bac12984d29bbb4fc54cc2c5190165a62ba90",
+      "linux/arm64": "sha256:feabc1525ee177083ba3bec5c52e97748f2b7787de2af9a73ebe8f5bbceccadb"
+    },
+    "attestation_manifests": [
+      "sha256:c8470b868dedc6d5f789221c887187b75c3d421983f35695fbafbd44f494fbf4",
+      "sha256:8845f0d8b31944d3d0804d083489987d6bc9b8fef984fe69b9dd9a6f9560c0a2"
+    ],
+    "attestations": {
+      "spdx_sbom_predicate": "https://spdx.dev/Document",
+      "slsa_provenance_predicate": "https://slsa.dev/provenance/v1",
+      "github_attestation_verified": true,
+      "source_revision_verified": true
+    },
+    "assets": {
+      "release-evidence.json": "sha256:0ea641469a9c30643730a3471c50adc5949db0e5e0db335f4c2f884fd2f196cb",
+      "registry-proposal.json": "sha256:69188b28d537e010bd1fc9bdcdf2f55bdea74fb6b8d3018f298e199fcc6f2023"
+    }
+  },
+  "exact_image_smoke": {
+    "script": "scripts/qualify_release_image.py",
+    "image": "ghcr.io/piphi-io/piphi-network-wled@sha256:a42ec28a46a99febca6308499fe16ed0c687040b824e96a4eedd71f3f3004961",
+    "passed": true,
+    "checks": {
+      "platforms_amd64_arm64": true,
+      "spdx_and_slsa_attestations": true,
+      "exact_oci_labels": true,
+      "uid_gid_10001": true,
+      "read_only_root": true,
+      "capabilities_dropped": true,
+      "no_new_privileges": true,
+      "auth_missing_denied": true,
+      "auth_valid_accepted": true,
+      "state_volume_writable_and_valid_json": true,
+      "stale_recovery": true,
+      "restart_reconfiguration": true
+    }
+  },
+  "released_cli": {
+    "package": "@piphi-network/cli@0.6.1",
+    "fallback_used": false,
+    "passed_commands": [
+      "validate -C .",
+      "inspect -C .",
+      "publish-check -C .",
+      "registry prepare -C . --kind integration --repo-url https://github.com/PiPhi-io/piphi-apps --ref apps/piphi-network-wled/v0.1.1",
+      "registry verify /tmp/opencode/wled-cli-registry-proposal.json",
+      "registry submit /tmp/opencode/wled-cli-registry-proposal.json --registry-repo PiPhi-io/piphi-nework-registry"
+    ],
+    "submit_workflow": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46322056110"
+  },
+  "registry": {
+    "pull_request": "https://github.com/PiPhi-io/piphi-nework-registry/pull/170",
+    "merge_commit": "1cff69b3206e831d75e3b02d4f4645ce684e736a",
+    "post_merge_ci": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46322251782",
+    "image_digest": "sha256:a42ec28a46a99febca6308499fe16ed0c687040b824e96a4eedd71f3f3004961",
+    "quality_tier": "unrated",
+    "governance": {
+      "schema_version": 1,
+      "publication_status": "draft",
+      "rollout_percent": 0,
+      "lifecycle_status": "active",
+      "qualification": {"status": "unverified"}
+    }
+  },
+  "qualification": {
+    "software": "deterministic-fixture-and-exact-artifact-qualified",
+    "physical_live": "unverified",
+    "claim": "No physical WLED controller, firmware/model matrix, Wi-Fi or mDNS environment, LED electrical behavior, or soak qualification is claimed."
+  }
+}
