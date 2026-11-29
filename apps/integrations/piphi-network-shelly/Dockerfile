@@ -5,12 +5,13 @@ COPY pyproject.toml pdm.lock ./
 RUN pdm export --prod --without-hashes -o requirements.txt
 
 FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
-ARG VERSION=0.1.1
-ARG VCS_REF=unknown
+ARG RELEASE_VERSION=0.1.2
+ARG SOURCE_REVISION=unknown
+ARG SOURCE_REPOSITORY=https://github.com/PiPhi-io/piphi-apps
 LABEL org.opencontainers.image.title="piphi-network-shelly" \
-      org.opencontainers.image.version=$VERSION \
-      org.opencontainers.image.revision=$VCS_REF \
-      org.opencontainers.image.source="https://github.com/PiPhi-io/piphi-apps" \
+      org.opencontainers.image.version=$RELEASE_VERSION \
+      org.opencontainers.image.revision=$SOURCE_REVISION \
+      org.opencontainers.image.source=$SOURCE_REPOSITORY \
       org.opencontainers.image.licenses="Apache-2.0"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8090
 WORKDIR /app
