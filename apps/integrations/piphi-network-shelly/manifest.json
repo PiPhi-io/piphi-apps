@@ -3,7 +3,7 @@
   "manifest_version": "1.0",
   "id": "piphi-network-shelly",
   "name": "Shelly Gen2+",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Local push monitoring and allowlisted switch control for mains-powered Shelly Gen2, Gen3, and Gen4 devices.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -15,13 +15,13 @@
   },
   "maintainer": {"name": "PiPhi Network", "website": "https://piphi.io"},
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-shelly:0.1.2",
+  "image": "ghcr.io/piphi-io/piphi-network-shelly:0.1.3",
   "platforms": ["linux"],
   "runtime": {
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-shelly:0.1.2",
+        "image": "ghcr.io/piphi-io/piphi-network-shelly:0.1.3",
         "ports": [{"container": 8090}],
         "environment": {
           "LOG_LEVEL": "info",

@@ -36,6 +36,14 @@ async def diagnostics():
                     "connected": sessions.get(str(entry["config_id"])).connected
                     if sessions.get(str(entry["config_id"]))
                     else False,
+                    "notification_queue": {
+                        "capacity": sessions[str(entry["config_id"])].queue.maxsize,
+                        "depth": sessions[str(entry["config_id"])].queue.qsize(),
+                        "saturations": sessions[str(entry["config_id"])].queue_saturations,
+                        "dropped": sessions[str(entry["config_id"])].dropped_notifications,
+                    }
+                    if str(entry["config_id"]) in sessions
+                    else None,
                 }
                 for entry in registry.entries.values()
             ],

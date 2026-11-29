@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "rubric_id": "piphi-software-readiness-v1",
+  "rubric_path": "docs/software-readiness-rubric.json",
+  "package_id": "piphi-network-shelly",
+  "package_version": "0.1.3",
+  "assessment_date": "2026-11-29",
+  "assessor": "PiPhi Shelly rubric lead",
+  "claimed_score": 81,
+  "criteria": [
+    {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-matrix.json", "tests/test_contract.py"]},
+    {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_shelly/state.py::make_entry", "tests/test_reconciliation.py::test_dhcp_move_preserves_mac_but_rejects_identity_change"]},
+    {"id": "contract_alignment", "status": "awarded", "points": 5, "evidence": ["tests/test_conformance.py::test_outbound_core_contracts_and_cross_contract_consistency"]},
+    {"id": "truthful_scope", "status": "awarded", "points": 5, "evidence": ["capability-matrix.json", "tests/test_protocol.py::test_dynamic_component_ids_never_leak"]},
+
+    {"id": "transactional_configuration", "status": "awarded", "points": 4, "evidence": ["src/piphi_network_shelly/state.py::_apply_config_locked", "tests/test_reconciliation.py::test_dhcp_move_preserves_mac_but_rejects_identity_change"]},
+    {"id": "restart_persistence", "status": "awarded", "points": 4, "evidence": ["tests/test_conformance.py::test_command_replay_rejections_and_unknown_write_outcome", "tests/test_hardening.py::test_corrupt_action_ledger_fails_closed_then_supports_explicit_recovery"]},
+    {"id": "failure_recovery_freshness", "status": "awarded", "points": 4, "evidence": ["tests/test_reconciliation.py::test_disconnect_stale_reconnect_and_recovery", "tests/test_hardening.py::test_notification_full_status_malformed_events_disconnect_and_dedupe_bounds"]},
+    {"id": "concurrency_shutdown", "status": "awarded", "points": 4, "evidence": ["tests/test_hardening.py::test_same_config_reconfigure_race_is_serialized", "src/piphi_network_shelly/state.py::config_lock"]},
+    {"id": "background_task_isolation", "status": "awarded", "points": 4, "evidence": ["tests/test_hardening.py::test_unexpected_reconciliation_failure_isolated_and_recovers"]},
+
+    {"id": "runtime_auth", "status": "awarded", "points": 3, "evidence": ["tests/test_conformance.py::test_actuator_profile_and_runtime_auth_enforcement", "tests/test_hardening.py::test_runtime_routes_deconfigure_contract_and_auth_edges"]},
+    {"id": "network_target_policy", "status": "awarded", "points": 4, "evidence": ["tests/test_protocol.py::test_dns_rebinding_public_or_mixed_answers_fail_before_connect", "src/piphi_network_shelly/shelly_client.py::PinnedResolver"]},
+    {"id": "transport_secrets", "status": "awarded", "points": 3, "evidence": ["tests/test_hardening.py::test_tls_configuration_matrix_fails_closed", "tests/test_hardening.py::test_http_auth_and_response_failure_matrix"]},
+    {"id": "redaction_privacy", "status": "awarded", "points": 3, "evidence": ["tests/test_hardening.py::test_diagnostics_state_and_events_redact_host_and_password", "tests/test_conformance.py::test_outbound_core_contracts_and_cross_contract_consistency"]},
+    {"id": "least_privilege", "status": "awarded", "points": 2, "evidence": ["Dockerfile", "manifest.json", "scripts/verify_exact_image.py"]},
+
+    {"id": "protocol_fixtures", "status": "awarded", "points": 3, "evidence": ["tests/fixtures/device-matrix.json", "tests/fixtures/ha", "tests/test_hardening.py::test_declared_gen2_gen3_gen4_component_fixture_matrix_is_bounded"]},
+    {"id": "failure_transitions", "status": "awarded", "points": 3, "evidence": ["tests/test_reconciliation.py", "tests/test_hardening.py::test_switch_write_failure_and_postcondition_matrix"]},
+    {"id": "public_seams", "status": "awarded", "points": 3, "evidence": ["tests/test_conformance.py", "tests/test_hardening.py::test_http_auth_and_response_failure_matrix"]},
+    {"id": "race_restart", "status": "awarded", "points": 3, "evidence": ["tests/test_hardening.py::test_same_config_reconfigure_race_is_serialized", "tests/test_hardening.py::test_corrupt_action_ledger_fails_closed_then_supports_explicit_recovery"]},
+    {"id": "coverage_reproducibility", "status": "awarded", "points": 3, "evidence": ["pdm.lock", "pyproject.toml", "scripts/validate_coverage.py"]},
+
+    {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_shelly/settings.py", "Dockerfile"]},
+    {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/verify_exact_image.py"]},
+    {"id": "immutable_multiarch", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The changed 0.1.3 runtime image is not published yet."},
+    {"id": "sbom_provenance", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The changed 0.1.3 runtime image is not published yet."},
+    {"id": "released_cli_gates", "status": "not_awarded", "points": 0, "evidence": ["npx --yes @piphi-network/cli@0.6.1 validate -C .", "npx --yes @piphi-network/cli@0.6.1 inspect -C .", "npx --yes @piphi-network/cli@0.6.1 publish-check -C .", "npx --yes @piphi-network/cli@0.6.1 registry prepare", "npx --yes @piphi-network/cli@0.6.1 registry verify"], "limitation": "Submit is deferred until the immutable 0.1.3 digest exists."},
+
+    {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_shelly/routes/health.py", "tests/test_hardening.py::test_notification_queue_saturation_is_bounded_observable_and_reconciled"]},
+    {"id": "exact_image_smoke", "status": "not_awarded", "points": 0, "evidence": ["scripts/verify_exact_image.py"], "limitation": "The script requires the unpublished 0.1.3 immutable digest."},
+    {"id": "release_record", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The 0.1.3 release record does not exist yet."},
+    {"id": "registry_review", "status": "not_awarded", "points": 0, "evidence": [], "limitation": "The reviewed 0.1.3 digest update is deferred until publication."},
+    {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["docs/qualification.md", "manifest.json", "docs/software-readiness-rubric.md"]}
+  ],
+  "limitations": [
+    "No physical Shelly, model/firmware compatibility, network-environment, or soak qualification is claimed.",
+    "Release-only criteria remain unawarded until the exact changed 0.1.3 image and reviewed registry digest exist."
+  ],
+  "qualification": {
+    "software": "deterministic-fixture-qualified",
+    "physical_live": "unverified",
+    "claim": "This score does not establish physical Shelly model or firmware qualification."
+  }
+}

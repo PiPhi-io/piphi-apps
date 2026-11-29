@@ -9,14 +9,16 @@
     "enforcement": "full",
     "commands": [
       "pdm install --check",
-      "pdm run ruff check src tests",
-      "pdm run pytest --cov=piphi_network_shelly --cov-fail-under=80",
+      "pdm run ruff check src tests scripts",
+      "pdm run pytest --cov=piphi_network_shelly --cov-branch --cov-report=json:coverage.json --cov-fail-under=90",
+      "pdm run python scripts/validate_coverage.py",
+      "pdm run python scripts/validate_software_readiness.py",
       "pdm run python scripts/validate.py"
     ],
     "build_container": true
   },
   "packages": [{
-    "id": "piphi-network-shelly", "type": "integration", "version": "0.1.2",
+    "id": "piphi-network-shelly", "type": "integration", "version": "0.1.3",
     "manifest": "manifest.json",
     "release": {"tag": "apps/{package_id}/v{version}", "commands": []},
     "artifact": {"kind": "oci", "context": ".", "dockerfile": "Dockerfile", "platforms": ["linux/amd64", "linux/arm64"]},
