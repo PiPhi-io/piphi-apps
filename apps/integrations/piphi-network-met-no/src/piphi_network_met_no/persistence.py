@@ -15,7 +15,10 @@ class RuntimeStore:
             return {"entries": {}}
         if self.path.stat().st_mode & 0o077:
             raise PermissionError("runtime state must not be group/world accessible")
-        data = json.loads(self.path.read_text())
+        try:
+            data = json.loads(self.path.read_text())
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {"entries": {}}
         return data if isinstance(data, dict) and isinstance(data.get("entries"), dict) else {"entries": {}}
 
     def save(self, entries: dict[str, Any]) -> None:

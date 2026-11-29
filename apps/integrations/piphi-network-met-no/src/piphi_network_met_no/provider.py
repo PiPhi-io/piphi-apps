@@ -114,7 +114,10 @@ class MetNoClient:
         if response.status_code == 304:
             if not cached or not isinstance(cached.get("payload"), dict):
                 raise ProviderError("cold_304", 304)
-            payload = cached["payload"]
+            try:
+                payload = validate_payload(cached["payload"])
+            except ProviderError as exc:
+                raise ProviderError("cold_304", 304) from exc
             not_modified = True
         elif response.status_code in (200, 203):
             try:
@@ -159,13 +162,14 @@ def normalize(payload: dict[str, Any], timezone: str, now: datetime | None = Non
     all_intervals: list[dict[str, Any]] = []
     for index, (stamp, data) in enumerate(rows):
         details = data["instant"]["details"]
-        next_period = data.get("next_1_hours") or data.get("next_6_hours") or data.get("next_12_hours") or {}
+        one_hour = data.get("next_1_hours")
+        next_period = one_hour or data.get("next_6_hours") or data.get("next_12_hours") or {}
         interval_end = rows[index + 1][0] if index + 1 < len(rows) else stamp + timedelta(hours=1)
         item: dict[str, Any] = {"interval_start": stamp.isoformat().replace("+00:00", "Z"), "interval_end": interval_end.isoformat().replace("+00:00", "Z")}
         for name, source in current_map.items():
             if (value := _finite(details.get(source))) is not None:
                 item[name] = value
-        period_details = next_period.get("details", {}) if isinstance(next_period, dict) else {}
+        period_details = one_hour.get("details", {}) if isinstance(one_hour, dict) else {}
         period_summary = next_period.get("summary", {}) if isinstance(next_period, dict) else {}
         if (value := _finite(period_details.get("precipitation_amount"))) is not None:
             item["precipitation_mm"] = value
@@ -185,10 +189,13 @@ def normalize(payload: dict[str, Any], timezone: str, now: datetime | None = Non
         precipitation = [x["precipitation_mm"] for x in items if "precipitation_mm" in x]
         if not temperatures:
             continue
-        daily.append({
+        daily_item: dict[str, Any] = {
             "date": local_day.isoformat(), "temperature_high_c": max(temperatures), "temperature_low_c": min(temperatures),
-            "precipitation_mm": round(sum(precipitation), 3), "source_interval_start": items[0]["interval_start"], "source_interval_end": items[-1]["interval_end"],
+            "source_interval_start": items[0]["interval_start"], "source_interval_end": items[-1]["interval_end"],
             **({"condition": next((x["condition"] for x in items if "condition" in x), None)} if any("condition" in x for x in items) else {}),
-        })
+        }
+        if precipitation:
+            daily_item["precipitation_mm"] = round(sum(precipitation), 3)
+        daily.append(daily_item)
     updated = properties.get("meta", {}).get("updated_at")
     return {"current": current, "hourly_forecast": hourly, "daily_forecast": daily, "source_updated_at": updated}
