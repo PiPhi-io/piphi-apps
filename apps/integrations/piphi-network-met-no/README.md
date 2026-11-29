@@ -48,8 +48,8 @@ Non-health endpoints fail closed unless Core provides `PIPHI_INTEGRATION_INTERNA
 The manifest requires a read-only, all-capabilities-dropped container and persistent `/var/lib/piphi/met-no` state:
 
 ```bash
-docker build -t piphi-network-met-no:0.1.1 .
-pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.1 --version 0.1.1 --revision "$(git rev-parse HEAD)"
+docker build -t piphi-network-met-no:0.1.2 .
+pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.2 --version 0.1.2 --revision "$(git rev-parse HEAD)"
 ```
 
 Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume, verifies restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak.
