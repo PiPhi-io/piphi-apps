@@ -1,0 +1,42 @@
+{
+  "contract": "piphi.native-bundle-authoring.v1",
+  "package_id": "awair-element-local-api",
+  "package_version": "0.1.15",
+  "binary": "dist/binary/awair-element-local-api-windows-x86_64.exe",
+  "target": {
+    "platform": "windows",
+    "architecture": "amd64"
+  },
+  "bundle": {
+    "entrypoint": "bin/awair-element-local-api-windows-x86_64.exe",
+    "args": [],
+    "environment": {
+      "PORT": "3665"
+    },
+    "working_directory": ".",
+    "endpoint": {
+      "port": 3665,
+      "allowed_path_prefixes": [
+        "/health",
+        "/diagnostics",
+        "/manifest.json",
+        "/discover",
+        "/entities",
+        "/state",
+        "/command",
+        "/config",
+        "/configs/sync",
+        "/deconfigure",
+        "/ui-config",
+        "/events"
+      ],
+      "allowed_methods": ["GET", "POST"]
+    }
+  },
+  "signing": {
+    "kind": "authenticode",
+    "identity": "REPLACE_WITH_INSTALLED_CERTIFICATE_SUBJECT",
+    "timestamp_url": "http://timestamp.digicert.com"
+  },
+  "artifact_base_url": "https://github.com/PiPhi-io/piphi-apps/releases/download/awair-windows-pilot-0.1.15"
+}

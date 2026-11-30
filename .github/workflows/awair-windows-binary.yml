@@ -1,0 +1,33 @@
+name: Awair Windows executable pilot
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/integrations/piphi-network-awair-element/**
+      - .github/workflows/awair-windows-binary.yml
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: apps/integrations/piphi-network-awair-element
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pdm==2.29.7
+      - run: pdm install --check -G dev -G binary
+      - run: pdm run pytest -q
+      - run: pdm run python scripts/build_binary.py --clean
+      - run: pdm run python scripts/smoke_binary.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awair-element-windows-amd64-unsigned
+          path: apps/integrations/piphi-network-awair-element/dist/binary/*.exe
+          if-no-files-found: error
