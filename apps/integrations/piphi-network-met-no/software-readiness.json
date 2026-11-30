@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "rubric_id": "piphi-software-readiness-v1",
+  "rubric_path": "docs/software-readiness-rubric.json",
+  "package_id": "piphi-network-met-no",
+  "package_version": "0.1.2",
+  "assessment_date": "2026-11-30",
+  "assessor": "PiPhi MET.no rubric lead",
+  "claimed_score": 96,
+  "category_scores": {
+    "contract_capability": 20,
+    "lifecycle_recovery": 20,
+    "security_privacy": 11,
+    "test_architecture": 15,
+    "runtime_supply_chain": 15,
+    "operational_evidence": 15
+  },
+  "release": {
+    "url": "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-met-no/v0.1.2",
+    "source_revision": "06de1a754d2e48b8f70e4929db62cca09ca9c06d",
+    "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.2",
+    "image_digest": "sha256:6569acc836cc64b2bea0851c1c4c9c36c8a3ade860894bfe438c767c5e56ecc9",
+    "manifest_sha256": "0a9d1761ac1125bc3466926eb639c90ef8f6ef65b484f07512a3e12cb5ae4928",
+    "behaviors_sha256": "9fb905908271f004c1723e38665721f99c4764f6610979e1addf919fa3260f07",
+    "release_evidence_asset_sha256": "f5c29342afec409fc202559739c76029ca46f506b57e82c2c9fea5ae5fc28ae3",
+    "registry_proposal_asset_sha256": "e1ff9fdc1a0b930ba8a6a0308961df4874cf9dd9ebce4dea7a65993976fb9f40"
+  },
+  "automation": {
+    "source_ci": [
+      "https://github.com/PiPhi-io/piphi-apps/actions/runs/46323413044",
+      "https://github.com/PiPhi-io/piphi-apps/actions/runs/46323413473"
+    ],
+    "release_qualification": {
+      "url": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46327471731",
+      "artifact_gates": "passed",
+      "workflow_conclusion": "failure_after_evidence_upload",
+      "workflow_limitation": "GitHub release creation returned 403 after exact-image, multi-architecture, SBOM, provenance, attestation, and evidence gates passed; the release and unchanged evidence assets were then created with the authenticated repository CLI."
+    },
+    "registry_submission": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46327922302",
+    "registry_post_merge_ci": "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46328144983",
+    "released_cli_version": "0.6.1",
+    "released_cli_commands": ["validate", "inspect", "publish-check", "registry prepare", "registry verify", "registry submit"]
+  },
+  "reviews": {
+    "source_pull_requests": [
+      "https://github.com/PiPhi-io/piphi-apps/pull/169",
+      "https://github.com/PiPhi-io/piphi-apps/pull/177",
+      "https://github.com/PiPhi-io/piphi-apps/pull/178",
+      "https://github.com/PiPhi-io/piphi-apps/pull/179",
+      "https://github.com/PiPhi-io/piphi-apps/pull/180"
+    ],
+    "registry_pull_request": "https://github.com/PiPhi-io/piphi-nework-registry/pull/173"
+  },
+  "criteria": [
+    {"id": "capability_inventory", "status": "awarded", "points": 5, "evidence": ["capability-catalog.json", "tests/test_contract.py::test_contract_catalog_manifest_and_runtime_are_synchronized"]},
+    {"id": "stable_identity", "status": "awarded", "points": 5, "evidence": ["src/piphi_network_met_no/provider.py::location_id", "tests/test_provider.py::test_coordinate_identity_is_stable_and_wire_safe"]},
+    {"id": "contract_alignment", "status": "awarded", "points": 5, "evidence": ["manifest.json", "src/behaviors.json", "tests/test_contract.py", "tests/test_runtime.py::test_runtime_testkit_config_entities_and_redacted_diagnostics"]},
+    {"id": "truthful_scope", "status": "awarded", "points": 5, "evidence": ["README.md", "capability-catalog.json", "manifest.json"]},
+
+    {"id": "transactional_configuration", "status": "awarded", "points": 4, "evidence": ["src/piphi_network_met_no/state.py::apply_config", "tests/test_runtime.py::test_transactional_reconfigure_keeps_old_entry_on_validation_failure", "tests/test_runtime.py::test_config_sync_replaces_removed_location"]},
+    {"id": "restart_persistence", "status": "awarded", "points": 4, "evidence": ["tests/test_persistence.py", "tests/test_runtime.py::test_etag_cache_persists_across_restart_and_corruption_recovers", "tests/test_runtime.py::test_restart_restores_last_good_as_stale", "scripts/qualify_release_image.py"]},
+    {"id": "failure_recovery_freshness", "status": "awarded", "points": 4, "evidence": ["tests/test_runtime.py::test_failure_preserves_last_good_then_recovery_clears_stale", "tests/test_runtime.py::test_error_quota_and_recovery_state_machine_uses_controlled_deadlines", "tests/test_provider.py::test_304_recovers_corrupted_cached_payload_unconditionally"]},
+    {"id": "concurrency_shutdown", "status": "awarded", "points": 4, "evidence": ["tests/test_runtime.py::test_inflight_refresh_cannot_resurrect_removed_config", "tests/test_runtime.py::test_inflight_refresh_cannot_overwrite_reconfigured_location", "tests/test_runtime.py::test_background_task_failure_is_consumed_and_shutdown_cancels_tasks"]},
+    {"id": "background_task_isolation", "status": "awarded", "points": 4, "evidence": ["src/piphi_network_met_no/state.py::_refresh_entry_isolated", "tests/test_runtime.py::test_unexpected_refresh_failure_isolated_and_marked_stale", "tests/test_runtime.py::test_background_task_failure_is_consumed_and_shutdown_cancels_tasks"]},
+
+    {"id": "runtime_auth", "status": "awarded", "points": 3, "evidence": ["tests/test_conformance.py::test_runtime_auth_fails_closed_except_health", "tests/test_conformance.py::test_missing_runtime_auth_configuration_is_unavailable", "scripts/qualify_release_image.py"]},
+    {"id": "network_target_policy", "status": "not_awarded", "points": 0, "evidence": ["src/piphi_network_met_no/provider.py"], "limitation": "The provider target is a fixed HTTPS URL, but this release does not independently prove connection-time DNS/IP pinning against rebinding."},
+    {"id": "transport_secrets", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_met_no/provider.py", "src/piphi_network_met_no/schemas.py", "tests/test_conformance.py"]},
+    {"id": "redaction_privacy", "status": "awarded", "points": 3, "evidence": ["docs/privacy.md", "tests/test_runtime.py::test_runtime_testkit_config_entities_and_redacted_diagnostics"]},
+    {"id": "least_privilege", "status": "awarded", "points": 2, "evidence": ["Dockerfile", "manifest.json", "scripts/qualify_release_image.py"]},
+
+    {"id": "protocol_fixtures", "status": "awarded", "points": 3, "evidence": ["tests/fixtures/locationforecast-schema-matrix.json", "tests/fixtures/timezone-interval-matrix.json", "tests/test_provider.py::test_schema_drift_and_partial_series_matrix_accepts_compatible_payloads", "tests/test_provider.py::test_timezone_matrix_preserves_utc_intervals_and_local_calendar_grouping"]},
+    {"id": "failure_transitions", "status": "awarded", "points": 3, "evidence": ["tests/test_provider.py::test_http_failures_are_typed", "tests/test_runtime.py::test_error_quota_and_recovery_state_machine_uses_controlled_deadlines", "scripts/container_state_probe.py"]},
+    {"id": "public_seams", "status": "awarded", "points": 3, "evidence": ["tests/test_conformance.py", "tests/test_runtime.py::test_runtime_testkit_config_entities_and_redacted_diagnostics", "tests/test_runtime.py::test_config_sync_replaces_removed_location"]},
+    {"id": "race_restart", "status": "awarded", "points": 3, "evidence": ["tests/test_runtime.py::test_etag_cache_persists_across_restart_and_corruption_recovers", "tests/test_runtime.py::test_inflight_refresh_cannot_resurrect_removed_config", "tests/test_runtime.py::test_inflight_refresh_cannot_overwrite_reconfigured_location", "tests/test_runtime.py::test_unexpected_refresh_failure_isolated_and_marked_stale"]},
+    {"id": "coverage_reproducibility", "status": "awarded", "points": 3, "evidence": ["pdm.lock", "pyproject.toml", "58 passing tests", "88.29% observed coverage with --cov-fail-under=85"]},
+
+    {"id": "version_consistency", "status": "awarded", "points": 3, "evidence": ["manifest.json", "piphi-app.json", "pyproject.toml", "src/piphi_network_met_no/settings.py", "Dockerfile", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-met-no/v0.1.2"]},
+    {"id": "container_hardening", "status": "awarded", "points": 3, "evidence": ["Dockerfile", "manifest.json", "scripts/qualify_release_image.py"]},
+    {"id": "immutable_multiarch", "status": "awarded", "points": 3, "evidence": ["sha256:6569acc836cc64b2bea0851c1c4c9c36c8a3ade860894bfe438c767c5e56ecc9", "scripts/verify_published_image.py", "https://github.com/PiPhi-io/piphi-apps/actions/runs/46327471731"]},
+    {"id": "sbom_provenance", "status": "awarded", "points": 3, "evidence": ["scripts/verify_published_image.py", "https://github.com/PiPhi-io/piphi-apps/actions/runs/46327471731", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-met-no/v0.1.2"]},
+    {"id": "released_cli_gates", "status": "awarded", "points": 3, "evidence": ["@piphi-network/cli@0.6.1 validate, inspect, publish-check, registry prepare, registry verify, and registry submit", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46327922302", "https://github.com/PiPhi-io/piphi-nework-registry/pull/173"]},
+
+    {"id": "diagnostics", "status": "awarded", "points": 3, "evidence": ["src/piphi_network_met_no/routes/health.py", "src/piphi_network_met_no/state.py", "tests/test_runtime.py::test_runtime_testkit_config_entities_and_redacted_diagnostics"]},
+    {"id": "exact_image_smoke", "status": "awarded", "points": 4, "evidence": ["scripts/qualify_release_image.py", "https://github.com/PiPhi-io/piphi-apps/actions/runs/46327471731", "sha256:6569acc836cc64b2bea0851c1c4c9c36c8a3ade860894bfe438c767c5e56ecc9"]},
+    {"id": "release_record", "status": "awarded", "points": 3, "evidence": ["release", "https://github.com/PiPhi-io/piphi-apps/releases/tag/apps/piphi-network-met-no/v0.1.2"]},
+    {"id": "registry_review", "status": "awarded", "points": 3, "evidence": ["https://github.com/PiPhi-io/piphi-nework-registry/pull/173", "https://github.com/PiPhi-io/piphi-nework-registry/actions/runs/46328144983"]},
+    {"id": "qualification_boundary", "status": "awarded", "points": 2, "evidence": ["README.md", "manifest.json", "docs/privacy.md"]}
+  ],
+  "limitations": [
+    "No live MET.no provider, field behavior, service availability, vendor endorsement, or physical hardware qualification is claimed.",
+    "The fixed provider endpoint reduces target configurability, but connection-time DNS/IP pinning is not proven and network_target_policy remains unawarded.",
+    "Deterministic network-disabled fixtures and exact-image qualification do not replace live-provider qualification.",
+    "Registry governance remains publication_status=draft, rollout_percent=0, quality_tier=unrated, and qualification.status=unverified."
+  ],
+  "qualification": {
+    "software": "deterministic-fixture-and-exact-artifact-qualified",
+    "physical_live": "unverified",
+    "claim": "This score establishes package-local software evidence only; it does not establish live MET.no provider, field, vendor, or physical qualification."
+  }
+}
