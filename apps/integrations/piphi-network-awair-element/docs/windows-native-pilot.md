@@ -91,3 +91,69 @@ publication alone is not catalog registration or installation.
 - Upgrade/rollback with preserved per-instance state.
 
 No macOS, physical hardware, or production native support is claimed.
+
+## Local development signing
+
+`scripts/setup_dev_signing.ps1 -TrustForCurrentUser` creates a 90-day,
+non-exportable RSA code-signing key in `Cert:\CurrentUser\My`. It explicitly
+trusts only that certificate in this user's Root and TrustedPublisher stores.
+This changes this user's Windows trust, not machine-wide trust. The script
+reuses its recorded certificate on subsequent runs and never exports a PFX.
+It must not be used to establish production publisher trust.
+
+The public certificate and thumbprint record live outside Git under
+`%LOCALAPPDATA%\PiPhi\dev-signing\awair-element`. The generated Chief test trust
+policy is a proposal only: no service configuration or environment is changed.
+The authoring config is generated under ignored `dist/`.
+
+With Windows SDK `signtool`, `syft`, and the PiPhi CLI on PATH:
+
+```powershell
+.\scripts\setup_dev_signing.ps1 -TrustForCurrentUser
+piphi native package -C . --config dist/native-bundle.windows-amd64.dev.json --output-dir dist/native-dev --source-revision <reviewed-commit-sha>
+```
+
+Validate/conformance-check the resulting artifact set, then smoke-test the
+extracted signed executable with `scripts/smoke_binary.py --binary <exe-path>`.
+Only this configured user can validate the self-signed certificate as trusted.
+A Chief Windows service running under another account does not inherit that
+trust. Do not import the development certificate machine-wide to work around it.
+
+To end the pilot, remove **only the recorded thumbprint** from this user's Root,
+TrustedPublisher, and My certificate stores using Windows Certificate Manager
+(`certmgr.msc`), and remove any explicit Chief test signer authorization.
+Removing My also removes access to the signing key. Do not remove other
+certificates or distribute this key to CI.
+
+Development signing does not resolve the separate Chief token-injection and
+header-forwarding blocker, nor qualify production Windows support.
+
+### Local signing result (2026-11-30)
+
+The Windows x64 pilot built from source commit
+`54199bf0d0d336a428b81e071057b8f72e4130d1` was packaged locally with:
+
+- Windows SDK BuildTools NuGet package `10.0.28000.2957` (Microsoft-signed
+  `signtool` verified before use).
+- Syft `1.57.2` (download checked against the upstream SHA-256 checksum).
+- Authoring CLI `0.6.1` built from the checked-out `piphi_network_create` source.
+- Current-user-only signer `PiPhi Awair Development - fe65ad5b09c7`, certificate
+  thumbprint `5C7F4CAB2AE0687EAB346FE09930690BEC755AB0`.
+
+The non-exportable signing key expires on 2027-02-28. The public development
+certificate was trusted only in this user's Root and TrustedPublisher stores,
+after interactive Windows confirmation.
+
+Observed results:
+
+- `signtool verify /pa /v`: success, zero warnings/errors, DigiCert timestamp.
+- Extracted EXE `Get-AuthenticodeSignature`: `Valid`, timestamp present.
+- Native artifact-set validation and portable conformance: passed.
+- Extracted signed EXE smoke test: health, bundled manifest, 401 rejection,
+  and authenticated diagnostics passed outside the source directory.
+
+The ZIP, artifact-set JSON, SPDX JSON, in-toto provenance and conformance report
+are in ignored `dist/native-dev/`. The signed EXE is inside that ZIP (and under
+`dist/native-dev-extracted/bin/` locally); the original `dist/binary/` EXE remains
+unsigned. No release asset was uploaded and no Chief service policy activated.
+The conformance report correctly remains `not_qualified` for native lifecycle.
