@@ -27,6 +27,15 @@ not a production publisher. No Linux image publication is implied by the source
 version bump. Thirty-one app tests, Ruff and mypy pass for this revision; physical
 evidence must come from a separate, explicitly addressed device qualification.
 
+The separate Core browser harness subsequently passed read-only direct-IP testing
+on one Awair Element with firmware 1.4.1, through full Core/PostgreSQL, real Chief
+and the signed public 0.1.17 EXE. It applied configuration, read all six primary
+metrics, restarted the worker, explicitly reapplied Core's saved config and read
+again before stop/uninstall. Evidence stays in the local OpenCode temp directory
+(`awair-native-physical-ui-0.1.17.json`), not this repository. Device/network
+identity is not published. This does not establish physical reconnect, an
+unattended service, automatic rehydration or general firmware/platform support.
+
 This is a real build of the existing Awair integration, not a replacement mock
 integration. It exercises the integration author's packaging workflow without
 requiring Docker or a Python installation on the eventual user's machine.
@@ -117,7 +126,8 @@ publication alone is not catalog registration or installation.
   profile, restart persistence and reconnect behavior.
 - Upgrade/rollback with preserved per-instance state.
 
-No macOS, physical hardware, or production native support is claimed.
+The original build/smoke evidence alone makes no macOS, physical hardware or
+production native support claim; the limited later device evidence is above.
 
 ## Local development signing
 
