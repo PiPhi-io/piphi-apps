@@ -1,6 +1,10 @@
 # Awair Element Windows native pilot
 
-## Native pull-only revision 0.1.16
+## Native pull-only revision 0.1.17
+
+Revision 0.1.17 supersedes 0.1.16: reconstructed clients retain the expected
+device UUID after a connection failure or identity mismatch. A different Awair
+at the saved IP must remain unavailable across repeated reconnect attempts.
 
 The native entrypoint now forces `PIPHI_AWAIR_NATIVE_PULL_ONLY=true`. In this
 mode there is no mDNS browsing, Core startup synchronization, outbound SDK auth
@@ -20,7 +24,7 @@ automatic restart reconciliation remain separate, unimplemented native gates.
 The native bundle endpoint allowlist excludes discovery, commands and events.
 The release remains signed with the existing **development-only** certificate,
 not a production publisher. No Linux image publication is implied by the source
-version bump. Thirty app tests, Ruff and mypy pass for this revision; physical
+version bump. Thirty-one app tests, Ruff and mypy pass for this revision; physical
 evidence must come from a separate, explicitly addressed device qualification.
 
 This is a real build of the existing Awair integration, not a replacement mock

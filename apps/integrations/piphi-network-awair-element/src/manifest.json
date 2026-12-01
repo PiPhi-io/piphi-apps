@@ -2,7 +2,7 @@
   "manifest_version": "1.0",
   "id": "awair-element-local-api",
   "name": "Awair Element (Local API)",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Integration for Awair Element devices over the local network",
   "maintainer": {
     "name": "PiPhi Network",
@@ -17,7 +17,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/awair-element:0.1.16",
+        "image": "ghcr.io/piphi-io/awair-element:0.1.17",
         "ports": [
           {
             "container": 3665,
@@ -507,5 +507,5 @@
     "domain": "local-device",
     "preset_summary": "Read-only local sensor runtime with bounded polling."
   },
-  "image": "ghcr.io/piphi-io/awair-element:0.1.16"
+  "image": "ghcr.io/piphi-io/awair-element:0.1.17"
 }

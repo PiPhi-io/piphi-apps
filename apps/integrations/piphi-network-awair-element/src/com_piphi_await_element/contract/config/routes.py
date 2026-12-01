@@ -186,6 +186,8 @@ async def trigger_refresh(device_or_config_id: str) -> dict[str, Any]:
             if client is None:
                 config = runtime_data.configs[config_id]
                 client = await runtime_data.connector(config.device_ip)
+                if config.device_identity.startswith("awair-element_"):
+                    client.expected_identity = config.device_identity
                 runtime_data.clients[config_id] = client
             metrics = await client.latest()
         except (AwairTransportError, KeyError) as exc:

@@ -171,6 +171,26 @@ async def test_pinned_device_info_filters_private_settings_and_detects_replaceme
 
 
 @pytest.mark.anyio
+async def test_reconnect_preserves_expected_direct_device_identity(monkeypatch):
+    monkeypatch.setenv("PIPHI_AWAIR_NATIVE_PULL_ONLY", "true")
+    info = {"device_uuid": "awair-element_12345", "fw_version": "1.4.1"}
+    def handler(request):
+        return httpx.Response(200, json=info if request.url.path == "/settings/config/data" else READING)
+    async def connector(host):
+        return AwairLocalClient(configured_host=host, resolved_host=host, transport=httpx.MockTransport(handler))
+    routes.runtime_data.connector = connector
+    await routes.apply_device_config(AwairElement(
+        id="replacement-test", device_ip="192.168.1.20", device_identity="awair-element_12345",
+    ))
+    info["device_uuid"] = "awair-element_67890"
+    for _ in range(2):
+        with pytest.raises(HTTPException) as exc:
+            await routes.trigger_refresh("replacement-test")
+        assert exc.value.detail == {"error": "device_identity_mismatch"}
+        assert registry.state_snapshots["replacement-test"]["state"]["available"] is False
+
+
+@pytest.mark.anyio
 async def test_auth_fails_closed_and_only_health_is_public(monkeypatch) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
     monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
@@ -509,7 +529,7 @@ def test_manifest_catalog_and_release_contracts_are_consistent() -> None:
     app_meta = json.loads((ROOT / "piphi-app.json").read_text())
     catalog = json.loads((ROOT / "capability-catalog.json").read_text())
     behaviors = json.loads((ROOT / "src/behaviors.json").read_text())
-    assert manifest["version"] == app_meta["packages"][0]["version"] == "0.1.16"
+    assert manifest["version"] == app_meta["packages"][0]["version"] == "0.1.17"
     assert manifest["identity"]["fields"] == ["device_identity"]
     assert set(manifest["commands"]) == {"refresh"}
     runtime = manifest["runtime"]["linux"]["container"]

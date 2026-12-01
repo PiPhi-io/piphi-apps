@@ -1,7 +1,7 @@
 {
   "contract": "piphi.native-bundle-authoring.v1",
   "package_id": "awair-element-local-api",
-  "package_version": "0.1.16",
+  "package_version": "0.1.17",
   "binary": "dist/binary/awair-element-local-api-windows-x86_64.exe",
   "target": {
     "platform": "windows",
@@ -35,5 +35,5 @@
     "identity": "REPLACE_WITH_INSTALLED_CERTIFICATE_SUBJECT",
     "timestamp_url": "http://timestamp.digicert.com"
   },
-  "artifact_base_url": "https://github.com/PiPhi-io/piphi-apps/releases/download/awair-windows-pilot-0.1.16"
+  "artifact_base_url": "https://github.com/PiPhi-io/piphi-apps/releases/download/awair-windows-pilot-0.1.17"
 }
