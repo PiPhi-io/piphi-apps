@@ -8,6 +8,7 @@ from com_piphi_await_element.native import configure_environment
 
 @pytest.fixture
 def native_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("PIPHI_AWAIR_NATIVE_PULL_ONLY", "false")
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-native-token")
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
     monkeypatch.delenv("PORT", raising=False)
@@ -18,6 +19,7 @@ def native_env(monkeypatch, tmp_path):
 
 def test_native_state_paths_and_default_port(native_env):
     assert configure_environment() == 3665
+    assert os.environ["PIPHI_AWAIR_NATIVE_PULL_ONLY"] == "true"
     assert (native_env / "state").is_dir()
 
 

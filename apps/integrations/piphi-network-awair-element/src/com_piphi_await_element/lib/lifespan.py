@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import os
 from typing import Any
 
 from fastapi import FastAPI
@@ -11,7 +12,10 @@ from piphi_runtime_kit_python import (
 from zeroconf import ServiceListener, Zeroconf
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
 
-from com_piphi_await_element.contract.config.routes import restore_runtime_config_snapshot
+from com_piphi_await_element.contract.config.routes import (
+    remove_device_config,
+    restore_runtime_config_snapshot,
+)
 from com_piphi_await_element.lib.logging import log_event
 from com_piphi_await_element.lib.schemas import AwairElement, RuntimeConfigSnapshot
 from com_piphi_await_element.lib.store import get_runtime_context
@@ -191,6 +195,16 @@ async def startup_sync(runtime, client) -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
+    if os.getenv("PIPHI_AWAIR_NATIVE_PULL_ONLY") == "true":
+        # No mDNS browser, Core sync, token bootstrap or outbound SDK client.
+        # Core explicitly delivers its saved config after each native launch.
+        try:
+            yield
+        finally:
+            from com_piphi_await_element.lib.store import registry
+            for config_id in list(registry.ids()):
+                await remove_device_config(config_id)
+        return
     aiozc = AsyncZeroconf()
     listener = ZeroConfGlobalListener(aiozc)
 

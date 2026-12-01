@@ -26,6 +26,8 @@ class AwairElement(RuntimeConfig):
     @field_validator("device_identity")
     @classmethod
     def validate_awair_identity(cls, value: str) -> str:
+        if value.startswith("awair-element_") and value.removeprefix("awair-element_").isdigit():
+            return value
         normalized = value.upper()
         prefix = "AWAIR-ELEM-"
         suffix = normalized.removeprefix(prefix)

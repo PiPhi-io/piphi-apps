@@ -7,6 +7,8 @@ from pathlib import Path
 
 def configure_environment() -> int:
     """Resolve native settings before importing the runtime and its SDK."""
+    # Chief's inbound credential must never become outbound Core authority.
+    os.environ["PIPHI_AWAIR_NATIVE_PULL_ONLY"] = "true"
     raw_port = os.environ.get("PORT", "3665")
     try:
         port = int(raw_port)

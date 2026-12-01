@@ -119,6 +119,7 @@ class AwairLocalClient:
     ) -> None:
         self.configured_host = configured_host
         self.resolved_host = resolved_host
+        self.expected_identity: str | None = None
         resolved_address = ipaddress.ip_address(resolved_host)
         self._url_host = f"[{resolved_host}]" if resolved_address.version == 6 else resolved_host
         self._client = httpx.AsyncClient(
@@ -146,6 +147,10 @@ class AwairLocalClient:
         return client
 
     async def latest(self) -> dict[str, Any]:
+        if self.expected_identity:
+            info = await self.device_info()
+            if info["device_identity"] != self.expected_identity:
+                raise AwairTransportError("device_identity_mismatch")
         try:
             response = await self._client.get(f"http://{self._url_host}{LATEST_PATH}")
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
@@ -161,6 +166,27 @@ class AwairLocalClient:
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    async def device_info(self) -> dict[str, str]:
+        """Read only the pinned device; omit Wi-Fi/SSID/MAC settings."""
+        try:
+            response = await self._client.get(f"http://{self._url_host}/settings/config/data")
+            if response.status_code != 200 or len(response.content) > 65536:
+                raise AwairTransportError("device_info_unavailable")
+            body = response.json()
+            identity = body.get("device_uuid") if isinstance(body, dict) else None
+            firmware = body.get("fw_version") if isinstance(body, dict) else None
+            if (
+                not isinstance(identity, str)
+                or not identity.startswith("awair-element_")
+                or not identity.removeprefix("awair-element_").isdigit()
+                or len(identity) > 128
+                or not isinstance(firmware, str) or not 1 <= len(firmware) <= 64
+            ):
+                raise AwairTransportError("invalid_device_info")
+            return {"device_identity": identity, "firmware": firmware}
+        except (httpx.TimeoutException, httpx.NetworkError, ValueError) as exc:
+            raise AwairTransportError("device_info_unavailable") from exc
 
 
 def fake_awair_transport(payload: Mapping[str, Any], *, status_code: int = 200) -> httpx.MockTransport:

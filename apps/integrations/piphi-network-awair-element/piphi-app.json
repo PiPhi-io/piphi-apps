@@ -28,7 +28,7 @@
     {
       "id": "awair-element-local-api",
       "type": "integration",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "manifest": "src/manifest.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",

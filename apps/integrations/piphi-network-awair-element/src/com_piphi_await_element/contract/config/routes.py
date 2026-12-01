@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +19,7 @@ from piphi_runtime_kit_python import (
     schedule_telemetry_delivery,
 )
 from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
+from pydantic import BaseModel, ConfigDict, Field
 
 from com_piphi_await_element.lib.awair_client import AwairLocalClient, AwairTransportError
 from com_piphi_await_element.lib.logging import log_event
@@ -90,10 +92,14 @@ def _record_event(event_type: str, entry: dict[str, Any]) -> None:
 
 
 def _sync_auth(request: Request, payload: Any) -> None:
+    if os.getenv("PIPHI_AWAIR_NATIVE_PULL_ONLY") == "true":
+        return
     sync_runtime_auth_from_fastapi_payload(runtime_context, request, payload)
 
 
 def _schedule_state(entry: dict[str, Any], state: dict[str, Any]) -> None:
+    if os.getenv("PIPHI_AWAIR_NATIVE_PULL_ONLY") == "true":
+        return
     schedule_telemetry_delivery(
         process_state=runtime_context.process_state,
         telemetry_client=telemetry_client,
@@ -220,6 +226,11 @@ async def apply_device_config(payload: AwairElement) -> dict[str, Any]:
     try:
         device_id = stable_device_id(payload.device_identity)
         candidate = await runtime_data.connector(payload.device_ip)
+        if payload.device_identity.startswith("awair-element_"):
+            info = await candidate.device_info()
+            if info["device_identity"] != payload.device_identity:
+                raise AwairTransportError("device_identity_mismatch")
+            candidate.expected_identity = payload.device_identity
         initial = await candidate.latest()
     except ValueError as exc:
         await _close(candidate)
@@ -391,6 +402,23 @@ async def restore_runtime_config_snapshot(payload: RuntimeConfigSnapshot) -> Run
 async def config(payload: AwairElement, request: Request) -> RuntimeConfigApplyResponse:
     _sync_auth(request, payload)
     return RuntimeConfigApplyResponse.model_validate(await apply_device_config(payload))
+
+
+class DeviceInfoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_ip: str = Field(min_length=1, max_length=255)
+
+
+@config_router.post("/device-info")
+async def device_info(payload: DeviceInfoRequest):
+    candidate = None
+    try:
+        candidate = await runtime_data.connector(payload.device_ip)
+        return await candidate.device_info()
+    except AwairTransportError as exc:
+        raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
+    finally:
+        await _close(candidate)
 
 
 @config_router.post("/configs/sync", response_model=RuntimeConfigSyncResponse)

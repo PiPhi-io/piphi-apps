@@ -57,6 +57,9 @@ class FakeClient:
     async def close(self) -> None:
         self.closed = True
 
+    async def device_info(self):
+        return {"device_identity": "awair-element_12345", "firmware": "1.4.1"}
+
 
 @pytest.mark.anyio
 async def test_private_device_identity_and_address_are_not_logged(caplog) -> None:
@@ -87,6 +90,7 @@ async def test_private_device_identity_and_address_are_not_logged(caplog) -> Non
 
 @pytest.fixture(autouse=True)
 async def reset_runtime(monkeypatch):
+    monkeypatch.delenv("PIPHI_AWAIR_NATIVE_PULL_ONLY", raising=False)
     monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
     yield
     for task in list(routes.runtime_data.tasks.values()):
@@ -104,6 +108,66 @@ async def reset_runtime(monkeypatch):
     registry.recent_events.clear()
     runtime_context.auth.container_id = ""
     runtime_context.auth.internal_token = ""
+
+
+@pytest.mark.anyio
+async def test_native_direct_config_never_syncs_child_token_or_sends_telemetry(monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setenv("PIPHI_AWAIR_NATIVE_PULL_ONLY", "true")
+    telemetry = Mock(side_effect=AssertionError("native telemetry is disabled"))
+    sync = Mock(side_effect=AssertionError("native inbound token must not be reused"))
+    monkeypatch.setattr(routes, "schedule_telemetry_delivery", telemetry)
+    monkeypatch.setattr(routes, "sync_runtime_auth_from_fastapi_payload", sync)
+
+    async def connector(_):
+        return FakeClient()
+    routes.runtime_data.connector = connector
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        info = await client.post("/device-info", json={"device_ip": "192.168.1.10"})
+        assert info.json() == {"device_identity": "awair-element_12345", "firmware": "1.4.1"}
+        response = await client.post("/config", json={
+            "id": "native-test", "device_ip": "192.168.1.10",
+            "device_identity": "awair-element_12345", "container_id": "native-runtime",
+        })
+        assert response.status_code == 200
+        assert (await client.get("/state")).json()["state"]["available"] is True
+    telemetry.assert_not_called()
+    sync.assert_not_called()
+    assert not runtime_context.auth.internal_token
+
+
+@pytest.mark.anyio
+async def test_native_lifespan_has_no_discovery_or_core_sync(monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setenv("PIPHI_AWAIR_NATIVE_PULL_ONLY", "true")
+    zc = Mock(side_effect=AssertionError("must not browse"))
+    core = Mock(side_effect=AssertionError("must not bootstrap outbound auth"))
+    monkeypatch.setattr(lifespan, "AsyncZeroconf", zc)
+    monkeypatch.setattr(lifespan, "runtime_lifespan", core)
+    async with lifespan.lifespan(app):
+        pass
+    zc.assert_not_called()
+    core.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_pinned_device_info_filters_private_settings_and_detects_replacement():
+    info = {"device_uuid": "awair-element_12345", "fw_version": "1.4.1", "ssid": "private-wifi"}
+    def handler(request):
+        return httpx.Response(200, json=info if request.url.path == "/settings/config/data" else READING)
+    client = AwairLocalClient(
+        configured_host="192.168.1.10", resolved_host="192.168.1.10",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        assert await client.device_info() == {"device_identity": "awair-element_12345", "firmware": "1.4.1"}
+        client.expected_identity = "awair-element_12345"
+        assert (await client.latest())["score"] == 55
+        info["device_uuid"] = "awair-element_67890"
+        with pytest.raises(AwairTransportError, match="device_identity_mismatch"):
+            await client.latest()
+    finally:
+        await client.close()
 
 
 @pytest.mark.anyio
@@ -445,7 +509,7 @@ def test_manifest_catalog_and_release_contracts_are_consistent() -> None:
     app_meta = json.loads((ROOT / "piphi-app.json").read_text())
     catalog = json.loads((ROOT / "capability-catalog.json").read_text())
     behaviors = json.loads((ROOT / "src/behaviors.json").read_text())
-    assert manifest["version"] == app_meta["packages"][0]["version"] == "0.1.15"
+    assert manifest["version"] == app_meta["packages"][0]["version"] == "0.1.16"
     assert manifest["identity"]["fields"] == ["device_identity"]
     assert set(manifest["commands"]) == {"refresh"}
     runtime = manifest["runtime"]["linux"]["container"]

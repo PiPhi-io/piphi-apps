@@ -1,5 +1,28 @@
 # Awair Element Windows native pilot
 
+## Native pull-only revision 0.1.16
+
+The native entrypoint now forces `PIPHI_AWAIR_NATIVE_PULL_ONLY=true`. In this
+mode there is no mDNS browsing, Core startup synchronization, outbound SDK auth
+bootstrap, telemetry push or event-ingress route. Chief's per-launch credential
+is inbound-only; Core pulls readings over the authenticated Chief channel.
+Linux/container behavior remains unchanged unless this explicit mode is selected.
+
+`POST /device-info` accepts one local host and returns only its reported Awair
+Element UUID and firmware (never SSID/MAC/Wi-Fi settings). Direct-IP native
+configuration uses the actual `awair-element_<number>` identity, checks it before
+accepting configuration, and checks it again before each read. An identity change
+marks the previous state unavailable/stale rather than adopting another device.
+Native configuration is memory-only; Core retains the desired configuration and
+must explicitly apply it after each launch. Outbound telemetry authentication and
+automatic restart reconciliation remain separate, unimplemented native gates.
+
+The native bundle endpoint allowlist excludes discovery, commands and events.
+The release remains signed with the existing **development-only** certificate,
+not a production publisher. No Linux image publication is implied by the source
+version bump. Thirty app tests, Ruff and mypy pass for this revision; physical
+evidence must come from a separate, explicitly addressed device qualification.
+
 This is a real build of the existing Awair integration, not a replacement mock
 integration. It exercises the integration author's packaging workflow without
 requiring Docker or a Python installation on the eventual user's machine.
