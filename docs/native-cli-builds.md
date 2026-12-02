@@ -211,6 +211,13 @@ The workflow now uploads success EXEs/evidence only after successful builds,
 with separate `failed-build-evidence` artifacts for failures. The corrected
 profile still needs a successful fresh Windows CI build.
 
+The subsequent full App CI run (`46958769737`, source `4d8a2ee`) passed the
+Matter and Z-Wave audit/test/container jobs and recovered camera-stream, but
+MQTT's release test still asserted the old OpenSSL pin. That test now asserts
+the new exact `3.5.10-r0` pin; no pin/provenance/privilege or auth assertion was
+removed. All three MQTT release-contract tests pass locally after this change.
+Its full container smoke result still requires the next actual CI run.
+
 ## Original two-profile evidence
 
 The CLI source in `PiPhi-io/piphi_network_create` adds existing-app profile
