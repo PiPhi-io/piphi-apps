@@ -2,6 +2,14 @@
   "schema_version": 1,
   "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
   "scope": "Source-level packaging and transport review, not device/account or Windows execution certification",
+  "reviewed_source_updates": {
+    "apps/services/piphi-mqtt-broker/Dockerfile": {
+      "baseline_sha256": "eed386e7817cad084c7c8202e763c071995f18cbd88cb7e5cfb0557522f7dda5",
+      "reviewed_sha256": "1129cd986ee9e96fd09c3c2b7bb91cda38f379d666b16963ec117c7e8a632add",
+      "reason": "Update only the exact OpenSSL APK pin from 3.5.9-r1 to 3.5.10-r0 after Alpine dependency resolution rejected the removed/conflicting old package; no manifest, broker version, auth, service edge or runtime eligibility change.",
+      "evidence": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46954522420/job/143729591634"
+    }
+  },
   "decisions": {
     "official-piphi-network-gps-integration": ["hardware-dependent", "USB/NMEA serial requires a selected adapter and supported COM or forwarding path; preserve location privacy.", ["selected-serial-adapter", "serial-driver-ownership"]],
     "piphi-camera-stream": ["either", "Parent uses a shared media service; its backend choice does not choose the media service backend.", ["qualified-media-service", "authenticated-media-bindings"]],

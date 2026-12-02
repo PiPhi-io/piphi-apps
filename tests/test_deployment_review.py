@@ -123,6 +123,30 @@ class DeploymentReviewTests(unittest.TestCase):
             for key, value in expected["deployment_review"].items():
                 self.assertEqual(row[key], value)
 
+    def test_source_updates_are_exact_reviewed_dockerfile_transitions(self):
+        accepted = review_deployments.reviewed_source_digests(self.policy, self.baseline)
+        path = "apps/services/piphi-mqtt-broker/Dockerfile"
+        self.assertEqual(set(accepted), {path})
+        self.assertEqual(
+            accepted[path], review_deployments.sha((ROOT / path).read_text(encoding="utf-8").encode()),
+        )
+        for change in (
+            {"baseline_sha256": "0" * 64}, {"reviewed_sha256": "main"},
+            {"reason": ""}, {"evidence": ""}, {"unexpected": True},
+        ):
+            policy = copy.deepcopy(self.policy)
+            policy["reviewed_source_updates"][path].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                review_deployments.reviewed_source_digests(policy, self.baseline)
+
+    def test_source_updates_cannot_amend_manifest_or_package_metadata(self):
+        original = next(iter(self.policy["reviewed_source_updates"].values()))
+        for path in ("apps/services/piphi-mqtt-broker/src/manifest.json",
+                     "apps/services/piphi-mqtt-broker/piphi-app.json", "../Dockerfile"):
+            policy = {**self.policy, "reviewed_source_updates": {path: original}}
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                review_deployments.reviewed_source_digests(policy, self.baseline)
+
 
 if __name__ == "__main__":
     unittest.main()

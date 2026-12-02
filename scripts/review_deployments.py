@@ -164,6 +164,37 @@ def verify_preserved(manifest, record):
         raise ValueError(f"Unreviewed non-deployment change: {record['manifest']}")
 
 
+def reviewed_source_digests(policy, baseline):
+    """Accept explicitly reviewed Dockerfile hash transitions, never manifest edits."""
+    updates = policy.get("reviewed_source_updates", {})
+    if not isinstance(updates, dict):
+        raise TypeError("Invalid reviewed source updates")
+    known = {
+        path: digest for record in baseline["packages"].values()
+        for path, digest in record["source_inputs"].items()
+        if PurePosixPath(path).name == "Dockerfile"
+    }
+    accepted = {}
+    for path, update in updates.items():
+        if path not in known or not isinstance(update, dict) or set(update) != {
+            "baseline_sha256", "reviewed_sha256", "reason", "evidence",
+        }:
+            raise ValueError("Source update must identify a pinned Dockerfile and exact review fields")
+        reviewed = update["reviewed_sha256"]
+        if (
+            update["baseline_sha256"] != known[path]
+            or not isinstance(reviewed, str) or len(reviewed) != 64
+            or any(char not in "0123456789abcdef" for char in reviewed)
+            or reviewed == known[path]
+            or not isinstance(update["reason"], str) or not update["reason"].strip()
+            or not isinstance(update["evidence"], str)
+            or not update["evidence"].startswith("https://github.com/")
+        ):
+            raise ValueError("Source update needs matching old/new digests, reason and review evidence")
+        accepted[path] = reviewed
+    return accepted
+
+
 def check(policy, baseline):
     if baseline["source_revision"] != policy["source_revision"]:
         raise ValueError("Stale review baseline")
@@ -176,6 +207,7 @@ def check(policy, baseline):
             current_folders.add(metadata_path.parent.name)
     if current_folders != baseline["packages"].keys():
         raise ValueError("Catalog coverage changed; review new or removed packages")
+    reviewed = reviewed_source_digests(policy, baseline)
     rows = []
     for folder, record in sorted(baseline["packages"].items()):
         fields = proposed_fields(folder, record, policy)
@@ -185,7 +217,8 @@ def check(policy, baseline):
             if manifest.get(key) != fields.get(key):
                 raise ValueError(f"Stale or missing {key}: {folder}")
         for path, digest in record["source_inputs"].items():
-            if path != record["manifest"] and sha(confined(path).read_text(encoding="utf-8").encode()) != digest:
+            expected = reviewed.get(path, digest)
+            if path != record["manifest"] and sha(confined(path).read_text(encoding="utf-8").encode()) != expected:
                 raise ValueError(f"Review input changed: {path}")
         rows.append({
             "folder": folder, "id": record["id"], "kind": record["kind"],
@@ -242,6 +275,7 @@ def write_reports(policy, baseline, rows):
         "activations": dict(sorted(Counter(row["activation"] for row in rows).items())),
         "policy_sha256": sha(POLICY.read_text(encoding="utf-8").encode()),
         "baseline_sha256": sha(BASELINE.read_text(encoding="utf-8").encode()),
+        "reviewed_source_updates": policy.get("reviewed_source_updates", {}),
         "packages": rows,
     }
     (ROOT / "docs/deployment-review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -257,6 +291,11 @@ def write_reports(policy, baseline, rows):
     for row in rows:
         note = (row["notes"] + " Prerequisites: " + ", ".join(row["requirements"])).replace("|", "\\|")
         lines.append(f"| {row['id']} | {row['recommendation']} | {row['activation']} | {note} |")
+    if policy.get("reviewed_source_updates"):
+        lines += ["", "## Reviewed source updates", ""]
+        for path, update in policy["reviewed_source_updates"].items():
+            lines.append(f"- `{path}`: {update['reason']} [CI evidence]({update['evidence']}).")
+            lines.append(f"  SHA-256 `{update['baseline_sha256']}` → `{update['reviewed_sha256']}`. Original baseline is retained.")
     lines += ["", "## Pinned source references", ""]
     for folder, record in sorted(baseline["packages"].items()):
         links = [

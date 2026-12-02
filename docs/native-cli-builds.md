@@ -169,6 +169,37 @@ Matter parent and Z-Wave JS; implement the missing Windows BLE backend before
 claiming a Windows Atmotube runtime. None is converted into a support claim
 by the successful Python packaging batch.
 
+## Merge-CI dependency repairs
+
+PR #182's first full App CI run (`46954522420`) was **not green**. Four
+jobs failed: camera-stream hit a Docker Hub TLS-handshake timeout while
+starting BuildKit; Matter and Z-Wave JS failed their unchanged production
+audit gates; MQTT's container smoke build rejected its old OpenSSL APK pin.
+
+The narrow source fixes are:
+
+- Matter and Z-Wave JS: lockfile-only `cross-spawn` 7.0.6 → 7.1.0 for
+  [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
+  Existing parent dependency ranges accept the fix; package manifests,
+  dependency names, engines and child dependency ranges are unchanged.
+  The registry tarball's SHA-512 integrity was independently verified.
+  A fresh npm registry bulk-advisory query over production lockfile packages
+  found no high/critical advisories after this pin change. Z-Wave JS retains
+  moderate minimatch advisories; this is not an all-vulnerabilities-cleared claim.
+- MQTT: exact `OPENSSL_VERSION` APK pin 3.5.9-r1 → 3.5.10-r0 to match the
+  packages now available in Alpine 3.23. Broker version, base-image digests,
+  authentication, service edges and manifest support declarations are unchanged.
+  This is recorded as an explicit old/new Dockerfile digest amendment in the
+  review policy/report, preserving the original pinned baseline rather than
+  silently replacing it or relaxing source/manifest preservation checks.
+- Camera-stream: no application changes for the external TLS timeout; a
+  subsequent CI run must establish recovery.
+
+Audit thresholds and failing tests are not disabled or waived. The original
+failed run remains evidence, and new CI must validate the changed commit.
+Local tooling now has 32 passing tests, including fail-closed source-amendment
+guards. Container smoke/build results require the actual Linux CI rerun.
+
 ## Original two-profile evidence
 
 The CLI source in `PiPhi-io/piphi_network_create` adds existing-app profile

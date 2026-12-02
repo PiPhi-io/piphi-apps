@@ -16,8 +16,16 @@
     "implementation-blocked": 4,
     "legacy-declarations-preserved": 9
   },
-  "policy_sha256": "796b5306a76b3fdd43c7c7dd493b4ea03e99f424495b60f6b877c09892e73a23",
+  "policy_sha256": "8a137a1c49ff20b609948aa7e3b689129f3d2fbab8b3674084a0420b77249f65",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
+  "reviewed_source_updates": {
+    "apps/services/piphi-mqtt-broker/Dockerfile": {
+      "baseline_sha256": "eed386e7817cad084c7c8202e763c071995f18cbd88cb7e5cfb0557522f7dda5",
+      "reviewed_sha256": "1129cd986ee9e96fd09c3c2b7bb91cda38f379d666b16963ec117c7e8a632add",
+      "reason": "Update only the exact OpenSSL APK pin from 3.5.9-r1 to 3.5.10-r0 after Alpine dependency resolution rejected the removed/conflicting old package; no manifest, broker version, auth, service edge or runtime eligibility change.",
+      "evidence": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46954522420/job/143729591634"
+    }
+  },
   "packages": [
     {
       "folder": "official-piphi-network-gps-integration",
