@@ -150,12 +150,23 @@ jobs:
           git -C apps-repository diff --exit-code
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Retain unsigned development artifact and byte/source evidence
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.id }}-windows-amd64-unsigned
           path: |
             ${{ runner.temp }}/native-executable-output/*.exe
+            ${{ runner.temp }}/native-executable-output/build-plan.json
+            ${{ runner.temp }}/native-executable-output/build-info.json
+            ${{ runner.temp }}/native-executable-output/build-environment.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain failure evidence without advertising an executable artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}-failed-build-evidence
+          path: |
             ${{ runner.temp }}/native-executable-output/build-plan.json
             ${{ runner.temp }}/native-executable-output/build-info.json
             ${{ runner.temp }}/native-executable-output/build-environment.json

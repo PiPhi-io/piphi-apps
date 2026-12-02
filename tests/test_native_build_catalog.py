@@ -75,6 +75,8 @@ class NativeBuildCatalogTests(unittest.TestCase):
         self.assertEqual(rows["official-usb-gps-integration"]["disposition"], "toolchain-deferred")
         profile = json.loads((ROOT / rows["piphi-network-ipp"]["path"] / "native-build.json").read_text())
         self.assertEqual(profile["python_version"], "3.14")
+        self.assertIn("pyipp", profile["collect_all"])
+        self.assertNotIn("aioipp", profile["collect_all"])
 
 
 if __name__ == "__main__":

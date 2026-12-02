@@ -200,6 +200,17 @@ failed run remains evidence, and new CI must validate the changed commit.
 Local tooling now has 32 passing tests, including fail-closed source-amendment
 guards. Container smoke/build results require the actual Linux CI rerun.
 
+The first Windows catalog CI run (`46954522564`, source `4b42e72`) also
+remains a failed run: 43 target builds succeeded, but IPP's dependency preflight
+rejected a collection-module name. The `aioipp` distribution was installed
+successfully on Python 3.14.10; its import namespace is `pyipp`, which the app
+already uses, not `aioipp`. The profile now collects `pyipp`, preserving the
+distribution and Python requirements. Source tests guard that distinction.
+The original failed IPP artifact contained only a build plan, not an EXE.
+The workflow now uploads success EXEs/evidence only after successful builds,
+with separate `failed-build-evidence` artifacts for failures. The corrected
+profile still needs a successful fresh Windows CI build.
+
 ## Original two-profile evidence
 
 The CLI source in `PiPhi-io/piphi_network_create` adds existing-app profile
