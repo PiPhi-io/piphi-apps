@@ -11,6 +11,7 @@ from piphi_runtime_kit_python import (
 )
 from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
+from ..native import pull_only
 from ..schemas import DeviceConfig
 from ..state import (
     apply_config,
@@ -25,7 +26,8 @@ router = APIRouter(tags=["config"])
 
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    if not pull_only():
+        sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
