@@ -4,6 +4,8 @@
   "kind": "platform_service",
   "deployment_mode": "sidecar",
   "id": "piphi.service.wyze-camera-bridge",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "docker-preferred", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["upstream-container-contract", "media-account-consent", "media-codec-licenses"], "notes": "Wrapper depends on docker-wyze-bridge, not standalone Python; preserve upstream packaging, consent, tokens, licenses and bounded RTSP exposure.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["media-account-consent", "media-codec-licenses", "signed-native-artifact", "upstream-container-contract", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "media-account-consent", "media-codec-licenses", "upstream-container-contract", "windows-runtime-qualification"]}}}}},
   "name": "PiPhi Wyze Camera Bridge",
   "version": "0.1.5",
   "description": "Shared managed bridge that makes authorized Wyze cameras available to PiPhi camera integrations as local RTSP sources.",

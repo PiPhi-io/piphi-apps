@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-midea-ac-lan",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["selected-lan-transport", "explicit-control-policy"], "notes": "LAN polling/control needs packaged msmart-ng, selected local transport and explicit write policy.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["explicit-control-policy", "selected-lan-transport", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "explicit-control-policy", "host-container-routing", "selected-lan-transport", "windows-runtime-qualification"]}}}}},
   "name": "Midea AC LAN",
   "version": "0.3.1",
   "description": "Monitor and control supported Midea air conditioners over the local network.",

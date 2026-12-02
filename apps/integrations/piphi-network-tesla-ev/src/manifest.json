@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "piphi-network-tesla-ev",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["fleet-token-scope", "explicit-wake-policy"], "notes": "Fleet API uses non-waking cached reads and explicit budgeted wake; signed vehicle commands remain unimplemented.", "evidence": "source-review-only"},
   "name": "PiPhi Network Tesla EV",
   "version": "0.3.0",
   "description": "Tesla Fleet API account integration with delegated OAuth, sleep-preserving cached status, and bounded opt-in wake.",

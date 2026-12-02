@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-huawei-solar",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["selected-modbus-tcp-target"], "notes": "Current read-only slice is Modbus TCP, not USB or generic solar-controller support.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["selected-modbus-tcp-target", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "selected-modbus-tcp-target", "windows-runtime-qualification"]}}}}},
   "name": "Huawei Solar",
   "version": "0.2.0",
   "description": "Read active power and daily generated energy from supported Huawei SUN2000 inverters over local Modbus TCP.",

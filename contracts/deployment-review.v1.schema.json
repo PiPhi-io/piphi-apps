@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://piphi.io/contracts/deployment-review.v1.schema.json",
+  "title": "PiPhi advisory source deployment review",
+  "description": "Manifest deployment_review field. Never an execution or physical-compatibility grant.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "source_revision", "recommendation", "activation", "windows_backends", "requirements", "notes", "evidence"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "source_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "recommendation": {"enum": ["native-preferred", "docker-preferred", "either", "hardware-dependent", "implementation-blocked"]},
+    "activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved", "implementation-blocked"]},
+    "windows_backends": {"type": "array", "uniqueItems": true, "maxItems": 2, "items": {"enum": ["native", "docker"]}},
+    "requirements": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"}},
+    "notes": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
+    "evidence": {"const": "source-review-only"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"recommendation": {"const": "implementation-blocked"}}},
+      "then": {"properties": {"activation": {"const": "implementation-blocked"}, "windows_backends": {"maxItems": 0}}},
+      "else": {"properties": {"activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved"]}, "windows_backends": {"minItems": 1}}}
+    }
+  ]
+}

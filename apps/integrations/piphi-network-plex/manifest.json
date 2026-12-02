@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-plex",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["media-account-consent", "authenticated-media-bindings"], "notes": "Account/server HTTP media provider needs secret persistence and Core media delegation, not an implicit video-runtime claim.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["authenticated-media-bindings", "media-account-consent", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["authenticated-media-bindings", "docker-linux-engine", "host-container-routing", "media-account-consent", "windows-runtime-qualification"]}}}}},
   "name": "Plex Media Server",
   "version": "0.2.0",
   "description": "Browse and control one or more Plex Media Servers through PiPhi Network.",

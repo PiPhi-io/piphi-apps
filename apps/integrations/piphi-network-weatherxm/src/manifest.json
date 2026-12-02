@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-weatherxm",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["cloud-account-consent", "unofficial-api-policy"], "notes": "Unsupported mobile-account API remains experimental; a new runtime must not imply official provider support.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["cloud-account-consent", "signed-native-artifact", "unofficial-api-policy", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["cloud-account-consent", "docker-linux-engine", "host-container-routing", "unofficial-api-policy", "windows-runtime-qualification"]}}}}},
   "name": "PiPhi Network WeatherXM",
   "version": "0.1.4",
   "description": "PiPhi integration runtime for WeatherXM stations using the WeatherXM public API.",

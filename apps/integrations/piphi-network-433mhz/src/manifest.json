@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "piphi-network-433mhz",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["qualified-rtl433-bridge", "authenticated-rtl433-ingress"], "notes": "Receive-only packet parent is independent of the rtl_433 bridge and selected SDR runtime.", "evidence": "source-review-only"},
   "name": "PiPhi Network 433MHz Devices",
   "version": "0.2.1",
   "description": "Experimental receive-only rtl_433 integration for a bounded weather, contact, battery, and signal sensor slice.",

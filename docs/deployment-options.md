@@ -1,5 +1,9 @@
 # Per-package native and Docker choices
 
+The [catalog-wide review](deployment-catalog-review.md) now extends the initial
+pair below to all 58 integration/service manifests while preserving existing
+proxy paths and implementation blocks.
+
 Windows is a host platform, not a requirement to ship every integration as an
 EXE. A Linux container on Windows Docker Desktop and a native worker are
 different deployment backends. Parents and platform services choose independently.
@@ -88,9 +92,10 @@ lifecycle/log/update behavior, non-mutating preflight, requirement verification
 and authenticated mixed bindings are still needed. No Docker installation,
 device attachment, driver changes, radio scan, trust change or publication occurs.
 
-These declarations cover this pair, not every package in the 58-package review.
-Review each actual dependency/transport before further rollout; do not
-bulk-promote candidates or replace physical claims with software fixtures.
+The first declarations covered this pair. The subsequent catalog-wide review
+adds candidate options where safe, not a blanket Windows enablement. Continue
+reviewing each dependency/transport before promotion; do not replace physical
+claims with software fixtures.
 
 ## Checkpoint validation
 

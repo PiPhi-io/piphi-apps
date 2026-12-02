@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-modbus-rtu-sidecar",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "hardware-dependent", "activation": "hardware-selection-required", "windows_backends": ["native", "docker"], "requirements": ["selected-serial-adapter", "exclusive-serial-lease", "signed-profile-policy"], "notes": "Select a real COM or forwarded serial adapter with exclusive leases, signed profiles and bounded write authority.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}}},
   "name": "Modbus RTU sidecar",
   "version": "0.8.1",
   "description": "Coordinate bounded Modbus RTU and ASCII requests over serial buses.",

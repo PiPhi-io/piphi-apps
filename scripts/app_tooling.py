@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Iterable
 
-from deployment_options import validate_deployment_options
+from deployment_options import validate_deployment_options, validate_deployment_review
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS_ROOT = ROOT / "apps"
@@ -171,6 +171,11 @@ def validate_app(path: Path, package_ids: set[str] | None = None) -> int:
         if "deployment_options" in manifest:
             try:
                 validate_deployment_options(manifest["deployment_options"])
+            except ValueError as error:
+                raise AppMetadataError(f"{relative}: {error}") from error
+        if "deployment_review" in manifest:
+            try:
+                validate_deployment_review(manifest["deployment_review"])
             except ValueError as error:
                 raise AppMetadataError(f"{relative}: {error}") from error
         if manifest.get("id") not in {None, package_id}:

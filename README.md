@@ -42,6 +42,13 @@ language adapters, CI commands, artifact types, and publishing destinations. The
 root workflows use this metadata to validate only affected apps and release one
 package independently. See [the release architecture](docs/release-system.md).
 
+## Runtime choices
+
+Windows does not require every integration to become an EXE. Runtime choice is
+per integration and companion service. The [58-package deployment review](docs/deployment-catalog-review.md)
+records native/Docker recommendations, prerequisites, candidate options and
+preserved legacy declarations without promoting unverified Windows support.
+
 ## Contributing
 
 Contributions are made through pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md) for the required app contract and review process.

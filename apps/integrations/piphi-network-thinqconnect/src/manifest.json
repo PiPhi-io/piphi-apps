@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "lg-thinq-connect-api",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["cloud-account-consent", "appliance-mapping-evidence"], "notes": "Preserve simulator-only/live-account-unverified evidence while reviewing SDK/PAT mappings and persistence.", "evidence": "source-review-only"},
   "name": "LG ThinQ Connect",
   "version": "0.1.16",
   "description": "Integration for LG ThinQ appliances using the official ThinQ Connect Python SDK.",

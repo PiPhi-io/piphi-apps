@@ -1,0 +1,1644 @@
+{
+  "schema_version": 1,
+  "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+  "scope": "Source-level packaging and transport review, not device/account or Windows execution certification",
+  "packages_reviewed": 58,
+  "recommendations": {
+    "docker-preferred": 6,
+    "either": 39,
+    "hardware-dependent": 5,
+    "implementation-blocked": 4,
+    "native-preferred": 4
+  },
+  "activations": {
+    "candidate-options": 41,
+    "hardware-selection-required": 4,
+    "implementation-blocked": 4,
+    "legacy-declarations-preserved": 9
+  },
+  "policy_sha256": "796b5306a76b3fdd43c7c7dd493b4ea03e99f424495b60f6b877c09892e73a23",
+  "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
+  "packages": [
+    {
+      "folder": "official-piphi-network-gps-integration",
+      "id": "official-usb-gps-integration",
+      "kind": "integration",
+      "version": "1.1.3",
+      "manifest": "apps/integrations/official-piphi-network-gps-integration/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "hardware-dependent",
+      "activation": "hardware-selection-required",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-serial-adapter",
+        "serial-driver-ownership"
+      ],
+      "notes": "USB/NMEA serial requires a selected adapter and supported COM or forwarding path; preserve location privacy.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-android-adb-sidecar",
+      "id": "piphi-android-adb-sidecar",
+      "kind": "platform_service",
+      "version": "0.3.0-rc.2",
+      "manifest": "apps/services/piphi-android-adb-sidecar/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "native-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "pinned-platform-tools",
+        "network-adb-authorization",
+        "private-adb-state"
+      ],
+      "notes": "Prefer pinned host Android Platform Tools for explicitly authorized network ADB; do not infer arbitrary USB, shell or app-install support.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-ble-gateway-sidecar",
+      "id": "piphi-ble-gateway-sidecar",
+      "kind": "platform_service",
+      "version": "0.4.0",
+      "manifest": "apps/services/piphi-ble-gateway-sidecar/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "hardware-dependent",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-ble-adapter",
+        "qualified-ble-backend",
+        "gateway-owner-authentication"
+      ],
+      "notes": "WinRT source/wheel is useful but not signed Chief/hardware qualification; Docker needs a real supported Linux BLE adapter path.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-camera-stream",
+      "id": "piphi-camera-stream",
+      "kind": "integration",
+      "version": "0.1.7",
+      "manifest": "apps/integrations/piphi-camera-stream/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "qualified-media-service",
+        "authenticated-media-bindings"
+      ],
+      "notes": "Parent uses a shared media service; its backend choice does not choose the media service backend.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi.service.webrtc-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.3.6,<0.4.0",
+          "recommended_version": "0.3.6",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Provides shared camera media sessions and low-latency WebRTC playback."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-matter-js-sidecar",
+      "id": "piphi.service.matter-sidecar",
+      "kind": "platform_service",
+      "version": "0.2.0-alpha.8",
+      "manifest": "apps/services/piphi-matter-js-sidecar/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "docker-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "matter-ipv6-routing",
+        "selected-commissioning-transport",
+        "durable-fabric-state"
+      ],
+      "notes": "Preserve the Node controller stack where practical; qualify IPv6/multicast, optional BLE commissioning and durable fabric separately.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-modbus-rtu-sidecar",
+      "id": "piphi-modbus-rtu-sidecar",
+      "kind": "platform_service",
+      "version": "0.8.1",
+      "manifest": "apps/services/piphi-modbus-rtu-sidecar/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "hardware-dependent",
+      "activation": "hardware-selection-required",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-serial-adapter",
+        "exclusive-serial-lease",
+        "signed-profile-policy"
+      ],
+      "notes": "Select a real COM or forwarded serial adapter with exclusive leases, signed profiles and bounded write authority.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-mqtt-broker",
+      "id": "piphi.service.mqtt-broker",
+      "kind": "platform_service",
+      "version": "0.4.2",
+      "manifest": "apps/services/piphi-mqtt-broker/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "docker-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "broker-principal-acls",
+        "broker-tls-policy",
+        "durable-broker-state"
+      ],
+      "notes": "Keep Mosquitto/container dependencies; qualify TLS/principal ACLs, protected credentials and durable broker state.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-433mhz",
+      "id": "piphi-network-433mhz",
+      "kind": "integration",
+      "version": "0.2.1",
+      "manifest": "apps/integrations/piphi-network-433mhz/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "qualified-rtl433-bridge",
+        "authenticated-rtl433-ingress"
+      ],
+      "notes": "Receive-only packet parent is independent of the rtl_433 bridge and selected SDR runtime.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi.service.rtl433-bridge",
+          "kind": "platform_service",
+          "version_range": ">=0.2.0,<0.3.0",
+          "recommended_version": "0.2.1",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Listens for supported sub-GHz rtl_433 radio packets and forwards decoded packets to this integration."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-airthings",
+      "id": "airthings-consumer-cloud-api",
+      "kind": "integration",
+      "version": "0.1.10",
+      "manifest": "apps/integrations/piphi-network-airthings/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "owner-scoped-oauth",
+        "provider-quota-recovery"
+      ],
+      "notes": "Consumer Cloud client needs owner-scoped OAuth, refresh/quota recovery and stale-data handling; existing proxy declarations are retained.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-android-tv",
+      "id": "piphi-network-android-tv",
+      "kind": "integration",
+      "version": "0.3.0-rc.2",
+      "manifest": "apps/integrations/piphi-network-android-tv/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-tv-transport",
+        "conditional-adb-provisioning"
+      ],
+      "notes": "Remote v2 is default; ADB is optional in transport code but currently required by the tested install contract. Conditional provisioning needs separate work.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi-android-adb-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.3.0-rc.2,<0.4.0",
+          "recommended_version": "0.3.0-rc.2",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns authenticated network ADB sessions, opaque target leases, bounded command queues, and strict property and key allow-lists."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-aqara",
+      "id": "aqara-open-api",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-aqara/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "scoped-cloud-credentials",
+        "authenticated-provider-callbacks"
+      ],
+      "notes": "Cloud credentials, push callbacks and secret persistence need backend-specific qualification; existing proxies are retained.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-atmotube",
+      "id": "atmotube-pro-ble",
+      "kind": "integration",
+      "version": "0.1.7",
+      "manifest": "apps/integrations/piphi-network-atmotube/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "hardware-dependent",
+      "activation": "hardware-selection-required",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-ble-adapter",
+        "qualified-ble-backend"
+      ],
+      "notes": "Current Go/TinyGo BlueZ backend is not a Windows BLE backend. Choose an actual adapter/driver or approved Linux gateway first.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-awair-element",
+      "id": "awair-element-local-api",
+      "kind": "integration",
+      "version": "0.1.17",
+      "manifest": "apps/integrations/piphi-network-awair-element/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "native-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "package-specific-native-contract",
+        "selected-lan-target"
+      ],
+      "notes": "Bounded signed native pilot is separate from generic catalog onboarding; preserve its guarded path without broadening support claims.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-bacnet",
+      "id": "piphi-network-bacnet",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-bacnet/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-network-interface",
+        "bacnet-udp-routing"
+      ],
+      "notes": "Read-only BACnet/IP needs explicit interface/CIDR and UDP reachability; container network behavior is not host networking parity.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-bambu-lab",
+      "id": "piphi-network-bambu-lab",
+      "kind": "integration",
+      "version": "0.1.1",
+      "manifest": "apps/integrations/piphi-network-bambu-lab/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "developer-mode-consent",
+        "device-certificate-identity"
+      ],
+      "notes": "Read-only LAN MQTT/TLS reports require Developer Mode consent and verified device certificate identity.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-bermuda-presence",
+      "id": "piphi-network-bermuda-presence",
+      "kind": "integration",
+      "version": "0.2.3",
+      "manifest": "apps/integrations/piphi-network-bermuda-presence/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "explicit-ble-gateway",
+        "gateway-owner-authentication",
+        "gateway-dependency-contract"
+      ],
+      "notes": "Consumes an explicitly configured HTTPS BLE gateway, not a radio. Managed-versus-remote dependency metadata remains unresolved; do not auto-install one.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-daikin-onecta",
+      "id": "piphi-network-daikin-onecta",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-daikin-onecta/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "owner-scoped-oauth",
+        "explicit-control-policy"
+      ],
+      "notes": "Core-managed OAuth and climate controls require scoped token delivery, consent and provider-limit recovery.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-dyson",
+      "id": "piphi-network-dyson",
+      "kind": "integration",
+      "version": "0.1.0",
+      "manifest": "apps/integrations/piphi-network-dyson/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "implementation-blocked",
+      "activation": "implementation-blocked",
+      "windows_backends": [],
+      "requirements": [
+        "functional-provider-transport"
+      ],
+      "notes": "Scaffold connectivity/actions do not implement a verified Dyson transport; packaging cannot supply missing functionality.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-huawei-solar",
+      "id": "piphi-network-huawei-solar",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-huawei-solar/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-modbus-tcp-target"
+      ],
+      "notes": "Current read-only slice is Modbus TCP, not USB or generic solar-controller support.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-i2c",
+      "id": "piphi-network-i2c",
+      "kind": "integration",
+      "version": "0.1.6",
+      "manifest": "apps/integrations/piphi-network-i2c/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "implementation-blocked",
+      "activation": "implementation-blocked",
+      "windows_backends": [],
+      "requirements": [
+        "implemented-physical-i2c-backend"
+      ],
+      "notes": "Only explicit mock protocol fixtures are accepted; physical I2C/USB-bridge backends remain disabled.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-ipp",
+      "id": "piphi-network-ipp",
+      "kind": "integration",
+      "version": "0.1.1",
+      "manifest": "apps/integrations/piphi-network-ipp/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-printer-transport",
+        "printer-tls-policy"
+      ],
+      "notes": "Read-only IPP/IPPS uses stable printer UUIDs; explicit hosts and mDNS discovery need different network evidence.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-kaiterra-api",
+      "id": "piphi-network-kaiterra-api",
+      "kind": "integration",
+      "version": "0.1.6",
+      "manifest": "apps/integrations/piphi-network-kaiterra-api/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "scoped-cloud-credentials",
+        "provider-freshness"
+      ],
+      "notes": "Explicit UDID/key cloud polling needs scoped credential storage and freshness; no implicit account inventory.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-knx",
+      "id": "piphi-network-knx",
+      "kind": "integration",
+      "version": "0.2.5",
+      "manifest": "apps/integrations/piphi-network-knx/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-knx-tunnel",
+        "knx-key-ownership",
+        "explicit-control-policy"
+      ],
+      "notes": "KNX/IP tunnel/interface, secure keys and bounded writes need qualification; multicast cannot be assumed through Docker Desktop.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-llm-vision",
+      "id": "piphi-network-llm-vision",
+      "kind": "platform_service",
+      "version": "0.1.4",
+      "manifest": "apps/services/piphi-network-llm-vision/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "implementation-blocked",
+      "activation": "implementation-blocked",
+      "windows_backends": [],
+      "requirements": [
+        "implemented-consented-media-pipeline"
+      ],
+      "notes": "Keep the explicit non-installable quarantine: provider execution, media consent/ingestion, queues and retention are missing.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-matter",
+      "id": "piphi-network-matter-integration",
+      "kind": "integration",
+      "version": "0.1.3",
+      "manifest": "apps/integrations/piphi-network-matter/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "qualified-matter-controller",
+        "authenticated-controller-bindings"
+      ],
+      "notes": "Parent depends on the persistent Matter controller/fabric service; parent and controller may select different backends.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi.service.matter-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.2.0-alpha.8,<0.3.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns the persistent Matter controller/fabric and provides the authenticated snapshot, event, commissioning, and command contract."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-met-no",
+      "id": "piphi-network-met-no",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-met-no/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "native-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "provider-user-agent",
+        "provider-cache-policy",
+        "location-privacy"
+      ],
+      "notes": "Small public forecast client needs identifying User-Agent, provider cache/rate semantics and location privacy, not device hardware.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-midea-ac-lan",
+      "id": "piphi-network-midea-ac-lan",
+      "kind": "integration",
+      "version": "0.3.1",
+      "manifest": "apps/integrations/piphi-network-midea-ac-lan/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-lan-transport",
+        "explicit-control-policy"
+      ],
+      "notes": "LAN polling/control needs packaged msmart-ng, selected local transport and explicit write policy.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-mikrotik-router",
+      "id": "piphi-network-mikrotik-router",
+      "kind": "integration",
+      "version": "0.1.3",
+      "manifest": "apps/integrations/piphi-network-mikrotik-router/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "router-credential-scope",
+        "selected-lan-target",
+        "explicit-control-policy"
+      ],
+      "notes": "RouterOS client needs scoped authentication, local destination validation and bounded privileged operations.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-modbus",
+      "id": "piphi-network-modbus",
+      "kind": "integration",
+      "version": "0.10.1",
+      "manifest": "apps/integrations/piphi-network-modbus/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-modbus-transport",
+        "signed-profile-policy",
+        "conditional-serial-provisioning"
+      ],
+      "notes": "Network transports do not use serial execution, but the present tested package installs an idle serial service. Do not remove it without a conditional dependency contract.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi-modbus-rtu-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.8.1,<0.9.0",
+          "recommended_version": "0.8.1",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns authenticated serial access, RTU/ASCII framing, bounded request arbitration, and read/write execution for profile-declared serial points."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-nut",
+      "id": "piphi-network-nut",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-nut/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-upsd-endpoint",
+        "upsd-tls-policy"
+      ],
+      "notes": "Read-only network upsd client is not a USB UPS driver or host shutdown service; retain TLS/custom-CA semantics.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-octopus-energy",
+      "id": "piphi-network-octopus-energy",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-octopus-energy/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "provider-cache-policy",
+        "tariff-persistence"
+      ],
+      "notes": "Cloud tariff polling requires provider cache/rate policy, persistence and tariff normalization; no physical energy device is required.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-openepaperlink",
+      "id": "piphi-network-openepaperlink",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-openepaperlink/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-lan-target",
+        "identifier-privacy"
+      ],
+      "notes": "Read-only access-point HTTP counts and tag hashes need private persistence; do not expose raw tag identifiers.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-passive-ble-monitor",
+      "id": "piphi-network-passive-ble-monitor",
+      "kind": "integration",
+      "version": "0.4.1",
+      "manifest": "apps/integrations/piphi-network-passive-ble-monitor/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "qualified-ble-gateway",
+        "authenticated-gateway-bindings"
+      ],
+      "notes": "BTHome gateway consumer is not direct BLE; pair it with an explicitly selected authenticated gateway.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi-ble-gateway-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.4.0,<0.5.0",
+          "recommended_version": "0.4.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns authenticated BlueZ/WinRT scanning, opaque identity, bounded delivery, and encrypted BTHome mediation."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-pfsense",
+      "id": "piphi-network-pfsense",
+      "kind": "integration",
+      "version": "0.1.11",
+      "manifest": "apps/integrations/piphi-network-pfsense/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "firewall-credential-scope",
+        "explicit-control-policy"
+      ],
+      "notes": "Firewall API monitoring and opt-in actions require least-privilege credentials and explicit control authorization.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-plex",
+      "id": "piphi-network-plex",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-plex/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "media-account-consent",
+        "authenticated-media-bindings"
+      ],
+      "notes": "Account/server HTTP media provider needs secret persistence and Core media delegation, not an implicit video-runtime claim.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-reolink",
+      "id": "piphi-network-reolink",
+      "kind": "integration",
+      "version": "0.3.1",
+      "manifest": "apps/integrations/piphi-network-reolink/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-camera-target",
+        "camera-credential-scope"
+      ],
+      "notes": "Current monitoring/NVR mappings do not qualify future media playback; preserve device credentials and selected-host scope.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-sense",
+      "id": "piphi-network-sense",
+      "kind": "integration",
+      "version": "0.2.1",
+      "manifest": "apps/integrations/piphi-network-sense/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "cloud-account-consent",
+        "mfa-session-recovery"
+      ],
+      "notes": "Unofficial cloud/MFA client needs protected session recovery; packaging does not establish provider compatibility.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-shelly",
+      "id": "piphi-network-shelly",
+      "kind": "integration",
+      "version": "0.1.3",
+      "manifest": "apps/integrations/piphi-network-shelly/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-lan-transport",
+        "explicit-control-policy"
+      ],
+      "notes": "Use explicit-host read-only evidence first; mDNS/WebSocket recovery and opt-in relay writes are independent requirements.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-solaredge",
+      "id": "piphi-network-solaredge",
+      "kind": "integration",
+      "version": "0.3.1",
+      "manifest": "apps/integrations/piphi-network-solaredge/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "owner-scoped-oauth",
+        "authenticated-provider-callbacks"
+      ],
+      "notes": "Read-only Site Access OAuth needs redirect/callback validation and owner-scoped token persistence.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-sonoff-lan",
+      "id": "piphi-network-sonoff-lan",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-sonoff-lan/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-diy-mode-device",
+        "trusted-local-network"
+      ],
+      "notes": "Read-only single-channel plaintext DIY Mode is a bounded slice, not arbitrary Sonoff or relay-control support.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-spi",
+      "id": "piphi-network-spi",
+      "kind": "integration",
+      "version": "0.1.6",
+      "manifest": "apps/integrations/piphi-network-spi/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "implementation-blocked",
+      "activation": "implementation-blocked",
+      "windows_backends": [],
+      "requirements": [
+        "implemented-physical-spi-backend"
+      ],
+      "notes": "Physical SPI backends are intentionally disabled; only explicit mock protocol fixtures are supported.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-steam",
+      "id": "piphi-network-steam",
+      "kind": "integration",
+      "version": "0.2.1",
+      "manifest": "apps/integrations/piphi-network-steam/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "scoped-api-key",
+        "selected-account-privacy"
+      ],
+      "notes": "Read-only Web API presence protects API keys and selected-account privacy; it does not execute games.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-tapo-cameras",
+      "id": "piphi-network-tapo-cameras",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-tapo-cameras/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-camera-target",
+        "camera-credential-scope"
+      ],
+      "notes": "python-kasa camera monitoring is not streaming/playback or general camera-control qualification.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-tesla-ev",
+      "id": "piphi-network-tesla-ev",
+      "kind": "integration",
+      "version": "0.3.0",
+      "manifest": "apps/integrations/piphi-network-tesla-ev/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "fleet-token-scope",
+        "explicit-wake-policy"
+      ],
+      "notes": "Fleet API uses non-waking cached reads and explicit budgeted wake; signed vehicle commands remain unimplemented.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-thinqconnect",
+      "id": "lg-thinq-connect-api",
+      "kind": "integration",
+      "version": "0.1.16",
+      "manifest": "apps/integrations/piphi-network-thinqconnect/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "cloud-account-consent",
+        "appliance-mapping-evidence"
+      ],
+      "notes": "Preserve simulator-only/live-account-unverified evidence while reviewing SDK/PAT mappings and persistence.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-tp-link",
+      "id": "tp-link-kasa-local-api",
+      "kind": "integration",
+      "version": "0.1.15",
+      "manifest": "apps/integrations/piphi-network-tp-link/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-lan-transport",
+        "explicit-control-policy"
+      ],
+      "notes": "python-kasa discovery/poll/control needs selected-device read-only tests before writes; preserve existing proxy declarations.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-tuya",
+      "id": "piphi-network-tuya",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-tuya/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-local-protocol",
+        "model-specific-evidence",
+        "explicit-control-policy"
+      ],
+      "notes": "Local TinyTuya transport has no certified models and gated writes; fixtures are not cloud parity or model certification.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-washdata",
+      "id": "piphi-network-washdata",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-washdata/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "source-telemetry-authority",
+        "upstream-freshness"
+      ],
+      "notes": "Core-authorized source-telemetry consumer needs owner binding and upstream freshness, not direct appliance access.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-waste-collection",
+      "id": "piphi-network-waste-collection",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-waste-collection/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "native-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "calendar-onboarding-contract",
+        "manual-source-truthfulness",
+        "timezone-data"
+      ],
+      "notes": "Real manual calendar engine has unsigned native worker evidence, not full Core onboarding or signed admission; no physical device is needed.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-weatherxm",
+      "id": "piphi-network-weatherxm",
+      "kind": "integration",
+      "version": "0.1.4",
+      "manifest": "apps/integrations/piphi-network-weatherxm/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "cloud-account-consent",
+        "unofficial-api-policy"
+      ],
+      "notes": "Unsupported mobile-account API remains experimental; a new runtime must not imply official provider support.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-wled",
+      "id": "piphi-network-wled",
+      "kind": "integration",
+      "version": "0.1.1",
+      "manifest": "apps/integrations/piphi-network-wled/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-lan-transport",
+        "explicit-control-policy"
+      ],
+      "notes": "Selected-host LAN HTTP/WebSocket monitoring comes before bounded lighting writes; discovery routing is separate.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-network-zigbee",
+      "id": "piphi-network-zigbee",
+      "kind": "integration",
+      "version": "0.1.13",
+      "manifest": "apps/integrations/piphi-network-zigbee/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "qualified-zigbee2mqtt-chain",
+        "authenticated-mqtt-bindings"
+      ],
+      "notes": "Parent depends on Zigbee2MQTT and transitively MQTT; native parent does not force native companions.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": [
+        {
+          "id": "piphi.service.zigbee2mqtt-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.1.27,<1.0.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Detects Zigbee coordinators, renders Zigbee2MQTT configuration, and supervises the bridge used by this integration."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-zigbee2mqtt",
+      "id": "piphi.service.zigbee2mqtt-sidecar",
+      "kind": "platform_service",
+      "version": "0.1.27",
+      "manifest": "apps/services/piphi-network-zigbee2mqtt/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "docker-preferred",
+      "activation": "legacy-declarations-preserved",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-coordinator-access",
+        "authenticated-mqtt-bindings",
+        "single-lifecycle-authority"
+      ],
+      "notes": "Preserve the container stack and MQTT chain; selected coordinator forwarding and ownership must not introduce competing PM2 supervision.",
+      "evidence": "source-review-only",
+      "has_execution_options": false,
+      "existing_runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "declared_services": [
+        {
+          "id": "piphi.service.mqtt-broker",
+          "kind": "platform_service",
+          "version_range": ">=0.3.0,<1.0.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Provides the MQTT broker Zigbee2MQTT uses for device state, availability, and control topics."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-network-zwave",
+      "id": "piphi-network-zwave",
+      "kind": "integration",
+      "version": "0.4.0",
+      "manifest": "apps/integrations/piphi-network-zwave/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "either",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "qualified-zwave-controller",
+        "authenticated-controller-bindings"
+      ],
+      "notes": "Parent depends on a separately owned Z-Wave controller service, serial device, durable keys and NVM.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": [
+        {
+          "id": "piphi-zwave-js-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.4.0,<0.5.0",
+          "required": true,
+          "shared": false,
+          "auto_install": true,
+          "reason": "Owns the persistent controller, serial device, event journal, secure commissioning, and NVM lifecycle contract."
+        }
+      ]
+    },
+    {
+      "folder": "piphi-rtl433-bridge",
+      "id": "piphi.service.rtl433-bridge",
+      "kind": "platform_service",
+      "version": "0.2.1",
+      "manifest": "apps/services/piphi-rtl433-bridge/src/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "docker-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-sdr-access",
+        "exclusive-receiver-ownership",
+        "receiver-reconnect",
+        "authenticated-rtl433-ingress"
+      ],
+      "notes": "Decoder/SDR dependencies favor Docker; qualify selected receiver forwarding/ownership/reconnect and authenticated packet routing separately.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-webrtc-sidecar",
+      "id": "piphi.service.webrtc-sidecar",
+      "kind": "platform_service",
+      "version": "0.3.9",
+      "manifest": "apps/services/piphi-webrtc-sidecar/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "docker-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "media-codec-licenses",
+        "media-udp-routing",
+        "authenticated-media-bindings"
+      ],
+      "notes": "Keep go2rtc/FFmpeg packaging while qualifying codecs/licenses, UDP/media routes and authenticated sessions.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-wyze-camera-service",
+      "id": "piphi.service.wyze-camera-bridge",
+      "kind": "platform_service",
+      "version": "0.1.5",
+      "manifest": "apps/services/piphi-wyze-camera-service/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "docker-preferred",
+      "activation": "candidate-options",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "upstream-container-contract",
+        "media-account-consent",
+        "media-codec-licenses"
+      ],
+      "notes": "Wrapper depends on docker-wyze-bridge, not standalone Python; preserve upstream packaging, consent, tokens, licenses and bounded RTSP exposure.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    },
+    {
+      "folder": "piphi-zwave-js-sidecar",
+      "id": "piphi-zwave-js-sidecar",
+      "kind": "platform_service",
+      "version": "0.4.0",
+      "manifest": "apps/services/piphi-zwave-js-sidecar/manifest.json",
+      "schema_version": 1,
+      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "recommendation": "hardware-dependent",
+      "activation": "hardware-selection-required",
+      "windows_backends": [
+        "native",
+        "docker"
+      ],
+      "requirements": [
+        "selected-serial-controller",
+        "controller-key-ownership",
+        "durable-controller-state"
+      ],
+      "notes": "Select a serial controller and backend with exclusive ownership, durable keys/NVM and supported native COM or Docker forwarding.",
+      "evidence": "source-review-only",
+      "has_execution_options": true,
+      "existing_runtime_types": {
+        "linux": "container"
+      },
+      "declared_services": []
+    }
+  ]
+}

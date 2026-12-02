@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "airthings-consumer-cloud-api",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["owner-scoped-oauth", "provider-quota-recovery"], "notes": "Consumer Cloud client needs owner-scoped OAuth, refresh/quota recovery and stale-data handling; existing proxy declarations are retained.", "evidence": "source-review-only"},
   "name": "Airthings (Consumer Cloud)",
   "version": "0.1.10",
   "description": "Cloud integration for Airthings consumer accounts using the official Airthings Consumer API.",
