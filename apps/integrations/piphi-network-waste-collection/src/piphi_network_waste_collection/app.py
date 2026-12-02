@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from .lifecycle import lifespan
+from .native import NATIVE_ROUTES, pull_only
 from .routes import routers
 from .settings import INTEGRATION_NAME
 
@@ -23,7 +24,8 @@ def create_app() -> FastAPI:
             return await call_next(request)
         expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
         development_bypass = (
-            os.getenv("PIPHI_ENV", "").lower() == "development"
+            not pull_only()
+            and os.getenv("PIPHI_ENV", "").lower() == "development"
             and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() == "true"
         )
         if not expected and not development_bypass:
@@ -34,6 +36,8 @@ def create_app() -> FastAPI:
         supplied = request.headers.get("X-PiPhi-Integration-Token", "")
         if expected and not hmac.compare_digest(supplied, expected):
             return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+        if pull_only() and (request.method, request.url.path) not in NATIVE_ROUTES:
+            return JSONResponse(status_code=404, content={"detail": "route unavailable in native pull-only mode"})
         return await call_next(request)
 
     for router in routers:

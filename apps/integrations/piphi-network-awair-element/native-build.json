@@ -1,0 +1,19 @@
+{
+  "contract": "piphi.native-binary-build.v1",
+  "package_id": "awair-element-local-api",
+  "package_version": "0.1.17",
+  "language": "python",
+  "target": {"platform": "windows", "architecture": "amd64"},
+  "entrypoint": "com_piphi_await_element.native:main",
+  "source_directory": "src",
+  "python_version": "3.12",
+  "pyinstaller_version": "6.20.0",
+  "output_name": "awair-element-local-api-windows-amd64-unsigned.exe",
+  "launch_contract": "chief-pull-only",
+  "collect_all": ["piphi_runtime_kit_python", "zeroconf"],
+  "collect_submodules": ["uvicorn", "httptools", "watchfiles", "websockets"],
+  "data_files": [
+    {"source": "src/manifest.json", "destination": "com_piphi_await_element"},
+    {"source": "src/behaviors.json", "destination": "com_piphi_await_element"}
+  ]
+}

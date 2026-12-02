@@ -21,6 +21,7 @@ from piphi_runtime_kit_python import (
 
 from .contract import CAPABILITIES, COMMANDS
 from .manual_schedule import StreamSnapshot, evaluate_schedule
+from .native import pull_only
 from .persistence import ScheduleStore
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
@@ -165,6 +166,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     metrics = _snapshot_metrics(snapshots)
     registry.update_state(entry["config_id"], metrics, device_id=entry["device_id"])
     entry["next_poll_at"] = time.monotonic() + 900
+    if pull_only():
+        return metrics
     task = schedule_telemetry_delivery(
         process_state=runtime.process_state,
         telemetry_client=telemetry,

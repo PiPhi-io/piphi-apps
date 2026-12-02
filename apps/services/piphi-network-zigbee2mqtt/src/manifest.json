@@ -3,6 +3,7 @@
   "manifest_version": "1.0",
   "kind": "platform_service",
   "id": "piphi.service.zigbee2mqtt-sidecar",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "docker-preferred", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["selected-coordinator-access", "authenticated-mqtt-bindings", "single-lifecycle-authority"], "notes": "Preserve the container stack and MQTT chain; selected coordinator forwarding and ownership must not introduce competing PM2 supervision.", "evidence": "source-review-only"},
   "name": "Zigbee2MQTT Sidecar",
   "version": "0.1.27",
   "description": "PiPhi sidecar service for detecting Zigbee coordinators and rendering Zigbee2MQTT bridge configuration.",

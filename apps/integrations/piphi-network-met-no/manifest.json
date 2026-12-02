@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-met-no",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "native-preferred", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["provider-user-agent", "provider-cache-policy", "location-privacy"], "notes": "Small public forecast client needs identifying User-Agent, provider cache/rate semantics and location privacy, not device hardware.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["location-privacy", "provider-cache-policy", "provider-user-agent", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "location-privacy", "provider-cache-policy", "provider-user-agent", "windows-runtime-qualification"]}}}}},
   "name": "MET Norway Locationforecast",
   "version": "0.1.2",
   "description": "Current conditions and hourly/daily forecasts for one configured location from MET Norway Locationforecast.",

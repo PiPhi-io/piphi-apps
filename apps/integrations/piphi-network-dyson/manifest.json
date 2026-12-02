@@ -2,6 +2,7 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-dyson",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "implementation-blocked", "activation": "implementation-blocked", "windows_backends": [], "requirements": ["functional-provider-transport"], "notes": "Scaffold connectivity/actions do not implement a verified Dyson transport; packaging cannot supply missing functionality.", "evidence": "source-review-only"},
   "name": "Dyson",
   "version": "0.1.0",
   "description": "Monitor and control capability-negotiated Dyson air treatment devices.",

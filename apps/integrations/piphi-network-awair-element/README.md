@@ -2,6 +2,10 @@
 
 Read-only PiPhi integration for Awair Element devices with the local HTTP API enabled.
 
+Windows executable development: [native pilot](docs/windows-native-pilot.md).
+CI produces an unsigned EXE; the pilot guide also covers local test signing.
+No Chief-installable release has been published and Windows is not yet qualified.
+
 ## Supported contract
 
 - verified mDNS discovery for `AWAIR-ELEM-*` services

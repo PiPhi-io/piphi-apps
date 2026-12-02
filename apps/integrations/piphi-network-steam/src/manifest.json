@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "piphi-network-steam",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["scoped-api-key", "selected-account-privacy"], "notes": "Read-only Web API presence protects API keys and selected-account privacy; it does not execute games.", "evidence": "source-review-only"},
   "name": "Steam",
   "version": "0.2.1",
   "description": "Read-only Steam account presence, game activity, and playtime integration using the official Steam Web API.",

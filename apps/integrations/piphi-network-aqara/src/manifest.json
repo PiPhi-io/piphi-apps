@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "aqara-open-api",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["scoped-cloud-credentials", "authenticated-provider-callbacks"], "notes": "Cloud credentials, push callbacks and secret persistence need backend-specific qualification; existing proxies are retained.", "evidence": "source-review-only"},
   "name": "Aqara (Open API)",
   "version": "0.2.0",
   "description": "Cloud integration for Aqara accounts using the Aqara Open API.",

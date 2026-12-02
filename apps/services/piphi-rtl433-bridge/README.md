@@ -1,5 +1,10 @@
 # piphi-rtl433-bridge
 
+Deployment planning: Docker is preferred, including as a **candidate** on a
+Windows host. Windows SDR access and Core lifecycle/networking are not yet
+qualified. This does not add Windows support or require a native EXE.
+See [shared runtime-choice contract](../../../docs/deployment-options.md).
+
 Small bridge process that runs `rtl_433`, reads decoded sub-GHz radio packets,
 and forwards them to a PiPhi runtime such as `piphi-network-433mhz`.
 

@@ -2,6 +2,8 @@
   "manifest_version": "1.0",
   "kind": "platform_service",
   "id": "piphi.service.matter-sidecar",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "docker-preferred", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["matter-ipv6-routing", "selected-commissioning-transport", "durable-fabric-state"], "notes": "Preserve the Node controller stack where practical; qualify IPv6/multicast, optional BLE commissioning and durable fabric separately.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["durable-fabric-state", "matter-ipv6-routing", "selected-commissioning-transport", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "durable-fabric-state", "host-container-routing", "matter-ipv6-routing", "selected-commissioning-transport", "windows-runtime-qualification"]}}}}},
   "name": "Matter Sidecar",
   "version": "0.2.0-alpha.8",
   "platforms": [

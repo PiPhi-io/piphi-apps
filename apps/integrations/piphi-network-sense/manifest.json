@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-sense",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["cloud-account-consent", "mfa-session-recovery"], "notes": "Unofficial cloud/MFA client needs protected session recovery; packaging does not establish provider compatibility.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["cloud-account-consent", "mfa-session-recovery", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["cloud-account-consent", "docker-linux-engine", "host-container-routing", "mfa-session-recovery", "windows-runtime-qualification"]}}}}},
   "name": "Sense Energy",
   "version": "0.2.1",
   "description": "Sense Energy Monitor integration using the unofficial sense-energy cloud API client.",

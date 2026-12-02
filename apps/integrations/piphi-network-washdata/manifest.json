@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-washdata",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["source-telemetry-authority", "upstream-freshness"], "notes": "Core-authorized source-telemetry consumer needs owner binding and upstream freshness, not direct appliance access.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["signed-native-artifact", "source-telemetry-authority", "upstream-freshness", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "source-telemetry-authority", "upstream-freshness", "windows-runtime-qualification"]}}}}},
   "name": "WashData",
   "version": "0.2.0",
   "description": "Durable, read-only appliance cycle monitoring from Core-authorized power telemetry.",

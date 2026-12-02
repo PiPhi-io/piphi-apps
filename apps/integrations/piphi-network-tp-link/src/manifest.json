@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "tp-link-kasa-local-api",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["selected-lan-transport", "explicit-control-policy"], "notes": "python-kasa discovery/poll/control needs selected-device read-only tests before writes; preserve existing proxy declarations.", "evidence": "source-review-only"},
   "name": "TP-Link Kasa (Local API)",
   "version": "0.1.15",
   "description": "Integration for TP-Link Kasa devices over local network using python-kasa.",

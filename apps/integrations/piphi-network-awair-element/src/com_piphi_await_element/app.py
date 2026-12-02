@@ -43,7 +43,8 @@ async def require_runtime_auth(
 app.include_router(health_router)
 app.include_router(command_router)
 app.include_router(entities_router)
-app.include_router(events_router)
+if os.getenv("PIPHI_AWAIR_NATIVE_PULL_ONLY") != "true":
+    app.include_router(events_router)
 app.include_router(discovery_router)
 app.include_router(state_router)
 

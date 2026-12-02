@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-nut",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["selected-upsd-endpoint", "upsd-tls-policy"], "notes": "Read-only network upsd client is not a USB UPS driver or host shutdown service; retain TLS/custom-CA semantics.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["selected-upsd-endpoint", "signed-native-artifact", "upsd-tls-policy", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "selected-upsd-endpoint", "upsd-tls-policy", "windows-runtime-qualification"]}}}}},
   "name": "Network UPS Tools",
   "version": "0.1.2",
   "description": "Read-only local monitoring of one or more UPSes exposed by an existing NUT upsd server.",

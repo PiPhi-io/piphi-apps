@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-octopus-energy",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["provider-cache-policy", "tariff-persistence"], "notes": "Cloud tariff polling requires provider cache/rate policy, persistence and tariff normalization; no physical energy device is required.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["provider-cache-policy", "signed-native-artifact", "tariff-persistence", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "provider-cache-policy", "tariff-persistence", "windows-runtime-qualification"]}}}}},
   "name": "Octopus Energy",
   "version": "0.2.0",
   "description": "Monitor current and upcoming Octopus Energy electricity tariff rates.",

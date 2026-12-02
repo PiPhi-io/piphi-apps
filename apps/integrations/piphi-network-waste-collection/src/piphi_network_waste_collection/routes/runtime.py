@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
+from ..native import NATIVE_ROUTES, pull_only
 from ..settings import (
     INTEGRATION_ID,
     INTEGRATION_NAME,
@@ -25,8 +27,9 @@ async def state(
 ) -> dict[str, Any]:
     try:
         payload = await starter.state.response(
-            refresh=refresh,
-            refresh_request_id=refresh_request_id,
+            refresh=True if pull_only() else refresh,
+            refresh_request_id=(refresh_request_id or f"native-local:{uuid4()}")
+            if pull_only() else refresh_request_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -39,6 +42,19 @@ async def state(
 
 @router.get("/contract")
 async def contract() -> dict[str, Any]:
+    if pull_only():
+        return {
+            "integration_id": INTEGRATION_ID,
+            "name": INTEGRATION_NAME,
+            "version": INTEGRATION_VERSION,
+            "kind": PROJECT_KIND,
+            "domain": PROJECT_DOMAIN,
+            "mode": "native-pull-only",
+            "source_status": "manual",
+            "configuration_restore": "explicit_reapply",
+            "outbound_telemetry": False,
+            "routes": [{"method": method, "path": path} for method, path in sorted(NATIVE_ROUTES)],
+        }
     return {
         "integration_id": INTEGRATION_ID,
         "name": INTEGRATION_NAME,

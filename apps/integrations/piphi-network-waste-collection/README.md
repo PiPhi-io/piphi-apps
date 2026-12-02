@@ -2,6 +2,10 @@
 
 Provider-independent, homeowner-maintained waste collection schedules.
 
+Experimental Windows worker build and restricted pull-only mode:
+[native development notes](docs/windows-native-pilot.md). This is unsigned
+development work, not a published Windows/Chief-installable package.
+
 ## Scope
 
 One configuration can contain up to 32 stable collection streams. Each stream

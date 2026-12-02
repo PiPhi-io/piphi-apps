@@ -1,6 +1,8 @@
 {
   "manifest_version": "1.0",
   "id": "piphi-network-matter-integration",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["qualified-matter-controller", "authenticated-controller-bindings"], "notes": "Parent depends on the persistent Matter controller/fabric service; parent and controller may select different backends.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["authenticated-controller-bindings", "qualified-matter-controller", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["authenticated-controller-bindings", "docker-linux-engine", "host-container-routing", "qualified-matter-controller", "windows-runtime-qualification"]}}}}},
   "name": "Matter",
   "version": "0.1.3",
   "description": "Projects commissioned Matter endpoints from the authenticated managed sidecar into PiPhi Core.",

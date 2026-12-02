@@ -2,6 +2,8 @@
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
   "id": "piphi-network-tapo-cameras",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["selected-camera-target", "camera-credential-scope"], "notes": "python-kasa camera monitoring is not streaming/playback or general camera-control qualification.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "candidate", "requirements": ["camera-credential-scope", "selected-camera-target", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["camera-credential-scope", "docker-linux-engine", "host-container-routing", "selected-camera-target", "windows-runtime-qualification"]}}}}},
   "name": "Tapo cameras",
   "version": "0.2.0",
   "description": "Monitor powered Tapo cameras and doorbells through an authenticated, read-only local connection.",

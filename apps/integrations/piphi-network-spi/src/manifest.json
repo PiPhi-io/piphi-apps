@@ -1,6 +1,7 @@
 {
   "manifest_version": "1.0",
   "id": "piphi-network-spi",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "implementation-blocked", "activation": "implementation-blocked", "windows_backends": [], "requirements": ["implemented-physical-spi-backend"], "notes": "Physical SPI backends are intentionally disabled; only explicit mock protocol fixtures are supported.", "evidence": "source-review-only"},
   "name": "PiPhi Network SPI Sensors",
   "version": "0.1.6",
   "description": "Authenticated mock-only SPI sensor contract; physical SPI backends remain unverified and disabled.",

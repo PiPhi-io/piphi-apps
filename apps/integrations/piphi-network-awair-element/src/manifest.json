@@ -1,8 +1,10 @@
 {
   "manifest_version": "1.0",
   "id": "awair-element-local-api",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "native-preferred", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["package-specific-native-contract", "selected-lan-target"], "notes": "Bounded signed native pilot is separate from generic catalog onboarding; preserve its guarded path without broadening support claims.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["package-specific-native-contract", "selected-lan-target", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "package-specific-native-contract", "selected-lan-target", "windows-runtime-qualification"]}}}}},
   "name": "Awair Element (Local API)",
-  "version": "0.1.15",
+  "version": "0.1.17",
   "description": "Integration for Awair Element devices over the local network",
   "maintainer": {
     "name": "PiPhi Network",
@@ -17,7 +19,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/awair-element:0.1.15",
+        "image": "ghcr.io/piphi-io/awair-element:0.1.17",
         "ports": [
           {
             "container": 3665,
@@ -507,5 +509,5 @@
     "domain": "local-device",
     "preset_summary": "Read-only local sensor runtime with bounded polling."
   },
-  "image": "ghcr.io/piphi-io/awair-element:0.1.15"
+  "image": "ghcr.io/piphi-io/awair-element:0.1.17"
 }

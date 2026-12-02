@@ -1,6 +1,8 @@
 {
   "manifest_version": "1.0",
   "id": "atmotube-pro-ble",
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "hardware-dependent", "activation": "hardware-selection-required", "windows_backends": ["native", "docker"], "requirements": ["selected-ble-adapter", "qualified-ble-backend"], "notes": "Current Go/TinyGo BlueZ backend is not a Windows BLE backend. Choose an actual adapter/driver or approved Linux gateway first.", "evidence": "source-review-only"},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}}},
   "name": "Atmotube Pro (BLE)",
   "version": "0.1.7",
   "description": "Integration for the Atmotube Pro over Bluetooth Low Energy using tinygo.org/x/bluetooth.",

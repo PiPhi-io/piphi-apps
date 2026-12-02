@@ -1,0 +1,1482 @@
+{
+  "schema_version": 1,
+  "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+  "scope": "Pinned packaging/source inputs, not a complete implementation or compatibility audit",
+  "digest_format": "UTF-8/LF source text; canonical JSON for preserved manifest fields",
+  "packages": {
+    "official-piphi-network-gps-integration": {
+      "id": "official-usb-gps-integration",
+      "kind": "integration",
+      "version": "1.1.3",
+      "manifest": "apps/integrations/official-piphi-network-gps-integration/src/manifest.json",
+      "preserved_manifest_sha256": "112061300978c449723f1031ce30f15e075b6e5c0db35c8e1c340db54fd413c2",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/official-piphi-network-gps-integration/README.md": "56fba71cb6122282da7e0c38774f4bff04ac4cf5b716807ce52684a023bc66b6",
+        "apps/integrations/official-piphi-network-gps-integration/package.json": "a3f97feca251408ce1c53b7d7466665905c726547a1ffe3a814e1de7a6141fee",
+        "apps/integrations/official-piphi-network-gps-integration/piphi-app.json": "d95bfb2c88d33517f60ae71ac18a31e40e37b2a0976d755eb8020c07df10a4c5",
+        "apps/integrations/official-piphi-network-gps-integration/pyproject.toml": "89c4ea1d282699782890a4a17fd09ec80b49afd39fa7ffc40b33673cd6dbc6a6",
+        "apps/integrations/official-piphi-network-gps-integration/src/manifest.json": "461f0aae08edeb8e749aa476c8784ae5f15bb15af0911c91c22422b9afb56b24"
+      }
+    },
+    "piphi-camera-stream": {
+      "id": "piphi-camera-stream",
+      "kind": "integration",
+      "version": "0.1.7",
+      "manifest": "apps/integrations/piphi-camera-stream/manifest.json",
+      "preserved_manifest_sha256": "006d526459d8d4b799cb27bb5a39c427b4b91c1988e77722ec67bc14436c763e",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi.service.webrtc-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.3.6,<0.4.0",
+          "recommended_version": "0.3.6",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Provides shared camera media sessions and low-latency WebRTC playback."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-camera-stream/Dockerfile": "41a7ac4458ddde9c0bae9381db2438d768ed804c457115b67d070170f28162dc",
+        "apps/integrations/piphi-camera-stream/README.md": "7864ec6ba265b569124adb4804c3f6b4e77f39da7ee6fe8ab92a0a2bb83803e4",
+        "apps/integrations/piphi-camera-stream/manifest.json": "d3fb86cfb3ab76fab1292d4b62bc9b2565a38922bf15a991e58a59168e20adb2",
+        "apps/integrations/piphi-camera-stream/piphi-app.json": "041c51beaa300991c892adb820f00d8d455345038ae1ef9a42fca79a6c95f6d5",
+        "apps/integrations/piphi-camera-stream/pyproject.toml": "6d5f22cf01c083fd8ad97043eda53a2b0fc033109fd9189e98b8792cdb6a6437"
+      }
+    },
+    "piphi-network-433mhz": {
+      "id": "piphi-network-433mhz",
+      "kind": "integration",
+      "version": "0.2.1",
+      "manifest": "apps/integrations/piphi-network-433mhz/src/manifest.json",
+      "preserved_manifest_sha256": "50162fd8bc9567490faae4209224729edab8a257de1440494a2e38e7d7651938",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi.service.rtl433-bridge",
+          "kind": "platform_service",
+          "version_range": ">=0.2.0,<0.3.0",
+          "recommended_version": "0.2.1",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Listens for supported sub-GHz rtl_433 radio packets and forwards decoded packets to this integration."
+        }
+      ],
+      "existing_options": {
+        "schema_version": 1,
+        "platforms": {
+          "linux": {
+            "preferred_backend": "docker",
+            "backends": {
+              "docker": {
+                "status": "supported"
+              }
+            }
+          },
+          "windows": {
+            "preferred_backend": "docker",
+            "backends": {
+              "docker": {
+                "status": "candidate",
+                "requirements": [
+                  "docker-linux-engine",
+                  "qualified-rtl433-bridge",
+                  "authenticated-rtl433-ingress",
+                  "host-container-routing"
+                ]
+              },
+              "native": {
+                "status": "candidate",
+                "requirements": [
+                  "signed-native-artifact",
+                  "qualified-rtl433-bridge",
+                  "authenticated-rtl433-ingress",
+                  "host-container-routing"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "source_inputs": {
+        "apps/integrations/piphi-network-433mhz/Dockerfile": "7097b9882de4d15365989261752d6c9ed8184dd3bd36d1275a79fae4a3cd1263",
+        "apps/integrations/piphi-network-433mhz/README.md": "ca8b6a60d301b4e92ed81df6a55f52fdaba31e302d13adfa9d528f4927f59397",
+        "apps/integrations/piphi-network-433mhz/piphi-app.json": "b8beb5cba24bfb9c25eb538134d22584d2fef2eda5e7069b8fa0cc39c0778685",
+        "apps/integrations/piphi-network-433mhz/pyproject.toml": "87ec4b7fb3118818233ad2721dee857aa71830c941e72481ee8f1bd5acee5272",
+        "apps/integrations/piphi-network-433mhz/src/manifest.json": "13d780e75248cf97aef7aa36c9ff847a837fb5db3a7ec5c3a75e1c38fc4a0c2f"
+      }
+    },
+    "piphi-network-airthings": {
+      "id": "airthings-consumer-cloud-api",
+      "kind": "integration",
+      "version": "0.1.10",
+      "manifest": "apps/integrations/piphi-network-airthings/src/manifest.json",
+      "preserved_manifest_sha256": "8bf31b873bc5fda6284690b9d8867dc11f15fee0f77470747fc74e4d97b6ce38",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-airthings/Dockerfile": "32ce20f2873b13f8a3851008b5b12a26efd9cc75b1a1464694cf6812e40375ff",
+        "apps/integrations/piphi-network-airthings/README.md": "f7a62f2b24b681e67fae2d853b80fc3505a356bd969885e4dffb70cb98773e9c",
+        "apps/integrations/piphi-network-airthings/piphi-app.json": "858c23e69fd6f3b59f7f103045c013f81723ede69ae2162893afe3bc02f0f6c9",
+        "apps/integrations/piphi-network-airthings/pyproject.toml": "fd1c582c28ae6c76fee405144143b9b43205e273fac54afb85dbdbee1ac4de40",
+        "apps/integrations/piphi-network-airthings/src/manifest.json": "f1f9c16052009a3d7251ff8acba10b19f116c0ac9fcb979b94f788c92ff20a96"
+      }
+    },
+    "piphi-network-android-tv": {
+      "id": "piphi-network-android-tv",
+      "kind": "integration",
+      "version": "0.3.0-rc.2",
+      "manifest": "apps/integrations/piphi-network-android-tv/manifest.json",
+      "preserved_manifest_sha256": "8752315ed052c0c429e1c10ad456d65336d686ad775f9f31392f5a70150c10e5",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi-android-adb-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.3.0-rc.2,<0.4.0",
+          "recommended_version": "0.3.0-rc.2",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns authenticated network ADB sessions, opaque target leases, bounded command queues, and strict property and key allow-lists."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-android-tv/Dockerfile": "5cf207777fa6c863ee71fc78832ea0bbddbccd873b9d4dec5e0a177f67db1a92",
+        "apps/integrations/piphi-network-android-tv/README.md": "5b7e51ff39b95d4e0dae7cb5c1a4067cf9a8ff94152dd6d33b50bbadbcf08bd0",
+        "apps/integrations/piphi-network-android-tv/manifest.json": "64cdfe3df9108117c675363d3dd04b2c7b5b9fa9f2ee076d7aca3659cefa39aa",
+        "apps/integrations/piphi-network-android-tv/piphi-app.json": "5679216a65af1e052f9939c5bdf167dff518789cb43907b20eb86444ce35d97d",
+        "apps/integrations/piphi-network-android-tv/pyproject.toml": "43944058edb516c5c613d47869a91d713a6e8a1656afe4d5999d8bca8d45df77",
+        "apps/integrations/piphi-network-android-tv/src/piphi_network_android_tv/state.py": "25c6cbc4a50a33f4e081f9313a4ab8f7f52b0bdb3cfea605e17a270dad115dc4",
+        "apps/integrations/piphi-network-android-tv/tests/test_install_contract.py": "e6bdbb6f3d9f4855f2214e6071d18cc01b02b68c1fac79f09e1ffc7b4ed1e890"
+      }
+    },
+    "piphi-network-aqara": {
+      "id": "aqara-open-api",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-aqara/src/manifest.json",
+      "preserved_manifest_sha256": "3debb379572f6ec67c2800114ba4f6942947af518c1b265efe681f5dc4188428",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-aqara/Dockerfile": "65096ae1cb3b22ca0992caa6560e8dbd1c126c23bb93e64e03d6ed5b8ca1423e",
+        "apps/integrations/piphi-network-aqara/README.md": "65db143ecaca60fefc7becdb250441cc6992210173b4963c4f590013a772414d",
+        "apps/integrations/piphi-network-aqara/piphi-app.json": "69e6250954c5170c7ad247fbd8dc6d022694988c6b7c1120f6700c6b44d38808",
+        "apps/integrations/piphi-network-aqara/pyproject.toml": "1d626cf7b18bc58e5636b7fb801dd6b26d10ecbf26e7dfcbcb2322e6edbad4fc",
+        "apps/integrations/piphi-network-aqara/src/manifest.json": "359ff294666bde52713ec1e1b61b0373b503c356a148891206a3f88776a02c50"
+      }
+    },
+    "piphi-network-atmotube": {
+      "id": "atmotube-pro-ble",
+      "kind": "integration",
+      "version": "0.1.7",
+      "manifest": "apps/integrations/piphi-network-atmotube/src/manifest.json",
+      "preserved_manifest_sha256": "68f4748ed1f87ae9bc2821213f2f1b3f0b7980e5b9ff6b8bfcb3cf7b398d3ac7",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-atmotube/Dockerfile": "80c020c36cf8f85681ce8db8864c458b18e5fc79bf8fe2db475eff93a54f9057",
+        "apps/integrations/piphi-network-atmotube/README.md": "6558f7bd653b2288e7c7b1482e937efb93e327b455f9f8efdb13affac15a5cd7",
+        "apps/integrations/piphi-network-atmotube/go.mod": "085e37aea28ddccfdda40fce4cb9c0adad07d8e62b1187a6042de961b259a023",
+        "apps/integrations/piphi-network-atmotube/piphi-app.json": "173726adb1c09d0e2cbbf9a685f288366a50f9a8e6a426f7b388ecd5a8a9bb37",
+        "apps/integrations/piphi-network-atmotube/src/manifest.json": "d65a88e0c8660a2c91936a04b988ed296cfae630e293e78e098247ea9920af90"
+      }
+    },
+    "piphi-network-awair-element": {
+      "id": "awair-element-local-api",
+      "kind": "integration",
+      "version": "0.1.17",
+      "manifest": "apps/integrations/piphi-network-awair-element/src/manifest.json",
+      "preserved_manifest_sha256": "4f504830ae086e2fff1dd3d83d1a81b8573476f07e1273a59b8021e1d4ced576",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-awair-element/Dockerfile": "e2e45c6c5c68445f133888b40dc80662883c810d2f049b2958cd78f635aca0e5",
+        "apps/integrations/piphi-network-awair-element/README.md": "32a3f2a45fee27293384b06f1b6d12eb0fdabe1bfbbecc9ea0941ca207baac38",
+        "apps/integrations/piphi-network-awair-element/piphi-app.json": "0add1d4e439b6f899e1a6698907dcd81c469fd932ca3a16741c3a4c209ec2174",
+        "apps/integrations/piphi-network-awair-element/pyproject.toml": "17d6b682e77aa5770617ef737203375dbfae27e1d5eaa95a76c46c6964182cfd",
+        "apps/integrations/piphi-network-awair-element/src/manifest.json": "8696db5c7e154f8d8d82854280fd1647fd8caba1dffb8eae0332764c07ca5467"
+      }
+    },
+    "piphi-network-bacnet": {
+      "id": "piphi-network-bacnet",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-bacnet/manifest.json",
+      "preserved_manifest_sha256": "5c21471db1e79ac687a91874a1a8e663fcb6ebe57d2bd3a0e46256580d4dd60c",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-bacnet/Dockerfile": "8ff534af8beb98b82f08d2f511639c7437c50d8e5facf6d358d9543bc526fbf4",
+        "apps/integrations/piphi-network-bacnet/README.md": "81808bfccd55c852075931ef662a697b7c518703bbc2b534c30b68a50d90bde7",
+        "apps/integrations/piphi-network-bacnet/manifest.json": "fbc9d24d5850afaa2cbd1a04329728a1e339fd9a0ef916a1d74ed21c1850f7b8",
+        "apps/integrations/piphi-network-bacnet/piphi-app.json": "2d10e8439a007e3c423560a7aadedb08decfbff05fc4e6a0ce4a10b6cd76004a",
+        "apps/integrations/piphi-network-bacnet/pyproject.toml": "5684bdeb8fe1419834762e45335209975218186b6a0b6554eee587648698327e"
+      }
+    },
+    "piphi-network-bambu-lab": {
+      "id": "piphi-network-bambu-lab",
+      "kind": "integration",
+      "version": "0.1.1",
+      "manifest": "apps/integrations/piphi-network-bambu-lab/manifest.json",
+      "preserved_manifest_sha256": "3110183d4c55fdff3f6cf066e448f9923de0d1a303a9d274bd2ab66075bc01de",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-bambu-lab/Dockerfile": "f0078c5a13c45ddc31576ba1d1504839d516f2d6cb140fc9d60787f847ac2acd",
+        "apps/integrations/piphi-network-bambu-lab/README.md": "a73456397f581d566f250641982c85391e18ddf18949b788a3833b19ff34aa58",
+        "apps/integrations/piphi-network-bambu-lab/manifest.json": "3486a440b472302bbc641f55b76b8039636b2b25e06555f3bb6b4e6dd5b68356",
+        "apps/integrations/piphi-network-bambu-lab/piphi-app.json": "4a9fa9370ace6b0c7c4524c6ac09d1908f42b03e1f28d5100666c08c883afbb7",
+        "apps/integrations/piphi-network-bambu-lab/pyproject.toml": "8a72cdba79bdc7c27157ec030a04bd2a652e8f9d2d42f936522cf8f5b156b7eb"
+      }
+    },
+    "piphi-network-bermuda-presence": {
+      "id": "piphi-network-bermuda-presence",
+      "kind": "integration",
+      "version": "0.2.3",
+      "manifest": "apps/integrations/piphi-network-bermuda-presence/manifest.json",
+      "preserved_manifest_sha256": "a640908f2b70f2ba6c7d9ac452b6c2df00dd831e2f57765d6189832f91385ac5",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-bermuda-presence/Dockerfile": "5771d15a7494edbfeda53a12d0f9d5845114be9ec0814906ba0b2742cb4d1321",
+        "apps/integrations/piphi-network-bermuda-presence/README.md": "e9f95f7fa0afe822dbbfc1e6c650b6982a540a05d295b327ae8323e4574f0321",
+        "apps/integrations/piphi-network-bermuda-presence/manifest.json": "08bde15042c41c6004a51fe6ef8badc2a4cd2244c3a34cde097c144ede40dd5c",
+        "apps/integrations/piphi-network-bermuda-presence/piphi-app.json": "e5b27f195c7ab58cf1f684792e7a5ea952798178a84647f57d4f4a9e2c72d448",
+        "apps/integrations/piphi-network-bermuda-presence/pyproject.toml": "3a8599eb1eda2cc3f48c74ad941339b31da3eb761e23a9ea0993bf56be789a32",
+        "apps/integrations/piphi-network-bermuda-presence/src/piphi_network_bermuda_presence/schemas.py": "05d62ec8b6e5c8d143073acb85549fc4445b519a8884ba9757c21066710cd797"
+      }
+    },
+    "piphi-network-daikin-onecta": {
+      "id": "piphi-network-daikin-onecta",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-daikin-onecta/manifest.json",
+      "preserved_manifest_sha256": "6514c5131e6d522860f948e7f25147e4b9100aa87fb699909de9478bc2db1a2d",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-daikin-onecta/Dockerfile": "a1559192b5009b505f480c80c8eb286414ea75708455400d9e5dbacbefb0ce19",
+        "apps/integrations/piphi-network-daikin-onecta/README.md": "47e6da6e3f5667bcb740ab4bf979cd537f3bd030064621620bd351594d681513",
+        "apps/integrations/piphi-network-daikin-onecta/manifest.json": "02b99ae99399df77ff99df11ce3965e377480e83485c3b938bcd645012cac3c4",
+        "apps/integrations/piphi-network-daikin-onecta/piphi-app.json": "dd598d1c6577698b182e40055662ad33e2cc87313b3f283ac7bde2f127471045",
+        "apps/integrations/piphi-network-daikin-onecta/pyproject.toml": "68680fe0bcb94390fdbad6eedb6d9b82592bd23b22d1c1cdb3c37c85723420de"
+      }
+    },
+    "piphi-network-dyson": {
+      "id": "piphi-network-dyson",
+      "kind": "integration",
+      "version": "0.1.0",
+      "manifest": "apps/integrations/piphi-network-dyson/manifest.json",
+      "preserved_manifest_sha256": "004af6209eb02e822aa4d55f0fb53e86f7ec74bf32d83bde1b44809c150ff0eb",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-dyson/Dockerfile": "87ff479eccc31452f218a67698ab46ce5048f60ee833d8af28c2f55403b01e90",
+        "apps/integrations/piphi-network-dyson/README.md": "5e9db24c0526b2970dfda3a3ed0d0a59c032e3719662450c410658995b5183f5",
+        "apps/integrations/piphi-network-dyson/manifest.json": "681221fd5d9c75c7eaaf270424676506fb2d046d935f1009d8e825769c4a7a6a",
+        "apps/integrations/piphi-network-dyson/piphi-app.json": "7a79d4529d4d8a84831ab680cda3fbd00e7d7f01f5e624c3667d9bdd5dbafe4a",
+        "apps/integrations/piphi-network-dyson/pyproject.toml": "371359c84a2725eca2dd33694e505821ef9915a0e2dd7b92aaa57377c45f8a8a",
+        "apps/integrations/piphi-network-dyson/src/piphi_network_dyson/state.py": "42e98f80420f9dd65b35899308b71db4321db467dc027796802a8c355e8e6d85"
+      }
+    },
+    "piphi-network-huawei-solar": {
+      "id": "piphi-network-huawei-solar",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-huawei-solar/manifest.json",
+      "preserved_manifest_sha256": "6c0f2d9bfca09416fa3d84f4bf211488da66be094bc5eef60543fbd9e967dcba",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-huawei-solar/Dockerfile": "47e6f3a6ecf2f82f15fc25d938c5f93fa3217682f1ad824efa90b5abd21d7c14",
+        "apps/integrations/piphi-network-huawei-solar/README.md": "2e663f019c01f902d7d3c9e5601587059c8b84db6f54b88adcdbe1f12bd7abf5",
+        "apps/integrations/piphi-network-huawei-solar/manifest.json": "a840f0c556a3f9bd337aeef2b25153d4da6e41ae6cfa489747c0f8b666e00130",
+        "apps/integrations/piphi-network-huawei-solar/piphi-app.json": "400d3b03e7292f8dfe2f71aaac547fa493e7d9c1e57c8191d5e72077a4e98949",
+        "apps/integrations/piphi-network-huawei-solar/pyproject.toml": "02daf83e443765253fa380601298dc24f5368ca1c2934baa40f5214269ec5ed2"
+      }
+    },
+    "piphi-network-i2c": {
+      "id": "piphi-network-i2c",
+      "kind": "integration",
+      "version": "0.1.6",
+      "manifest": "apps/integrations/piphi-network-i2c/src/manifest.json",
+      "preserved_manifest_sha256": "36b17cc7d66d10aa3a8a0809f06b6f83fcfd0994710937fcbf2543ebfe474f4a",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-i2c/Dockerfile": "1c0cd408bfa6d7f1cc063b74d74990c7616353f0b363797d02b1cd16c892eb5f",
+        "apps/integrations/piphi-network-i2c/README.md": "4f48c36d87795b71a96c017d6a97eaed406419414d08c40420725612e9cbd89e",
+        "apps/integrations/piphi-network-i2c/piphi-app.json": "e0634f822b20eea60aa35ea019c21d1315a1144a2c733d410935192a518151b9",
+        "apps/integrations/piphi-network-i2c/pyproject.toml": "700923b0e55910af81f6f41e168880dd76987c6a1f50f944d36221cabcf6cacf",
+        "apps/integrations/piphi-network-i2c/src/manifest.json": "a26fc7f2b72177f20283ed18d477ccab2daab23578735d40d18b37d1baa8f23b"
+      }
+    },
+    "piphi-network-ipp": {
+      "id": "piphi-network-ipp",
+      "kind": "integration",
+      "version": "0.1.1",
+      "manifest": "apps/integrations/piphi-network-ipp/manifest.json",
+      "preserved_manifest_sha256": "7da225e706c62be1f6203b3c4a474a27c8a31e17d7f3c4599e7b792605e4e63f",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-ipp/Dockerfile": "0a8efe043167daab7883d5e13f3faef3a53a8f4a170891d513b449e2f6809e21",
+        "apps/integrations/piphi-network-ipp/README.md": "7e08f1c2bf2f18b2abc92bafede5e45560ed79a8f678312f36a3e40cb3214231",
+        "apps/integrations/piphi-network-ipp/manifest.json": "96af88703af64b517996d0113536256eae34d385dae6e36b1219c2ed68f2bc51",
+        "apps/integrations/piphi-network-ipp/piphi-app.json": "719c22ac9b4a456fa56dbdb5d1a80b5ad93a38001f8191d6cf6100ec7cde7b3f",
+        "apps/integrations/piphi-network-ipp/pyproject.toml": "ebce992be24937cafd05d00f5d1e8917e18fcec82147633e98dec3117527b4c8"
+      }
+    },
+    "piphi-network-kaiterra-api": {
+      "id": "piphi-network-kaiterra-api",
+      "kind": "integration",
+      "version": "0.1.6",
+      "manifest": "apps/integrations/piphi-network-kaiterra-api/src/manifest.json",
+      "preserved_manifest_sha256": "382978016a25741ca7c2d0b4a8b0df9104ff1e9dd0eb7db7975f686d20699311",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-kaiterra-api/Dockerfile": "3668c1817f73e1b646aeb99e39745457b605ce196e260583e35b379c6ce3ebfe",
+        "apps/integrations/piphi-network-kaiterra-api/README.md": "5172eaa5c6894e252fb222d6149ca39d999a7daf0abb46eb8ae7b4ac29ce6b3e",
+        "apps/integrations/piphi-network-kaiterra-api/piphi-app.json": "52229e2a7a76fe4696c25daec44b92d03d4ac3fac446a26931b39839a564b4f0",
+        "apps/integrations/piphi-network-kaiterra-api/pyproject.toml": "1fc1452e0da771746e77f8bdb210fba23a9e3a5691c16ddbfd247fb1e0418e98",
+        "apps/integrations/piphi-network-kaiterra-api/src/manifest.json": "bfba151697647ac8d3f20eb259c226e4cbb41213cc83cecab13d61609ebba872"
+      }
+    },
+    "piphi-network-knx": {
+      "id": "piphi-network-knx",
+      "kind": "integration",
+      "version": "0.2.5",
+      "manifest": "apps/integrations/piphi-network-knx/manifest.json",
+      "preserved_manifest_sha256": "5837e14d98882b02ab00e322be464aaf7b24e2fa664c7634f9704ec7d6f51cc1",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-knx/Dockerfile": "d8ded15ef83741295f7ca932e4996f4d08935496d05808ffa9169e59fbdaeab9",
+        "apps/integrations/piphi-network-knx/README.md": "257aa2e5df1402b2288793168b5ba18e93479a43f211bb77f4fd60285f47f3c3",
+        "apps/integrations/piphi-network-knx/manifest.json": "ddbf6bc68e91fe915f3e7eb9fc1e1597779e9143c6156cacdc240b61efc3e079",
+        "apps/integrations/piphi-network-knx/piphi-app.json": "dee5130fb48644ec896110a5c2f28712eeba13b9f216aef1bf8387c5bc30c4e6",
+        "apps/integrations/piphi-network-knx/pyproject.toml": "b1067bcec81bf56d0df5affd6887db95cd00396077c133f06eb3c5e1b44527ab"
+      }
+    },
+    "piphi-network-matter": {
+      "id": "piphi-network-matter-integration",
+      "kind": "integration",
+      "version": "0.1.3",
+      "manifest": "apps/integrations/piphi-network-matter/manifest.json",
+      "preserved_manifest_sha256": "5a45819afc72384e6b989a3054bda2da199e724cac8e38426d0717da1d13ca53",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi.service.matter-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.2.0-alpha.8,<0.3.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns the persistent Matter controller/fabric and provides the authenticated snapshot, event, commissioning, and command contract."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-matter/Dockerfile": "ea5e63538b41ff739f6ae5fb2398361440dfa2c426ed71f268c69d83aa62b3f0",
+        "apps/integrations/piphi-network-matter/README.md": "394aeb02937f30eb80e2dcb043b5b72a5987d503f6f4529e700daee25cb3d2af",
+        "apps/integrations/piphi-network-matter/manifest.json": "aedf8ee5ed6c35e584061c12c98138ef1558c0b8b58423e3c66b5756c99073f1",
+        "apps/integrations/piphi-network-matter/package.json": "d7c0d622d1d26d3c88f81fc601ad6d09b7d0ac56edea044434f4d8af65298ea2",
+        "apps/integrations/piphi-network-matter/piphi-app.json": "41975e5a74f46434b4e09e1770d4173ec1b3720086cdcc0390ef7a27c1745499"
+      }
+    },
+    "piphi-network-met-no": {
+      "id": "piphi-network-met-no",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-met-no/manifest.json",
+      "preserved_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-met-no/Dockerfile": "c69929eaba46308980136c0e0dbe47b927f0456b72adccaf515f69f16259e16f",
+        "apps/integrations/piphi-network-met-no/README.md": "8649f895dfff0ab3b6e8e1823f692ae6f150800a9f3d1b45484c9c298105f939",
+        "apps/integrations/piphi-network-met-no/manifest.json": "0a9d1761ac1125bc3466926eb639c90ef8f6ef65b484f07512a3e12cb5ae4928",
+        "apps/integrations/piphi-network-met-no/piphi-app.json": "91c9d7c3eb5f383e9dcf5a24ffc074859509ac53cb7c88e7cababe19963f21c0",
+        "apps/integrations/piphi-network-met-no/pyproject.toml": "c88e0dfd0b286ed327461514bbe2b4168ba0ce1204be0e363bbca13d378b6ef7"
+      }
+    },
+    "piphi-network-midea-ac-lan": {
+      "id": "piphi-network-midea-ac-lan",
+      "kind": "integration",
+      "version": "0.3.1",
+      "manifest": "apps/integrations/piphi-network-midea-ac-lan/manifest.json",
+      "preserved_manifest_sha256": "737216c00f40f193ad9e3f6f21af37088a57c2a1a1ce6eafe01dbc603716d2ac",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-midea-ac-lan/Dockerfile": "b9b6465e44cce6f099723b9b12e9e8a3fd039949c7a2e9aec9241762decaf988",
+        "apps/integrations/piphi-network-midea-ac-lan/README.md": "04bb1c24af03cc03c48ea09da24a157f03bc3390602c8097d7fd140f71b1c665",
+        "apps/integrations/piphi-network-midea-ac-lan/manifest.json": "0ab4b0201c935261dbc0a7cd0187601b7106ac7bb5f45e46ab29e86bc4affc7f",
+        "apps/integrations/piphi-network-midea-ac-lan/piphi-app.json": "b64d16cbefbacc16581ee6a1d7155da886d234d2fd90cf6fcbd500af96647888",
+        "apps/integrations/piphi-network-midea-ac-lan/pyproject.toml": "81499d7f2189dc75d4bffa7d51462cc71101d96c6c63fe1ba548dcf1326d42d4"
+      }
+    },
+    "piphi-network-mikrotik-router": {
+      "id": "piphi-network-mikrotik-router",
+      "kind": "integration",
+      "version": "0.1.3",
+      "manifest": "apps/integrations/piphi-network-mikrotik-router/manifest.json",
+      "preserved_manifest_sha256": "f4f5642d4b70c081a84b9d3acbfbc60af2919b7d40813450a86580873ed408c4",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-mikrotik-router/Dockerfile": "6094f194631320080f94ad06973f1e0cb1ea0aa015d3918c4369cb25d9fcd92a",
+        "apps/integrations/piphi-network-mikrotik-router/README.md": "6d802c745315bc8c8e156f8ffa4be4ec84351af871b4b2d9153705ee55216d02",
+        "apps/integrations/piphi-network-mikrotik-router/manifest.json": "eff891b3905d18fe9abcb61cf2f370ef5c21b3b55ecfbb26d6d6c65de8ede73e",
+        "apps/integrations/piphi-network-mikrotik-router/piphi-app.json": "8412771ab958e4e902944ab8a84342c089b02777c5876b6137b2b16f17528e0a",
+        "apps/integrations/piphi-network-mikrotik-router/pyproject.toml": "bc5693308a2fb955952c346bc0eaee1c4cf86b84451b3839a5a2f63c59c7a8a0"
+      }
+    },
+    "piphi-network-modbus": {
+      "id": "piphi-network-modbus",
+      "kind": "integration",
+      "version": "0.10.1",
+      "manifest": "apps/integrations/piphi-network-modbus/manifest.json",
+      "preserved_manifest_sha256": "2d204b8b29c12ea1ed694e08e5aa17e14f63bf14ac87e1157b542f2613630888",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi-modbus-rtu-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.8.1,<0.9.0",
+          "recommended_version": "0.8.1",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns authenticated serial access, RTU/ASCII framing, bounded request arbitration, and read/write execution for profile-declared serial points."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-modbus/Dockerfile": "2efb51a5a0d5eff3d6356bd44e03650ca6f22e1c5d9d6764fc2449c6cd79023d",
+        "apps/integrations/piphi-network-modbus/README.md": "e9e1696ed362cfc663d44c451abdfa35431a38f478231d6fce55fb65e25a2e06",
+        "apps/integrations/piphi-network-modbus/manifest.json": "5c8f99e954f48902ec31f847ad510e25b13e4e4a97c31f13f62ef6f35fd4582d",
+        "apps/integrations/piphi-network-modbus/piphi-app.json": "c402d39f85b47af630872b0bf771f3928ed5e393c3919db9821a39c9daf74763",
+        "apps/integrations/piphi-network-modbus/pyproject.toml": "b68523d60f2a8b98e35337290b3f3f77e1cc22c7872ab410d69935b4ebfdb172",
+        "apps/integrations/piphi-network-modbus/src/piphi_network_modbus/state.py": "418ffbc10539bef8dc8815082ec40a985336852bcbc9000a13d220a5c7c00e77"
+      }
+    },
+    "piphi-network-nut": {
+      "id": "piphi-network-nut",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-nut/manifest.json",
+      "preserved_manifest_sha256": "8c58c81d7a39e12ac862869925e1056495c9b51bd8a8d504b917fe6538857bdf",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-nut/Dockerfile": "8677da0b8a89e2840a2234a47159ba001894b69bb24f70e224d07f4dc61d5743",
+        "apps/integrations/piphi-network-nut/README.md": "4735cf0881b095d887ccd0839b20194e02ada4c8ec9a6ef939b067ec1f9b6fe8",
+        "apps/integrations/piphi-network-nut/manifest.json": "3c737253dad301b9bbcbc74ac625fac987dc5dccd903e17dbf097ed71980d889",
+        "apps/integrations/piphi-network-nut/piphi-app.json": "37a3110669e41c02cdf7a07d6f2977d76d3b8c3faade5ab55f50a7db1b102ae5",
+        "apps/integrations/piphi-network-nut/pyproject.toml": "5cc0dd359eadaa2ba128dfc48c278bec0038604b32fdfc5597dcc4b5ed2a71ae"
+      }
+    },
+    "piphi-network-octopus-energy": {
+      "id": "piphi-network-octopus-energy",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-octopus-energy/manifest.json",
+      "preserved_manifest_sha256": "d6e3be398619ec095277aff7d81704d14fc9cdc493f1bc95fc5f8c7eece14e91",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-octopus-energy/Dockerfile": "427f409300538a23e565ec1e3d72f3fe32e4653ea82c447dea549165dca36ecd",
+        "apps/integrations/piphi-network-octopus-energy/README.md": "48c09e2c8deb6b7e940be7de1d959cf4886eea0e8f6993f9d11c4e8e26645f1b",
+        "apps/integrations/piphi-network-octopus-energy/manifest.json": "343178389e5759cf2bc1ac3150cf1bef89975e176b85b057f8998695eff5d6b0",
+        "apps/integrations/piphi-network-octopus-energy/piphi-app.json": "e3489b4b115fbb8ba971128bc92777b1e21e6e5e61380eb0251085dfb40fce2b",
+        "apps/integrations/piphi-network-octopus-energy/pyproject.toml": "423ef9295bd867e2414799a55d87946799644c45f1a49a60c51a6f67136eaf3e"
+      }
+    },
+    "piphi-network-openepaperlink": {
+      "id": "piphi-network-openepaperlink",
+      "kind": "integration",
+      "version": "0.1.2",
+      "manifest": "apps/integrations/piphi-network-openepaperlink/manifest.json",
+      "preserved_manifest_sha256": "435996703719ce4659b003cb126d827382e61dc183332d57645c4551d23722af",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-openepaperlink/Dockerfile": "091c00780e4c9fe82a4852968ebcc73391ab9f88fb531e2e80b6099fbc987448",
+        "apps/integrations/piphi-network-openepaperlink/README.md": "b99225a097009845abe28d4f7dcc610685f3388f5017cbd51034a0cc4be435bf",
+        "apps/integrations/piphi-network-openepaperlink/manifest.json": "0bf2ad0b09fb03a5bf626e7260fbdcf6054ff8bef68a20cb1348c4c9a5aa5c58",
+        "apps/integrations/piphi-network-openepaperlink/piphi-app.json": "33f54d9391587f775ac7185fa5716d1b0657a3cb7e9bb7af81dacf6553c4e42c",
+        "apps/integrations/piphi-network-openepaperlink/pyproject.toml": "d08b0a65888c61288455cb6a815af8f53134a479a15f222e7e4a84edc9387b5b"
+      }
+    },
+    "piphi-network-passive-ble-monitor": {
+      "id": "piphi-network-passive-ble-monitor",
+      "kind": "integration",
+      "version": "0.4.1",
+      "manifest": "apps/integrations/piphi-network-passive-ble-monitor/manifest.json",
+      "preserved_manifest_sha256": "b99a72ee32aec8caad33fded48f534ee29d77cc06a8e2591acd9fa5b68857558",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi-ble-gateway-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.4.0,<0.5.0",
+          "recommended_version": "0.4.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Owns authenticated BlueZ/WinRT scanning, opaque identity, bounded delivery, and encrypted BTHome mediation."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-passive-ble-monitor/Dockerfile": "916f2f29678abd8a97ce634e463f7a0652e700d7599046ba2746dcd877f837ec",
+        "apps/integrations/piphi-network-passive-ble-monitor/README.md": "e49de762c1e9256f23ed38cdc14339ab244636c047c5164aa9e34b0e0d249181",
+        "apps/integrations/piphi-network-passive-ble-monitor/manifest.json": "75d680bb646af6fdb5bfbd8266ac1b9e4debf755b8a9534140301a03d63433b3",
+        "apps/integrations/piphi-network-passive-ble-monitor/piphi-app.json": "5e6e577d6f97c5c959e7fc605114e027be7aa36642de8dd7390407b380468eea",
+        "apps/integrations/piphi-network-passive-ble-monitor/pyproject.toml": "2f1870d6e5740eeeac0c6aeeaa14655e3a45b95e840ffc3415a2568185e380eb"
+      }
+    },
+    "piphi-network-pfsense": {
+      "id": "piphi-network-pfsense",
+      "kind": "integration",
+      "version": "0.1.11",
+      "manifest": "apps/integrations/piphi-network-pfsense/manifest.json",
+      "preserved_manifest_sha256": "83c62e26dc55d77e8e471b2dc4582fb9424d7795c937e92daf1dbbf8188f5fab",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-pfsense/Dockerfile": "bc7989bc5bac553dbcd28bafe8f17f9753eed8ebcb50aa1afd57db0dffe4ca42",
+        "apps/integrations/piphi-network-pfsense/README.md": "cee8e682a53ea82b3744c0c0d675d05096001cb342cc6c29e5b4fe16a36e9b5d",
+        "apps/integrations/piphi-network-pfsense/manifest.json": "9e750c52807d88b159d639fc1a954077aabbe3041e5bdae9f46c749ec8704ffc",
+        "apps/integrations/piphi-network-pfsense/piphi-app.json": "c7bddbf5dd33cd9252db09b804a9e65d996d046e566db5cd1e21828d9a5ca207",
+        "apps/integrations/piphi-network-pfsense/pyproject.toml": "7f9f9a19cf95b6c899595e324d9947eede0b8c83624fafa486686ce85b66c05a"
+      }
+    },
+    "piphi-network-plex": {
+      "id": "piphi-network-plex",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-plex/manifest.json",
+      "preserved_manifest_sha256": "620476693ce5ae054b0474c7326ed534a9cc325e26a6f67317d3b18c0d5e9e71",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-plex/Dockerfile": "3aa7cc465f5aa4743bac168e619128eec7d1ab1f29d02d0eb54ace5d3a0a5576",
+        "apps/integrations/piphi-network-plex/README.md": "05be706817a2ced6c5263d202f5dd0bfc05bf2b0f1902b17a5e4fe25f463565a",
+        "apps/integrations/piphi-network-plex/manifest.json": "1955ca0b1dfffb2783afebc940b60252c26a5e44837815b5589c4c7033ae4754",
+        "apps/integrations/piphi-network-plex/package.json": "fc64279d62601a9994150320015a804ae3b092e4c6fd4710389e35cc4daad3ea",
+        "apps/integrations/piphi-network-plex/piphi-app.json": "e5cbb85272b1dcb90edc1fb4ea559b0f8d5664274ec9bd5ca3a020600373108b",
+        "apps/integrations/piphi-network-plex/pyproject.toml": "265354671096aacb3fafbf06fe2ddaa076bcbb80198942535814e8a1b05d39c9"
+      }
+    },
+    "piphi-network-reolink": {
+      "id": "piphi-network-reolink",
+      "kind": "integration",
+      "version": "0.3.1",
+      "manifest": "apps/integrations/piphi-network-reolink/manifest.json",
+      "preserved_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-reolink/Dockerfile": "146cd36b14e815f0197259ec870556fb7d4fcad0f6a12978fb3846c29760c81e",
+        "apps/integrations/piphi-network-reolink/README.md": "5863b50d7e8cf2355e672c3f037e116f39972386c0b5fc3ee13c626aad880169",
+        "apps/integrations/piphi-network-reolink/manifest.json": "14ba3861bb4d70e2780a4edeb5c0b72ee2ae9bbe6b36194ddc6c718ba5122417",
+        "apps/integrations/piphi-network-reolink/piphi-app.json": "69e7e41730b6c37e02a110f2eda1cafffb30d195a462f2b41d6d88bac66bc9e0",
+        "apps/integrations/piphi-network-reolink/pyproject.toml": "d9d5d6158a4836c56a98e738f5b34dbf0d64782a239f6a12faf61aa67d8ea0b4"
+      }
+    },
+    "piphi-network-sense": {
+      "id": "piphi-network-sense",
+      "kind": "integration",
+      "version": "0.2.1",
+      "manifest": "apps/integrations/piphi-network-sense/manifest.json",
+      "preserved_manifest_sha256": "f96f5022db4e92d4c4259a8b895975fb15310d7010827234b2f2114a6428e23a",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-sense/Dockerfile": "14dc5eb1aabe3fe59242a681e52442bdd9e0cfa922001ede389f41b8aacb64e7",
+        "apps/integrations/piphi-network-sense/README.md": "3e0a101eeadcc855fa38146cb93a358f43efabeee64aaeb5ffe3c61294510811",
+        "apps/integrations/piphi-network-sense/manifest.json": "e85f9587793dc8585d9ebfd4dc1deca73ed074689054de1aa9bfd269d10fcdcd",
+        "apps/integrations/piphi-network-sense/piphi-app.json": "8350ba4315ecc93daa850bda674500063c9d4dc78df6427703826afcc6fedafc",
+        "apps/integrations/piphi-network-sense/pyproject.toml": "291de49c1b79542871adf21b77fa48d69602f12a1ec47cc345dd802ea0638f27"
+      }
+    },
+    "piphi-network-shelly": {
+      "id": "piphi-network-shelly",
+      "kind": "integration",
+      "version": "0.1.3",
+      "manifest": "apps/integrations/piphi-network-shelly/manifest.json",
+      "preserved_manifest_sha256": "14b3e5bb5ad3abd5776cf7a4eb759ffc3218a95a9cda556342bb05d327ed1385",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-shelly/Dockerfile": "1d9e3650950c91eac1d40f04af3b3b884b3f546ca39734cb1696812e61123365",
+        "apps/integrations/piphi-network-shelly/README.md": "2c77d705281dbcb412fac1eec70b2dc3a141ad4e4e249eeedf58dd70ab3e5870",
+        "apps/integrations/piphi-network-shelly/manifest.json": "c65435c77919b69ecdddc98a82ff7f48a1c085686a848e19392fb2b2a4983efe",
+        "apps/integrations/piphi-network-shelly/piphi-app.json": "0b9daf1b9c58c69688757e5761c65cf61b8c319b1b528e6a0a45d52b4dc564c8",
+        "apps/integrations/piphi-network-shelly/pyproject.toml": "03250afc1f493134e1213f3f06c8c707d4b922f77d9c044302ad1d5eefa6fedc"
+      }
+    },
+    "piphi-network-solaredge": {
+      "id": "piphi-network-solaredge",
+      "kind": "integration",
+      "version": "0.3.1",
+      "manifest": "apps/integrations/piphi-network-solaredge/manifest.json",
+      "preserved_manifest_sha256": "a63a3d1c3c154cc2296f10ee4b8658998e9f8c615e0d6afdc7cd680ab641bc61",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-solaredge/Dockerfile": "e7610ff48ffc8e94cacfe8d2417a25e3d4fc15b6a7dbcbad62a9656d68d33470",
+        "apps/integrations/piphi-network-solaredge/README.md": "91a5b6479e08b6b5fdc0cccfc4f132eedbedcff4dab3931e9eda20ae6c738204",
+        "apps/integrations/piphi-network-solaredge/manifest.json": "61682b2225691a86fb847b8aaf85fc544831e572ee180ad55ebcf74564007dbd",
+        "apps/integrations/piphi-network-solaredge/piphi-app.json": "fa9e45adc70bee525a6c7248fd6ba248bbb6a5231c68c89ca5532238e1c12ef5",
+        "apps/integrations/piphi-network-solaredge/pyproject.toml": "bca6a7a98bf01627e90ea7d89ebb8f39c9d7190f09e3681b87a5b62a7369c54a"
+      }
+    },
+    "piphi-network-sonoff-lan": {
+      "id": "piphi-network-sonoff-lan",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-sonoff-lan/manifest.json",
+      "preserved_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-sonoff-lan/Dockerfile": "f086d21528abca7158d7ba3f7fc7e377d60b70d9ceb29f848b6cb33474701341",
+        "apps/integrations/piphi-network-sonoff-lan/README.md": "78f9961cc94e2cafb857fa76c43a10aad18d04906e7e401bde4e4065926aeb1f",
+        "apps/integrations/piphi-network-sonoff-lan/manifest.json": "d772c07cea47d6f2a3648c4b580ec2e686956cf798e0f51b71c04975ced566d9",
+        "apps/integrations/piphi-network-sonoff-lan/piphi-app.json": "fb89a052c7b3f092b6e3c1390eaf3810fd69f457cb9b346a1099925e047ce2e7",
+        "apps/integrations/piphi-network-sonoff-lan/pyproject.toml": "72e2119e832218c0ca63c21e00312b3bcf59deed15ad83ca1da5379006816c78"
+      }
+    },
+    "piphi-network-spi": {
+      "id": "piphi-network-spi",
+      "kind": "integration",
+      "version": "0.1.6",
+      "manifest": "apps/integrations/piphi-network-spi/src/manifest.json",
+      "preserved_manifest_sha256": "380343dce14503fe920d38a77e3f99e13254c7cc2f09a68742aa77ee1fcbaa0d",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-spi/Dockerfile": "b73e8d856ee676191711c5d7567756ba37c86a898c8eb6c6514de6b703df64ee",
+        "apps/integrations/piphi-network-spi/README.md": "de9ac394cd2289c376805a0d0b9f65d0605c453b7205dd6ffd488a7c10c83a79",
+        "apps/integrations/piphi-network-spi/piphi-app.json": "ae3c3630fb523a45824f94be2427346fb699335b9bda7a335c8531e2126d0e50",
+        "apps/integrations/piphi-network-spi/pyproject.toml": "2e929da03398a8be91a324edc1fbac65aa4b6a13947505bab1ac300f4af79c13",
+        "apps/integrations/piphi-network-spi/src/manifest.json": "e97ca5bdc1c058f20169af1ed713f62862d4e5e044b0597042846e9d5992a028"
+      }
+    },
+    "piphi-network-steam": {
+      "id": "piphi-network-steam",
+      "kind": "integration",
+      "version": "0.2.1",
+      "manifest": "apps/integrations/piphi-network-steam/src/manifest.json",
+      "preserved_manifest_sha256": "f60f6bd6204fb1c052dd3f7c8ea50411febbb29f1b8510d87776d525fe08f2e9",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-steam/Dockerfile": "12c2940cc9d4e423dd641ee79bd39286dba29a1b50678a9abae1648a253ab60d",
+        "apps/integrations/piphi-network-steam/README.md": "c49bc2a043f0107b635877d2435be9b0e66118686a00844f3b1ff84942143298",
+        "apps/integrations/piphi-network-steam/piphi-app.json": "98cc429a0d3e36a85c470616b8d99b6ce006d42ede2ea9c548e1db0ae5faf339",
+        "apps/integrations/piphi-network-steam/pyproject.toml": "d016efa4215f7cccb191db860f8a40a1826f81c243423118b18ec4e0acf99b5c",
+        "apps/integrations/piphi-network-steam/src/manifest.json": "ad8d75a9c7e1ab33d077fd7eaa9f83a88be39dca5a9ab3d0aa35dd821a5119e5"
+      }
+    },
+    "piphi-network-tapo-cameras": {
+      "id": "piphi-network-tapo-cameras",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-tapo-cameras/manifest.json",
+      "preserved_manifest_sha256": "b52481130b06f9aa1ab034c4d86e6bc8838569169dddf2760eaca675f32c0a75",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-tapo-cameras/Dockerfile": "ad8ca11fe9b32979ef8e04123356a547650ae051927816d0b67a513ed2c94819",
+        "apps/integrations/piphi-network-tapo-cameras/README.md": "df6d17842a9ec12e9455c9073619873330e3715a27d4320870acf06addcb0053",
+        "apps/integrations/piphi-network-tapo-cameras/manifest.json": "d625170a164bf98677a696c34e157d552e9a0361e5ea32bd81260535df63693e",
+        "apps/integrations/piphi-network-tapo-cameras/piphi-app.json": "6850e88464a120413053e886c5949ec12c60451f921a8ed70de6920c4490f45c",
+        "apps/integrations/piphi-network-tapo-cameras/pyproject.toml": "640284b9b41018964a97f851e988300d8e2a8eddf0fe65d05ccf9ca49dafdabc"
+      }
+    },
+    "piphi-network-tesla-ev": {
+      "id": "piphi-network-tesla-ev",
+      "kind": "integration",
+      "version": "0.3.0",
+      "manifest": "apps/integrations/piphi-network-tesla-ev/src/manifest.json",
+      "preserved_manifest_sha256": "7e9e4b673fc2438db1f3c9132c6bd7a29ad8cda73066cbc45b66020660e99d0a",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-tesla-ev/Dockerfile": "99ea9c468c87e2c99b3b2655b41ff4fc62ddfb74e5db2dfcf6fa15c115800b57",
+        "apps/integrations/piphi-network-tesla-ev/README.md": "6f31ff34966fd963228e961fbef0ed1c47a30de1681633d4bab7f3b7c3d13fb9",
+        "apps/integrations/piphi-network-tesla-ev/piphi-app.json": "2c7745246c8f2edeec9a1aae6414ae62f174e8c5433a72b55c8689e8056cbd84",
+        "apps/integrations/piphi-network-tesla-ev/pyproject.toml": "b3b7e2327b8a49adc97f4a07288f9be6be20b8c5c7c03446a7a3e634beabb454",
+        "apps/integrations/piphi-network-tesla-ev/src/manifest.json": "e6f4350b8ab657e52bb87c984745e4f92a999029cf45aa6f4db0b375648a6748"
+      }
+    },
+    "piphi-network-thinqconnect": {
+      "id": "lg-thinq-connect-api",
+      "kind": "integration",
+      "version": "0.1.16",
+      "manifest": "apps/integrations/piphi-network-thinqconnect/src/manifest.json",
+      "preserved_manifest_sha256": "0c199d91856d37ecf337c7358c879a1741343dd2bb8c6a7103f360a64adbc38f",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-thinqconnect/Dockerfile": "0986d2579ec85f986c0944b2be97f6531719db269fc6b899aa6c98c2c15e2f23",
+        "apps/integrations/piphi-network-thinqconnect/README.md": "0f02f91aaae5534226d030c6896f5ed64da5dea5b8092a49094620068b8d5603",
+        "apps/integrations/piphi-network-thinqconnect/piphi-app.json": "7f5a973692bb8b8503435affcc9581823a72483ac1a1b3e5ccc2f57709c3f77a",
+        "apps/integrations/piphi-network-thinqconnect/pyproject.toml": "a8440ed978cb5c5aca0245bf6f3fb04c0610f360e4c413fc40471c5cee2a94c2",
+        "apps/integrations/piphi-network-thinqconnect/src/manifest.json": "d303797d48ac61bec84ac66456b0c0aea40d6aa08a4424742de33878ba52217d"
+      }
+    },
+    "piphi-network-tp-link": {
+      "id": "tp-link-kasa-local-api",
+      "kind": "integration",
+      "version": "0.1.15",
+      "manifest": "apps/integrations/piphi-network-tp-link/src/manifest.json",
+      "preserved_manifest_sha256": "25b0796297116eeb453498863f99214319855f8b6b73b9582329790e086c9d6a",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-tp-link/Dockerfile": "21963ba2be14bac8e198bf379c20daec63c6d20860834db38364161748bf2ffe",
+        "apps/integrations/piphi-network-tp-link/README.md": "80323d701e2347c0e83167ac80aafef7228c14f9d8fd734605dd67f1cd8a3c69",
+        "apps/integrations/piphi-network-tp-link/piphi-app.json": "31f8e8eede89a5eb6f114e098c8e92d0716b73cf07734d5e3311859e0f43bb2b",
+        "apps/integrations/piphi-network-tp-link/pyproject.toml": "849ca77f67dc4f219e8f3ee095828ae4a3d418907a2b4d0cc6e3355f995016d7",
+        "apps/integrations/piphi-network-tp-link/src/manifest.json": "ece9c81fd613dcc1aa9a397772ee7be9d4428b025cb479147b7987487d6a8ac3"
+      }
+    },
+    "piphi-network-tuya": {
+      "id": "piphi-network-tuya",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-tuya/src/manifest.json",
+      "preserved_manifest_sha256": "b49a2e5fcc54279028ca90184fd45fb58b321fb330c327c1c4c091b788d015f4",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-tuya/Dockerfile": "c71c496585f50f12e22a6fb778fc333169bb37f81e38aa35a8afdb9b8ed1afa7",
+        "apps/integrations/piphi-network-tuya/README.md": "aa78373cb8e6856d038bdd7a3f5e04731c401dd4bd57d01bb5e9f3a0258e33d7",
+        "apps/integrations/piphi-network-tuya/piphi-app.json": "eaa5734fe243f56403147a3da19e92d065b695856c5e0c8d8fa7fc577431b012",
+        "apps/integrations/piphi-network-tuya/pyproject.toml": "49e2075673b80e0e4196297d877594779ab2608f6bef63889cb487ea8b050110",
+        "apps/integrations/piphi-network-tuya/src/manifest.json": "4d19b52813a3d2d1d6f031507598b7b8ab985858e43dc51ac3939333dd2403d8"
+      }
+    },
+    "piphi-network-washdata": {
+      "id": "piphi-network-washdata",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-washdata/manifest.json",
+      "preserved_manifest_sha256": "0e08e789c32c64fe55c068051a5738a1e84cf2ea94718768b16ee0b20afaff4d",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-washdata/Dockerfile": "1a79f0427d7bc855d055db0c8643d0a3b01876fcf659a6801cfba87241345740",
+        "apps/integrations/piphi-network-washdata/README.md": "215b719adf313427e8e81d6d0ab8b1c8ea31a42e6aa2400a4b8f48f286b9f68d",
+        "apps/integrations/piphi-network-washdata/manifest.json": "0bafac623f0bc6d1b93dc98c4627791634f8f84c3efb61ee768117497233bcb5",
+        "apps/integrations/piphi-network-washdata/piphi-app.json": "f81d99e91212aef7f49ec4e77c72ccd08f6d9efd4b7615512c1f186af347b40a",
+        "apps/integrations/piphi-network-washdata/pyproject.toml": "c6086042ca7ae1a26c0ea0b933b675991a619735be65f6d769803d1c237e9488"
+      }
+    },
+    "piphi-network-waste-collection": {
+      "id": "piphi-network-waste-collection",
+      "kind": "integration",
+      "version": "0.2.0",
+      "manifest": "apps/integrations/piphi-network-waste-collection/manifest.json",
+      "preserved_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-waste-collection/Dockerfile": "7141f68712d8bdad25112dffe53bf2dfb08c971556458c91bce2cb4d6c5e0379",
+        "apps/integrations/piphi-network-waste-collection/README.md": "67ed42aab6645c94478f31a1b963c087350b9246a407c713db8c46118f4c77a7",
+        "apps/integrations/piphi-network-waste-collection/manifest.json": "0390d3390f89c456236a96781c976f9aa4bb44b14884fc8824308cacf885b1bb",
+        "apps/integrations/piphi-network-waste-collection/piphi-app.json": "1816982440512b9ef7736ed1984fc13917b681ef85edc7621d8141e9e1130ada",
+        "apps/integrations/piphi-network-waste-collection/pyproject.toml": "647135a8d19dedd3a128eb1b82954df259751ce1a70c724beded80d73f588e64"
+      }
+    },
+    "piphi-network-weatherxm": {
+      "id": "piphi-network-weatherxm",
+      "kind": "integration",
+      "version": "0.1.4",
+      "manifest": "apps/integrations/piphi-network-weatherxm/src/manifest.json",
+      "preserved_manifest_sha256": "a2a6d7ab8daf2ea190e10ff2355d58013d4b280c41308cc3dff5d298b97e3f73",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-weatherxm/Dockerfile": "dbbcf421600c833e957457c5cf82f88d89bdf8a87093f0e64aa3d1087f6e09be",
+        "apps/integrations/piphi-network-weatherxm/README.md": "38ac641f138816abb6df39048a01371dbb25f60c32c794f257d665a957478a10",
+        "apps/integrations/piphi-network-weatherxm/piphi-app.json": "3ded6087809558973c874982f320298c779fb05840ad548b33feb81567f33720",
+        "apps/integrations/piphi-network-weatherxm/pyproject.toml": "c1c372ae4065894c1ffd5bfdaaa94bff7ffea9e9b1643368f8289229b03bfc06",
+        "apps/integrations/piphi-network-weatherxm/src/manifest.json": "2c07a9900d5ee4d57293ff8d878d64558e233a235628dc62c5ab84660fdabc03"
+      }
+    },
+    "piphi-network-wled": {
+      "id": "piphi-network-wled",
+      "kind": "integration",
+      "version": "0.1.1",
+      "manifest": "apps/integrations/piphi-network-wled/manifest.json",
+      "preserved_manifest_sha256": "e585ae2be107ff54fd2e7a6c2680424a5a9df1ec71e3b6d1a82755489c4234db",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-wled/Dockerfile": "c0164f8061f972e05c52b8e9589bb7e82684c62b9501e138b70c01733f9695bf",
+        "apps/integrations/piphi-network-wled/README.md": "8441175bcb292d76ef7099845015839a23720ac0c50f1055acbd9bfef5e4e19c",
+        "apps/integrations/piphi-network-wled/manifest.json": "83aaafbff5727bd16dede3b09d5f84a9f76152cd52dde8fed375cdff896f3216",
+        "apps/integrations/piphi-network-wled/piphi-app.json": "a5998e7f989e9a2285977038a8e1029dbe917c01e5f30b785b594bbd87c31c0e",
+        "apps/integrations/piphi-network-wled/pyproject.toml": "49484e11fb2317087bd545d430e4aa790142cb4ff3209bfc1120dd12896d13f2"
+      }
+    },
+    "piphi-network-zigbee": {
+      "id": "piphi-network-zigbee",
+      "kind": "integration",
+      "version": "0.1.13",
+      "manifest": "apps/integrations/piphi-network-zigbee/src/manifest.json",
+      "preserved_manifest_sha256": "1365e73a21ea3a53b1189222c7ca3fad8b04e170a93607d05f14c9313d89ecea",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [
+        {
+          "id": "piphi.service.zigbee2mqtt-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.1.27,<1.0.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Detects Zigbee coordinators, renders Zigbee2MQTT configuration, and supervises the bridge used by this integration."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-zigbee/Dockerfile": "03c9a1ee712eee7eea4ddd58b963e5d2728e2c999b1c6db86ce715a296a53fde",
+        "apps/integrations/piphi-network-zigbee/README.md": "dcde42f55ad997f2e6482a762be1b7f02b2241c20a3f57bea24c84b74570f1cf",
+        "apps/integrations/piphi-network-zigbee/piphi-app.json": "421910f21ffa1748e9a054a50ef8e1796af257be1dbe52b8a7b805184ad770f0",
+        "apps/integrations/piphi-network-zigbee/pyproject.toml": "de609deecada364ab22d497c8ef35e6e486d5bfecc4e642be9afaa7db945a9cd",
+        "apps/integrations/piphi-network-zigbee/src/manifest.json": "c47330ca8b176234774fc0d3eb76d62120d05b56e3195b3525f68509e46c627e"
+      }
+    },
+    "piphi-network-zwave": {
+      "id": "piphi-network-zwave",
+      "kind": "integration",
+      "version": "0.4.0",
+      "manifest": "apps/integrations/piphi-network-zwave/manifest.json",
+      "preserved_manifest_sha256": "b8c7898c2627fe9c04e81878ff22f5d7aa8239f0ee9154a0358cdb9d0b916f60",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [
+        {
+          "id": "piphi-zwave-js-sidecar",
+          "kind": "platform_service",
+          "version_range": ">=0.4.0,<0.5.0",
+          "required": true,
+          "shared": false,
+          "auto_install": true,
+          "reason": "Owns the persistent controller, serial device, event journal, secure commissioning, and NVM lifecycle contract."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/integrations/piphi-network-zwave/Dockerfile": "abb3c51dd780b71c1322258abb547605b80ae013fcd3a3579c4e51eda65c209b",
+        "apps/integrations/piphi-network-zwave/README.md": "e1e48bacde446843b6bf8f9cc977a3e829f69ddd7410d94354a830712165a8a7",
+        "apps/integrations/piphi-network-zwave/manifest.json": "50f24d8a9621ca7824b262efe9298d27c1a1d2c71d7f14c9ee26cec047408de2",
+        "apps/integrations/piphi-network-zwave/piphi-app.json": "575329e31614c3d95dab69503d9639f55f99ccacb757e906c16fcb8e24d14e8c",
+        "apps/integrations/piphi-network-zwave/pyproject.toml": "a485ce5e265e7d37f9600893d1ced7f0b8f579caee7c4c745ad7dfc9cf20c279"
+      }
+    },
+    "piphi-android-adb-sidecar": {
+      "id": "piphi-android-adb-sidecar",
+      "kind": "platform_service",
+      "version": "0.3.0-rc.2",
+      "manifest": "apps/services/piphi-android-adb-sidecar/manifest.json",
+      "preserved_manifest_sha256": "afc4043235985d657f67796824c25c36f138ea3069534914d6be287db35fdae7",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-android-adb-sidecar/Dockerfile": "2720533c9e34c87d0cda92acc6635c643def44f1b09722997e914a1bee7bd5d6",
+        "apps/services/piphi-android-adb-sidecar/README.md": "4fd4e1679881946bff2c128a2a74ab8da921e0c42e7e1a98cf04e8d0a2cfb911",
+        "apps/services/piphi-android-adb-sidecar/manifest.json": "4469c3a3962ef51136568971f955c5065223fba0b3d55726bec7be24c84fb66b",
+        "apps/services/piphi-android-adb-sidecar/piphi-app.json": "850045540deb7419609fcb2c19f6fbe377922e9a21de2289cfe26be965f4e3f8",
+        "apps/services/piphi-android-adb-sidecar/pyproject.toml": "529c18b9c0499ed6f158794ce86d8efa580cc5741dc489459a7ce4ea67fe3f24"
+      }
+    },
+    "piphi-ble-gateway-sidecar": {
+      "id": "piphi-ble-gateway-sidecar",
+      "kind": "platform_service",
+      "version": "0.4.0",
+      "manifest": "apps/services/piphi-ble-gateway-sidecar/manifest.json",
+      "preserved_manifest_sha256": "d82445ed014b5fff53837e9576f2ce4e012b1ab5f97d1e59884d6432d5ebe24d",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-ble-gateway-sidecar/Dockerfile": "e72b0803f382d471cf736d7dc73063cca1b48dcc485d8a5c059907aa6fb4384a",
+        "apps/services/piphi-ble-gateway-sidecar/README.md": "6d0d1dc3e9e704ee1a1cacc6adbae04c0895c2c73c21fca84975ff36471bba60",
+        "apps/services/piphi-ble-gateway-sidecar/manifest.json": "848c4aae2f48181426901d1f2f558f4a819464ac133fa34c4d08f145c8beca38",
+        "apps/services/piphi-ble-gateway-sidecar/piphi-app.json": "a850dfe961699a33845f2527a79ca0fbaee5395182afcfd62955daccf8dba8ae",
+        "apps/services/piphi-ble-gateway-sidecar/pyproject.toml": "b876c5af724e5ae01d0d3ee67486743dfedaa36f9e5311c35f83b77a6201af01"
+      }
+    },
+    "piphi-matter-js-sidecar": {
+      "id": "piphi.service.matter-sidecar",
+      "kind": "platform_service",
+      "version": "0.2.0-alpha.8",
+      "manifest": "apps/services/piphi-matter-js-sidecar/src/manifest.json",
+      "preserved_manifest_sha256": "1f3ffb12f6085d2c592bb59f2c34ba6fff0e690097474c58688ed11deb5a88a7",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-matter-js-sidecar/Dockerfile": "7386c7864ef65902e8ea6c74469a05318d501f45efa232cb837472a42b3a9da9",
+        "apps/services/piphi-matter-js-sidecar/README.md": "a4f68e04bd1500b3c7e5b24891c01bd008f0dd26e9a7e3c751fbecd16f467802",
+        "apps/services/piphi-matter-js-sidecar/package.json": "66810d7695807a32662144161910b51273435f9347f1bdf8561c0c51388264a5",
+        "apps/services/piphi-matter-js-sidecar/piphi-app.json": "489863289633f67773d6ebc76afc18e7226a863fc36a31560d6cd4431961def3",
+        "apps/services/piphi-matter-js-sidecar/src/manifest.json": "44854ddbb0ea5da1c46084038ae726edf34ffb8c28f98aa9b506a772a14f85eb"
+      }
+    },
+    "piphi-modbus-rtu-sidecar": {
+      "id": "piphi-modbus-rtu-sidecar",
+      "kind": "platform_service",
+      "version": "0.8.1",
+      "manifest": "apps/services/piphi-modbus-rtu-sidecar/manifest.json",
+      "preserved_manifest_sha256": "13148a9eaece7c645d784448798789ab8d1435b3ae6d2f3b2d2954e8770d0112",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-modbus-rtu-sidecar/Dockerfile": "710fadd73d31c4d7d689845eafa51a9f8c9beb5b39ca25024e036378554519c7",
+        "apps/services/piphi-modbus-rtu-sidecar/README.md": "0dba565e85725c849096158d1092002c1592bd485b6de23dccfeda731331ceda",
+        "apps/services/piphi-modbus-rtu-sidecar/manifest.json": "f585c198dceced6b6a6158dd55e74eecb36587171aee62b0144741cf828b8222",
+        "apps/services/piphi-modbus-rtu-sidecar/piphi-app.json": "173f99ffb3e87c6ede714de05b67ea54f3567dac3819763d473e328a660dd45b",
+        "apps/services/piphi-modbus-rtu-sidecar/pyproject.toml": "c6dd92bd42a326aa137bff0e614a39b95b7a456471bb9c1906210f01874f92d4"
+      }
+    },
+    "piphi-mqtt-broker": {
+      "id": "piphi.service.mqtt-broker",
+      "kind": "platform_service",
+      "version": "0.4.2",
+      "manifest": "apps/services/piphi-mqtt-broker/src/manifest.json",
+      "preserved_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-mqtt-broker/Dockerfile": "eed386e7817cad084c7c8202e763c071995f18cbd88cb7e5cfb0557522f7dda5",
+        "apps/services/piphi-mqtt-broker/README.md": "bd30d420302d61534b74cace16fd3661853eeefde8220859ddfbf3dc82ceb5f0",
+        "apps/services/piphi-mqtt-broker/package.json": "5f37e73d7551f09a74f8c047ec222ba51eb5a262122e28413cae032893e09d88",
+        "apps/services/piphi-mqtt-broker/piphi-app.json": "81e34773cf6197b397a8f90a0fd96ceee6dcb4343bc3cb1167006dd3231eeb44",
+        "apps/services/piphi-mqtt-broker/src/manifest.json": "f272f6d584b606450c54845e71c8657dda7621a41d4ccbe437f262d0a2314431"
+      }
+    },
+    "piphi-network-llm-vision": {
+      "id": "piphi-network-llm-vision",
+      "kind": "platform_service",
+      "version": "0.1.4",
+      "manifest": "apps/services/piphi-network-llm-vision/manifest.json",
+      "preserved_manifest_sha256": "e561393948b4fa8e2676e2ff7742df9c41c46e921c891a5fdd0998d33690cde7",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-network-llm-vision/Dockerfile": "af031b4034b2d553b935ce153ab0444817027716a67fd351497316a6e2e1ed50",
+        "apps/services/piphi-network-llm-vision/README.md": "65bdaedd92741d982d40e49689abcd76354d5d99d14a3cb071eff952ff23d8e4",
+        "apps/services/piphi-network-llm-vision/manifest.json": "e86507e15fdc4d73ec9f0f42d7fd9f5f01c5e4f2b9128f5adfea73e431b67b72",
+        "apps/services/piphi-network-llm-vision/piphi-app.json": "495d0cbdad326607536180b1ecc27c5e6598cc108194eb9001d3244e8de3b122",
+        "apps/services/piphi-network-llm-vision/pyproject.toml": "5629cdf00ab42a9c372367ab279cd0cfdf02aaef941e5216a44d6f604f21628c"
+      }
+    },
+    "piphi-network-zigbee2mqtt": {
+      "id": "piphi.service.zigbee2mqtt-sidecar",
+      "kind": "platform_service",
+      "version": "0.1.27",
+      "manifest": "apps/services/piphi-network-zigbee2mqtt/src/manifest.json",
+      "preserved_manifest_sha256": "688c3e44cdb380a73935ab60577efc5c31507dc565471656f9db990c42808269",
+      "platforms": [
+        "linux",
+        "windows",
+        "macos"
+      ],
+      "runtime_types": {
+        "linux": "container",
+        "windows": "proxy",
+        "macos": "proxy"
+      },
+      "services": [
+        {
+          "id": "piphi.service.mqtt-broker",
+          "kind": "platform_service",
+          "version_range": ">=0.3.0,<1.0.0",
+          "required": true,
+          "shared": true,
+          "auto_install": true,
+          "reason": "Provides the MQTT broker Zigbee2MQTT uses for device state, availability, and control topics."
+        }
+      ],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-network-zigbee2mqtt/Dockerfile": "d55014648b03e459fb292fb729e0298e1923389d582c0d1d4277c1e6c50b8752",
+        "apps/services/piphi-network-zigbee2mqtt/README.md": "a9d44a23f94efd73a1640380e05711a54d53bd77613ea80debda298ccd8a0817",
+        "apps/services/piphi-network-zigbee2mqtt/piphi-app.json": "1001e9d8f0fad149a3f357aa763c7598a4e82c29c4d9c980154d1e05e3b7dabc",
+        "apps/services/piphi-network-zigbee2mqtt/pyproject.toml": "e68e208c8beb9e88a4071fc56f1cb46e91e52616d2a0a67596982dc900ae332d",
+        "apps/services/piphi-network-zigbee2mqtt/src/manifest.json": "fc32d6ff5ca7c8731b4bf67cb65283c01f0fdb2ccf3e2289566564b762731066"
+      }
+    },
+    "piphi-rtl433-bridge": {
+      "id": "piphi.service.rtl433-bridge",
+      "kind": "platform_service",
+      "version": "0.2.1",
+      "manifest": "apps/services/piphi-rtl433-bridge/src/manifest.json",
+      "preserved_manifest_sha256": "5a25a38fbbddf9fe261921640b9d16f27a94a73fef6346289eb9d6581b8dc92c",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": {
+        "schema_version": 1,
+        "platforms": {
+          "linux": {
+            "preferred_backend": "docker",
+            "backends": {
+              "docker": {
+                "status": "supported"
+              }
+            }
+          },
+          "windows": {
+            "preferred_backend": "docker",
+            "backends": {
+              "docker": {
+                "status": "candidate",
+                "requirements": [
+                  "docker-linux-engine",
+                  "selected-sdr-access",
+                  "exclusive-receiver-ownership",
+                  "receiver-reconnect",
+                  "authenticated-rtl433-ingress",
+                  "host-container-routing"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "source_inputs": {
+        "apps/services/piphi-rtl433-bridge/Dockerfile": "91f8c50cf4164cb0b8b4d79d82bbe389bf728f0520042950856b397650984a52",
+        "apps/services/piphi-rtl433-bridge/README.md": "821e2997808dfe9dead729ead69ab1c8bceef763add47f3ac0a25ac28ff9e6b8",
+        "apps/services/piphi-rtl433-bridge/piphi-app.json": "351e3a849b6f29d0fef85beda3db4fe1b608f58058b39a059debbbf37a9ec298",
+        "apps/services/piphi-rtl433-bridge/pyproject.toml": "bd20f5fa9b20c2e4f2ceb0c6f7a3f76b9766980e81e15541a6704a3243425c7a",
+        "apps/services/piphi-rtl433-bridge/src/manifest.json": "d642c328c3ffd8e7a2cfc7eeba8d6743d6f1c0cc917c196d0a431a885ce0d310"
+      }
+    },
+    "piphi-webrtc-sidecar": {
+      "id": "piphi.service.webrtc-sidecar",
+      "kind": "platform_service",
+      "version": "0.3.9",
+      "manifest": "apps/services/piphi-webrtc-sidecar/manifest.json",
+      "preserved_manifest_sha256": "3bd7232547772b3be9df3f3119508367a3088f1851e3bef409113e44260fe8e2",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-webrtc-sidecar/Dockerfile": "86752f4cd54397dcd756e8bde8f5de79d7f7763e135ae9f28e4e4117d05f80e0",
+        "apps/services/piphi-webrtc-sidecar/README.md": "3f00bc65729bcd0d82a8bcab41a2ed1a6281064e92398336e377cbd85731e2ae",
+        "apps/services/piphi-webrtc-sidecar/manifest.json": "657b27f5921acd43b63b37c1c90943b57dab211e1614126918d2912cbddf14ce",
+        "apps/services/piphi-webrtc-sidecar/piphi-app.json": "ab473f635f80a52a86e4c06f095609b4ec296475dcbbff690ae38524c8843016",
+        "apps/services/piphi-webrtc-sidecar/pyproject.toml": "adaea64a85a1de992d91c4d0002a3a196b079cd84dd25dc1b3648ae672f5f872"
+      }
+    },
+    "piphi-wyze-camera-service": {
+      "id": "piphi.service.wyze-camera-bridge",
+      "kind": "platform_service",
+      "version": "0.1.5",
+      "manifest": "apps/services/piphi-wyze-camera-service/manifest.json",
+      "preserved_manifest_sha256": "020755c55e4157db7eb0059ed26542f2e1c10dc6c701972b9852b2e2d268a44a",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-wyze-camera-service/Dockerfile": "fd34f672270c8e1bdc26fee2b3122e74991a15ec2e1ae22793268436f8f0a43d",
+        "apps/services/piphi-wyze-camera-service/README.md": "c686704ac65be3ff0851e20963bb2b592fd060fb9cd320a018e453e1f5c5cff9",
+        "apps/services/piphi-wyze-camera-service/manifest.json": "6977ab6e3049d4d7bff165b343352b880dec8abd1d8dbc89276dd75fa7da2d5f",
+        "apps/services/piphi-wyze-camera-service/piphi-app.json": "154234715cce3afc5fbb4a0e2c5db0f9631d073f68c5266ffa9726603fa207b6",
+        "apps/services/piphi-wyze-camera-service/pyproject.toml": "f5502051aa4723d2cbe15cca5a3fc6f5f5dd83ae06d24827b59e24ccd493dc11"
+      }
+    },
+    "piphi-zwave-js-sidecar": {
+      "id": "piphi-zwave-js-sidecar",
+      "kind": "platform_service",
+      "version": "0.4.0",
+      "manifest": "apps/services/piphi-zwave-js-sidecar/manifest.json",
+      "preserved_manifest_sha256": "b5ecdb6ffd39fc7822925e8ba4584ee2d3bbdc7b6691b33bb0e6deea6da0a0ba",
+      "platforms": [
+        "linux"
+      ],
+      "runtime_types": {
+        "linux": "container"
+      },
+      "services": [],
+      "existing_options": null,
+      "source_inputs": {
+        "apps/services/piphi-zwave-js-sidecar/Dockerfile": "ced72cf828d0f20ed67edf823d2db04c8c549752556ab5ef67f9f24fdc161d19",
+        "apps/services/piphi-zwave-js-sidecar/README.md": "02752274c4e9a6b40a563bfe407b8bdd37d18d2f2a2b72cf58116a29ea4acfd2",
+        "apps/services/piphi-zwave-js-sidecar/manifest.json": "1985b945706e913c03acfb96b0fe16a10b51d821021205e7ee9a84f5282c0987",
+        "apps/services/piphi-zwave-js-sidecar/package.json": "88c9a55e5ba87a805c1245a27490a4cc14d97b7ceef6c0fe4849f51e8ba06cc5",
+        "apps/services/piphi-zwave-js-sidecar/piphi-app.json": "5b6c5d5986597ab85ba338b7d95c1ddfba95c254030730ab981f9a2fdb5774a0"
+      }
+    }
+  }
+}
