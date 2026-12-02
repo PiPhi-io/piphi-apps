@@ -1,5 +1,79 @@
 # Native executable builds through the PiPhi CLI
 
+## Full-catalog rollout
+
+`native-build-catalog.json` now accounts for **all 58 integrations and services**,
+not just the two original pilots. Every row has a concrete build disposition:
+
+- **44 executable candidates** with explicit Windows/amd64 Python profiles.
+  These include BLE gateway and Modbus RTU software builds: lack of physical
+  hardware is not a reason to skip dependency/packaging work.
+- **6 Docker-preferred services** retain their actual broker/controller/
+  decoder/media/upstream runtime packaging. A frozen wrapper alone is not
+  an equivalent application.
+- **4 implementation-blocked packages** remain blocked: Dyson, I2C, SPI and
+  LLM Vision. Building mock/scaffold EXEs would obscure missing implementation.
+- **4 toolchain-deferred packages** have explicit reasons and remain work:
+  GPS (active Node/serialport runtime, not stale Python metadata), Matter parent
+  (Node SEA/resources), Z-Wave JS controller (Node/native serial addons), and
+  Atmotube (Go Linux BlueZ implementation needs a Windows backend).
+
+The 10 widget packages use the existing widget build pipeline; they are not
+Windows executables. Embedded widget assets are not automatically rebuilt or
+qualified by a Python executable build.
+
+### Catalog CLI
+
+Use the updated CLI checkout on `feat/cli-native-binary-build`:
+catalog implementation commit `0b384d0` (not npm-published).
+
+```bash
+node dist/index.js binary-build --plan --catalog native-build-catalog.json -C ../piphi-apps
+node dist/index.js binary-build --run --catalog native-build-catalog.json -C ../piphi-apps --python-map C:/private/python-map.json --output C:/private/fresh-catalog-build
+```
+
+The map is a JSON object from package ID to the absolute Python executable in
+that package's prepared environment. Incompatible constraints must not be
+combined: Android TV/ADB/Tuya pin runtime-kit 0.8.1 while other apps require
+0.11.1 or a compatible range. Preparation installs each app's declared
+dependencies and pinned PyInstaller into isolated temporary environments; no
+dependency bounds, lockfiles or Python requirements are loosened. IPP requires
+Python 3.14, not the local default 3.12.
+
+The CLI validates complete repository coverage and all candidate profiles
+before spawning any build. It runs at most two builds concurrently, preserves
+per-app logs and source/environment evidence, continues after individual
+failures and returns a nonzero exit when candidates fail or lack prepared
+environments. `catalog-results.json` retains every package, including explicit
+non-executable dispositions. It never starts an application.
+
+### Build probes are not Chief launch contracts
+
+Awair/Waste retain their existing restricted `native:main` launchers. The
+42 new profiles explicitly say `unqualified-development`, not `chief-pull-only`.
+They identify the actual ASGI application from the reviewed Python/container
+entrypoints and collect each app's package and protocol dependencies.
+The development wrapper requires a token and explicit valid `PORT`, rejects
+the unauthenticated bypass and binds loopback before serving the declared app.
+This does **not** establish route-level auth, pull-only behavior, storage
+privacy, callback/outbound authority, resource completeness, widgets, sidecar
+bindings or safe production lifecycle. Each still needs its own runtime work.
+No manifest support/status/runtime/service edge or release authority changes.
+
+No generated executable is launched in this catalog pass. The previously
+recorded Application Control block is preserved; no trust or policy changes
+are attempted.
+
+Source validation: all 58 catalog rows and 44 profiles accepted by the actual
+CLI planner; JSON Schema validation passed; TypeScript compiled; 88 focused
+CLI/profile/catalog tests passed; 27 app-tooling/source tests and all 68
+package metadata validations passed; all 58 original manifest preservation
+guards passed. The full CLI suite recorded 105 passes, the same two Windows
+harness failures (CRLF snapshots and POSIX `gh` stub), and one existing signing
+test skipped. None of these checks is an executable runtime test.
+
+## Original two-profile evidence
+
 The CLI source in `PiPhi-io/piphi_network_create` adds existing-app profile
 support to `piphi binary-build`. This is separate from its original scaffold
 generator. Use a checkout containing `native-binary-build.v1.schema.json`;
@@ -66,12 +140,12 @@ CRLF snapshots compared to LF output, and a POSIX-only `gh` stub test. One
 existing signing test was skipped. The catalog checker still verified all
 58 manifest preservation guards, and all 68 package metadata validations passed.
 
-## Rollout beyond these two apps
+## Qualification beyond packaging
 
 Add a profile only after reviewing the app's executable entrypoint, resource
 files, dependency closure, loopback/authentication contract and sidecar needs.
-MET Norway is a next native-preferred source candidate, but its ordinary
-launcher currently binds `0.0.0.0`; it needs a reviewed native launcher first.
+MET Norway now has a development ASGI build profile rather than using its
+ordinary `0.0.0.0` launcher; it still needs a qualified native launch contract.
 Docker-preferred/hardware-deferred/blocked packages do not need blanket EXE
 conversion. Build-time source checks do not require physical hardware; later
 device/account-specific claims require separate evidence.
