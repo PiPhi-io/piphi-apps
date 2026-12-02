@@ -1,0 +1,163 @@
+name: Native catalog executable builds
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/**"
+      - "native-build-catalog.json"
+      - ".github/workflows/native-catalog-build.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "native-build-catalog.json"
+      - ".github/workflows/native-catalog-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Reviewed CLI merged via PiPhi-io/piphi_network_create#16. Never a moving ref.
+  PIPHI_CLI_REF: 26083dfdee48ebb941e92d3908a9c2b290108ec9
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: apps-repository
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: PiPhi-io/piphi_network_create
+          ref: ${{ env.PIPHI_CLI_REF }}
+          path: cli
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - name: Build pinned CLI
+        working-directory: cli
+        run: |
+          npm ci
+          npm run build
+      - name: Validate complete catalog and every executable profile
+        run: >-
+          node cli/dist/index.js binary-build --plan
+          --catalog native-build-catalog.json -C apps-repository > native-catalog-plan.json
+      - id: matrix
+        name: Select declared executable targets, not runtime support claims
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+          plan = json.loads(Path("native-catalog-plan.json").read_text())
+          entries = []
+          for row in plan["packages"]:
+              if row["disposition"] != "executable-candidate":
+                  continue
+              profile = row["build_plan"]["profile"]
+              if profile["target"] != {"platform": "windows", "architecture": "amd64"}:
+                  raise SystemExit("This workflow only builds explicit Windows amd64 profiles")
+              entries.append({
+                  "id": row["id"],
+                  "path": row["path"],
+                  "python": profile["python_version"],
+                  "pyinstaller": profile["pyinstaller_version"],
+              })
+          if not entries:
+              raise SystemExit("No executable candidates declared")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("matrix=" + json.dumps({"include": entries}, separators=(",", ":")) + "\n")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-catalog-plan
+          path: native-catalog-plan.json
+          retention-days: 14
+
+  build:
+    needs: plan
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: apps-repository
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: PiPhi-io/piphi_network_create
+          ref: ${{ env.PIPHI_CLI_REF }}
+          path: cli
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - name: Build pinned CLI
+        working-directory: cli
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare isolated dependencies from a private source copy
+        env:
+          APP_PATH: ${{ matrix.path }}
+          PYINSTALLER_VERSION: ${{ matrix.pyinstaller }}
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE "apps-repository/$env:APP_PATH"
+          $privateSource = Join-Path $env:RUNNER_TEMP "native-wheel-source"
+          $venv = Join-Path $env:RUNNER_TEMP "native-build-env"
+          Copy-Item -LiteralPath $source -Destination $privateSource -Recurse
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $venv "Scripts/python.exe"
+          & $python -m pip --isolated install --disable-pip-version-check $privateSource "pyinstaller==$env:PYINSTALLER_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -m pip --isolated check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build unsigned executable without launching it
+        env:
+          APP_PATH: ${{ matrix.path }}
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE "apps-repository/$env:APP_PATH"
+          $python = Join-Path $env:RUNNER_TEMP "native-build-env/Scripts/python.exe"
+          $output = Join-Path $env:RUNNER_TEMP "native-executable-output"
+          node cli/dist/index.js binary-build --run -C $source --python $python --output $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C apps-repository diff --exit-code
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain unsigned development artifact and byte/source evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}-windows-amd64-unsigned
+          path: |
+            ${{ runner.temp }}/native-executable-output/*.exe
+            ${{ runner.temp }}/native-executable-output/build-plan.json
+            ${{ runner.temp }}/native-executable-output/build-info.json
+            ${{ runner.temp }}/native-executable-output/build-environment.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -2,6 +2,23 @@
 
 ## Full-catalog rollout
 
+### Build-only GitHub pipeline
+
+`.github/workflows/native-catalog-build.yml` builds all declared Windows
+executable candidates on `windows-2022` for app/catalog changes in pull requests
+and on `main`, or on explicit dispatch. It uses the reviewed CLI merged in
+`PiPhi-io/piphi_network_create#16`, pinned to commit
+`26083dfdee48ebb941e92d3908a9c2b290108ec9`.
+The Linux plan job validates complete catalog coverage before producing the
+Windows matrix. Each app gets its declared Python minor version (including
+IPP's 3.14), an isolated environment and a private source copy for dependency
+preparation; at most four builds run concurrently.
+It uploads unsigned EXEs and source/environment evidence as 14-day GitHub
+Actions artifacts, never GitHub releases or registry entries. The workflow
+does not sign, install or launch an executable, contact hardware, or change
+runtime eligibility. CI outcomes must be read from the actual workflow run;
+the existing local 43-build evidence does not assert that this new CI run passed.
+
 `native-build-catalog.json` now accounts for **all 58 integrations and services**,
 not just the two original pilots. Every row has a concrete build disposition:
 
