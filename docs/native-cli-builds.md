@@ -72,6 +72,28 @@ guards passed. The full CLI suite recorded 105 passes, the same two Windows
 harness failures (CRLF snapshots and POSIX `gh` stub), and one existing signing
 test skipped. None of these checks is an executable runtime test.
 
+### Receipt verification without launching binaries
+
+`scripts/verify_native_build_results.py` checks complete catalog-result coverage,
+failure counts, declared profiles, source SHA-256 inventories, executable
+SHA-256 values and Windows amd64 PE headers. It reads bytes only; it does not
+load or execute an app, validate Authenticode, or qualify runtime behavior.
+
+```bash
+python scripts/verify_native_build_results.py C:/private/catalog-build --output C:/private/catalog-verification.json
+```
+
+The output must be a fresh file outside this repository. Missing interpreters
+and failed builds remain unsuccessful candidates in the verification receipt;
+verification success does not turn those rows into successful builds.
+The app-tooling/source/receipt suite now has 30 passing tests.
+
+Local dependency preparation completed for 43 candidates, each with `pip check`
+passing in its isolated Python 3.12 environment. IPP was recorded as
+`interpreter-unavailable` for Python 3.14. The initial one-second preparation
+attempt was interrupted and retained separately; the completed preparation is
+`Temp/opencode/catalog-build-environments-02`. No application was started.
+
 ## Original two-profile evidence
 
 The CLI source in `PiPhi-io/piphi_network_create` adds existing-app profile
