@@ -94,6 +94,64 @@ passing in its isolated Python 3.12 environment. IPP was recorded as
 attempt was interrupted and retained separately; the completed preparation is
 `Temp/opencode/catalog-build-environments-02`. No application was started.
 
+### Completed local executable batch
+
+The CLI batch in `Temp/opencode/catalog-executable-builds-01` completed:
+
+- **43 unsigned Windows amd64 EXEs built**, with 43 distinct binary digests.
+- **1 unsuccessful candidate:** IPP, because the required Python 3.14
+  environment is unavailable. No compilation was attempted with Python 3.12.
+- All **14 non-executable dispositions** retained: six Docker-preferred,
+  four implementation-blocked and four toolchain-deferred packages.
+- The CLI deliberately returned exit code **1**, not an all-success result,
+  because the IPP candidate could not be built.
+
+Independent read-only verification accepted all **58 result rows**, all
+**1,074 recorded source-input hashes**, all **43 executable hashes**, their
+Windows amd64 PE headers and their matching profiles/plans. Total executable
+size is **810,078,195 bytes**. All 43 build-info records also matched the
+current compiled CLI builder digest. These are build/byte checks, not runtime,
+dependency-closure, Authenticode, hardware, onboarding or distribution tests.
+No executable was launched during this batch or its verification.
+
+Local evidence, retained outside Git:
+
+- `catalog-build-environments-02/preparation-results.json` and `python-map.json`
+- `catalog-executable-builds-01/catalog-plan.json` and `catalog-results.json`
+- `catalog-executable-builds-01/<package-id>/`: EXE, build plan, source/environment
+  inventories and evidence; each package also has a separate log/result row.
+- `catalog-executable-verification-01.json`: complete independently verified
+  inventory, including all 43 individual executable digests.
+
+All paths above are relative to `AppData/Local/Temp/opencode`.
+Evidence anchors:
+
+```text
+catalog SHA-256:
+bd761b3f7561c92f5e85b0f99bb1ea4a63d6b2ebd8aa0c34e92df4a550331103
+batch report SHA-256:
+963db31468f0e9e1fd3b80c861a901355d1cb47364e492425a22f81cb6040c67
+verification receipt SHA-256:
+7894b300e5c7d3fcaca68b27ef2a7d5e9353f9be4bfbb9dca218cd525d590d8c
+compiled CLI builder SHA-256:
+f8a597876b4b86a56332eec4ddc2e7c1e354bb70e2c5eaa6eac0407d57b50eb2
+```
+
+Dependency preparation generated setuptools `.egg-info` metadata under the
+433 MHz and Airthings `src` directories. These are untracked generated inputs,
+not source edits or committed release artifacts; they are retained because
+the batch source inventories include their hashes. Future preparation should
+build wheels from private source copies to avoid this setuptools side effect.
+The CLI's own work/spec/cache/output directories stayed outside the apps.
+The first batch launch was cancelled by a tool-location shutdown before an
+output directory existed; the successful retry produced the evidence above.
+
+Remaining executable-build work: provide an approved Python 3.14 environment
+for IPP; implement reviewed Node/resource/native-addon packaging for GPS, the
+Matter parent and Z-Wave JS; implement the missing Windows BLE backend before
+claiming a Windows Atmotube runtime. None is converted into a support claim
+by the successful Python packaging batch.
+
 ## Original two-profile evidence
 
 The CLI source in `PiPhi-io/piphi_network_create` adds existing-app profile
