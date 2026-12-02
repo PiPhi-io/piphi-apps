@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://piphi.io/contracts/deployment-options.v1.schema.json",
+  "title": "PiPhi package deployment options v1",
+  "description": "Manifest deployment_options field. Planning/support declarations are not artifact admission or verified host capabilities.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "platforms"],
+  "properties": {
+    "schema_version": {"const": 1, "type": "integer"},
+    "platforms": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "linux": {"$ref": "#/$defs/platform"},
+        "windows": {"$ref": "#/$defs/platform"},
+        "macos": {"$ref": "#/$defs/platform"}
+      }
+    }
+  },
+  "$defs": {
+    "backend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["candidate", "supported"]},
+        "requirements": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"}
+        }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preferred_backend", "backends"],
+      "properties": {
+        "preferred_backend": {"enum": ["native", "docker"]},
+        "backends": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "native": {"$ref": "#/$defs/backend"},
+            "docker": {"$ref": "#/$defs/backend"}
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"preferred_backend": {"const": "native"}}},
+          "then": {"properties": {"backends": {"required": ["native"]}}}
+        },
+        {
+          "if": {"properties": {"preferred_backend": {"const": "docker"}}},
+          "then": {"properties": {"backends": {"required": ["docker"]}}}
+        }
+      ]
+    }
+  }
+}

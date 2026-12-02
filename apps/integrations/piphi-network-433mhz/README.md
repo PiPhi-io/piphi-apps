@@ -1,5 +1,9 @@
 # piphi-network-433mhz
 
+This parent may eventually use native or Docker execution while its rtl_433
+bridge remains Docker-preferred. Windows paths are **candidates**, not supported
+installations. See [deployment options](../../../docs/deployment-options.md).
+
 Experimental, receive-only PiPhi integration for a bounded slice of `rtl_433`
 weather, contact, battery, and signal observations.
 

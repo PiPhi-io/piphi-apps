@@ -6,6 +6,33 @@
   "description": "Shared rtl_433 radio bridge for receiving sub-GHz sensor packets through PiPhi Core.",
   "version": "0.2.1",
   "image": "ghcr.io/piphi-io/rtl433-bridge:0.2.1",
+  "deployment_options": {
+    "schema_version": 1,
+    "platforms": {
+      "linux": {
+        "preferred_backend": "docker",
+        "backends": {
+          "docker": {"status": "supported"}
+        }
+      },
+      "windows": {
+        "preferred_backend": "docker",
+        "backends": {
+          "docker": {
+            "status": "candidate",
+            "requirements": [
+              "docker-linux-engine",
+              "selected-sdr-access",
+              "exclusive-receiver-ownership",
+              "receiver-reconnect",
+              "authenticated-rtl433-ingress",
+              "host-container-routing"
+            ]
+          }
+        }
+      }
+    }
+  },
   "platforms": [
     "linux"
   ],

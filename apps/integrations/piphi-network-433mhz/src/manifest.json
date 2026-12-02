@@ -9,6 +9,40 @@
     "website": "https://piphi.io"
   },
   "image": "ghcr.io/piphi-io/piphi-network-433mhz:0.2.1",
+  "deployment_options": {
+    "schema_version": 1,
+    "platforms": {
+      "linux": {
+        "preferred_backend": "docker",
+        "backends": {
+          "docker": {"status": "supported"}
+        }
+      },
+      "windows": {
+        "preferred_backend": "docker",
+        "backends": {
+          "docker": {
+            "status": "candidate",
+            "requirements": [
+              "docker-linux-engine",
+              "qualified-rtl433-bridge",
+              "authenticated-rtl433-ingress",
+              "host-container-routing"
+            ]
+          },
+          "native": {
+            "status": "candidate",
+            "requirements": [
+              "signed-native-artifact",
+              "qualified-rtl433-bridge",
+              "authenticated-rtl433-ingress",
+              "host-container-routing"
+            ]
+          }
+        }
+      }
+    }
+  },
   "platforms": [
     "linux"
   ],

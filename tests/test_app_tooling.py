@@ -73,6 +73,18 @@ class AppToolingTests(unittest.TestCase):
         )
         return path
 
+    def test_invalid_deployment_options_fail_app_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = self.app_fixture(root)
+            manifest_path = path / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["deployment_options"] = {"schema_version": 2, "platforms": {}}
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with patch.object(app_tooling, "ROOT", root):
+                with self.assertRaises(app_tooling.AppMetadataError):
+                    app_tooling.validate_app(path)
+
     def test_validates_portable_oci_app(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
