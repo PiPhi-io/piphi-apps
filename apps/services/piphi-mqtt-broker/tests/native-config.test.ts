@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { loadBrokerConfig } from "../src/config.js";
 import { loadNativeBrokerConfig, nativeAbsolutePath, nativePathWithin, renderNativeBrokerConfig } from "../src/native-config.js";
-import { assertPrivatePosixMode, assertPrivateWindowsAcl, inspectNativeState } from "../src/native-permissions.js";
+import { assertPrivatePosixMode, assertPrivateWindowsAcl, inspectNativeState, windowsPermissionEnvironment } from "../src/native-permissions.js";
 
 const roots = { win32: "C:\\Users\\Owner\\PiPhi Home\\mqtt", darwin: "/Users/owner/Library/Application Support/PiPhi/mqtt" } as const;
 function inputs(platform: "win32" | "darwin"): NodeJS.ProcessEnv {
@@ -137,4 +137,22 @@ test("cross-OS permission inspection cannot become a fixture-based compatibility
   const platform = process.platform === "win32" ? "darwin" : "win32";
   const plan = loadNativeBrokerConfig({ platform, stateRoot: roots[platform] }, inputs(platform));
   await assert.rejects(inspectNativeState(plan), /actual target OS/);
+});
+
+test("Windows utility receives OS startup context, never broker secrets or caller command paths", () => {
+  const environment = windowsPermissionEnvironment({
+    SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\Owner", TEMP: "C:\\Users\\Owner\\Temp",
+    MQTT_PASSWORD: "not-for-children", PATH: "C:\\untrusted", PSModulePath: "C:\\untrusted-modules",
+    NODE_OPTIONS: "--require attacker.js",
+  });
+  assert.equal(environment.USERPROFILE, "C:\\Users\\Owner");
+  assert.equal(environment.TEMP, "C:\\Users\\Owner\\Temp");
+  // The path module uses the real test host's separators; the executed helper
+  // is Windows-only, while this allowlist test also runs on Linux/macOS.
+  assert.ok(environment.PATH!.endsWith("System32"));
+  assert.ok(environment.PSModulePath!.endsWith("Modules"));
+  assert.equal(environment.MQTT_PASSWORD, undefined);
+  assert.equal(environment.NODE_OPTIONS, undefined);
+  assert.ok(!Object.values(environment).some(value => value?.includes("untrusted")));
+  assert.throws(() => windowsPermissionEnvironment({ SystemRoot: "relative" }));
 });

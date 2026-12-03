@@ -13,16 +13,17 @@ version, existing container source or runtime dependency changes.
   checked against registry SHA-512 metadata before unpacking. No broker,
   vendor installer, new system runtime or service was installed.
 - TypeScript build passes.
-- **29 app tests pass**, including existing container config/identity/release
+- **30 app tests pass**, including existing container config/identity/release
   tests, pure Windows/macOS path/policy tests, and real Windows DACL inspection
   on disposable state.
-- The exact compiled CI test command also passes **15 native-specific tests**;
-  this is a separate execution of a subset, not 15 additional unique tests.
+- The exact compiled CI test command previously passed **15 native-specific
+  tests** on the earlier local revision; the new environment-allowlist regression
+  adds one unique test. This subset is not added again to the app test count.
 - **62 repository tooling tests**, monorepo metadata validation (68 package
   records) and preservation checks for all 58 reviewed manifests pass.
-- Frozen source/candidate bookends cover 42 files with zero input drift.
+- Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-02/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-05/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
@@ -64,3 +65,19 @@ localized without printing paths or credentials. This addresses a possible
 redirected-host wait; a hosted pass is still required to establish resolution.
 No timeout, ACL requirement or assertion was relaxed. The failed hosted run is
 retained, not relabeled successful.
+
+Run `47150131017` on `d531451` confirmed passes on **both** Mac architectures,
+including extended-ACL rejection. Windows still timed out before the first
+fixture marker, so explicit EOF alone did not resolve the hosted startup issue.
+The next correction retains an allowlist of OS user-profile/temp variables for
+PowerShell/.NET startup, while using fixed system PATH/module locations and
+excluding broker secrets, Node options and caller module paths. A pure regression
+checks that boundary. This remains subject to a fresh hosted Windows result;
+neither failed run is waived and the 10-second utility deadline is unchanged.
+
+The proposed environment allowlist is **not yet wired into production or fixture
+permission calls**. A new CI-only probe compares inherited control, the current
+minimal environment, the proposed allowlist, and a warm minimal confirmation.
+It records only fixed phase markers and elapsed/status data. Actual filesystem
+tests still follow with their original policy and deadline. This separates
+environment propagation from cold startup effects before accepting another fix.

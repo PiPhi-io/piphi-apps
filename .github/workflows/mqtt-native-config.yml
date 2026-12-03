@@ -48,5 +48,8 @@ jobs:
         run: node -e "if(process.platform !== process.env.EXPECTED_PLATFORM || process.arch !== process.env.EXPECTED_ARCH) process.exit(1); console.log(process.platform, process.arch, process.version)"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
+      - name: Diagnose Windows helper startup boundaries
+        if: runner.os == 'Windows'
+        run: node dist/tests/windows-helper.probe.js
       - name: Test candidate config and disposable host permission fixtures only
         run: node --test dist/tests/native-config.test.js dist/tests/native-permissions.test.js

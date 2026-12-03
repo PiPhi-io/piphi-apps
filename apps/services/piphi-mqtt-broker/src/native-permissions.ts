@@ -58,6 +58,26 @@ $rules = @($a.GetAccessRules($true, $true, $sidType) | ForEach-Object {
   rules=$rules} | ConvertTo-Json -Depth 5 -Compress
 `;
 
+export function windowsPermissionEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const windows = source.SystemRoot;
+  if (!windows || !/^[A-Za-z]:\\Windows$/i.test(windows)) throw new Error("Windows system utility location unavailable");
+  const result: NodeJS.ProcessEnv = {
+    SystemRoot: windows, WINDIR: windows,
+    PATH: join(windows, "System32"),
+    PSModulePath: join(windows, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+  };
+  // PowerShell/.NET needs the OS user profile/temp context on hosted Windows
+  // too. Do not forward the broker environment, caller PATH, or user modules.
+  for (const name of ["SystemDrive", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "ProgramData", "ProgramFiles", "ProgramFiles(x86)"]) {
+    const value = source[name];
+    if (value !== undefined) {
+      if (/[\x00-\x1f]/.test(value)) throw new Error("Invalid Windows utility environment");
+      result[name] = value;
+    }
+  }
+  return result;
+}
+
 async function windowsAcl(path: string, isRoot: boolean): Promise<void> {
   // Anchor the OS utility, don't resolve "powershell" from a caller's PATH.
   const windows = process.env.SystemRoot;
