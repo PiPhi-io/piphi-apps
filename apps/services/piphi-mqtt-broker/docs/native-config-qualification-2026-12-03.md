@@ -23,7 +23,7 @@ version, existing container source or runtime dependency changes.
   records) and preservation checks for all 58 reviewed manifests pass.
 - Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-06/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-07/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
@@ -94,3 +94,15 @@ with independent confirmation/removal controls where a single key is isolated.
 No environment values, credentials or ACLs are logged. Actual permission tests
 still run unchanged after diagnostics. This is root-cause investigation, not
 an alternative passing test or a production fallback to inherited credentials.
+
+Run `47154004764` on `5cb7c4e` passed both Mac jobs and reproduced the
+Windows failure. Its reduction isolated `PSModulePath`: restoring that inherited
+variable alone completed all four phases in 430 ms; removing it again timed out
+with no markers. This establishes the environment dependency, not a safe final
+module-path policy.
+
+The next diagnostic classifies inherited entries against exact system module
+directories and tests approved entries together and individually. Unrecognized
+paths and all environment values remain unlogged. Production and fixture
+permission calls remain unchanged; arbitrary inherited module paths will not be
+accepted as the fix.

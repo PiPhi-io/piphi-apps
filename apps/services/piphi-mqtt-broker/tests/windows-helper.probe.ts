@@ -4,7 +4,7 @@
  * This is not a passing qualification gate; the real tests run afterward.
  */
 import { execFile } from "node:child_process";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 
@@ -29,6 +29,30 @@ const contexts: { name: string; env: NodeJS.ProcessEnv }[] = [
   { name: "proposed-os-context", env: windowsPermissionEnvironment() },
   { name: "minimal-warm-confirmation", env: { SystemRoot: windows, WINDIR: windows } },
 ];
+const moduleClasses = new Map([
+  [win32.join(windows, "System32", "WindowsPowerShell", "v1.0", "Modules").toLowerCase(), "windows-system"],
+  [win32.join(win32.parse(windows).root, "Program Files", "WindowsPowerShell", "Modules").toLowerCase(), "programfiles-windows-powershell"],
+  [win32.join(win32.parse(windows).root, "Program Files", "PowerShell", "7", "Modules").toLowerCase(), "programfiles-powershell7"],
+]);
+const inheritedModuleKey = Object.keys(process.env).find(key => key.toLowerCase() === "psmodulepath");
+const moduleEntries = (process.env[inheritedModuleKey ?? "PSModulePath"] ?? "")
+  .split(";").filter(Boolean).map(value => ({
+    value, category: moduleClasses.get(win32.normalize(value).toLowerCase()) ?? "other-not-approved",
+  }));
+console.log(JSON.stringify({ diagnostic: "module-path-classification", categories: moduleEntries.map(entry => entry.category) }));
+const systemModules = moduleEntries.filter(entry => entry.category !== "other-not-approved");
+if (systemModules.length) {
+  contexts.push({
+    name: "inherited-system-module-entries-only",
+    env: { ...windowsPermissionEnvironment(), PSModulePath: systemModules.map(entry => entry.value).join(";") },
+  });
+  for (const entry of systemModules) {
+    contexts.push({
+      name: `single-module-entry-${entry.category}`,
+      env: { ...windowsPermissionEnvironment(), PSModulePath: entry.value },
+    });
+  }
+}
 async function probe(name: string, environment: NodeJS.ProcessEnv): Promise<boolean> {
   const start = performance.now();
   let stdout = "";
@@ -57,7 +81,9 @@ async function probe(name: string, environment: NodeJS.ProcessEnv): Promise<bool
 
 const outcomes = [];
 for (const context of contexts) outcomes.push(await probe(context.name, context.env));
-if (outcomes[0] && !outcomes[2]) {
+// The previous hosted reduction isolated PSModulePath. Keep this fallback only
+// if no approved-entry-only context explains the current host behavior.
+if (outcomes[0] && !outcomes[2] && !outcomes[4]) {
   const base = windowsPermissionEnvironment();
   const canonical = (environment: NodeJS.ProcessEnv) => new Map(
     Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)
