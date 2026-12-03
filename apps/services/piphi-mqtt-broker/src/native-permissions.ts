@@ -45,43 +45,40 @@ export function assertPrivateWindowsAcl(receipt: WindowsAclReceipt, isRoot: bool
 // No Set-Acl, chmod, service registration, or inherited permission repair.
 const aclScript = `
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 $p = $env:PIPHI_MQTT_PREFLIGHT_PATH
-$a = Get-Acl -LiteralPath $p
+$attributes = [System.IO.File]::GetAttributes($p)
+if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) {
+  $a = [System.IO.Directory]::GetAccessControl($p)
+} else {
+  $a = [System.IO.File]::GetAccessControl($p)
+}
 $sidType = [System.Security.Principal.SecurityIdentifier]
 $owner = $a.GetOwner($sidType).Value
 $current = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$rules = @($a.GetAccessRules($true, $true, $sidType) | ForEach-Object {
-  @{sid=$_.IdentityReference.Value; allow=($_.AccessControlType -eq 'Allow'); rights=[int64]$_.FileSystemRights}
+$rules = @(foreach ($rule in $a.GetAccessRules($true, $true, $sidType)) {
+  $allow = if ($rule.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow) { 'true' } else { 'false' }
+  $rights = ([int64]$rule.FileSystemRights).ToString([System.Globalization.CultureInfo]::InvariantCulture)
+  '{"sid":"' + $rule.IdentityReference.Value + '","allow":' + $allow + ',"rights":' + $rights + '}'
 })
-@{owner=$owner; currentUser=$current; protected=$a.AreAccessRulesProtected;
-  reparse=(([System.IO.File]::GetAttributes($p) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0);
-  rules=$rules} | ConvertTo-Json -Depth 5 -Compress
+$protected = if ($a.AreAccessRulesProtected) { 'true' } else { 'false' }
+$reparse = if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { 'true' } else { 'false' }
+# All string fields come from SecurityIdentifier.Value (numeric SID grammar),
+# never paths/account names. Numeric/boolean fields use invariant JSON tokens.
+[Console]::Out.WriteLine('{"owner":"' + $owner + '","currentUser":"' + $current +
+  '","protected":' + $protected + ',"reparse":' + $reparse + ',"rules":[' + ($rules -join ',') + ']}')
 `;
 
 export function windowsPermissionEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const windows = source.SystemRoot;
   if (!windows || !/^[A-Za-z]:\\Windows$/i.test(windows)) throw new Error("Windows system utility location unavailable");
-  const result: NodeJS.ProcessEnv = {
+  return {
     SystemRoot: windows, WINDIR: windows,
     PATH: win32.join(windows, "System32"),
-    // Hosted PowerShell startup needs the PowerShell 7 system entry. Do not
-    // inherit PSModulePath: it can contain user-writable or caller-added code.
-    // Keep the Windows PowerShell built-ins for Get-Acl/ConvertTo-Json.
-    PSModulePath: [
-      win32.join(windows, "System32", "WindowsPowerShell", "v1.0", "Modules"),
-      win32.join(win32.parse(windows).root, "Program Files", "PowerShell", "7", "Modules"),
-    ].join(";"),
+    // No cmdlets or module discovery: only language constructs and fixed .NET
+    // Framework APIs in the anchored Windows PowerShell host.
+    PSModulePath: "",
   };
-  // PowerShell/.NET needs the OS user profile/temp context on hosted Windows
-  // too. Do not forward the broker environment, caller PATH, or user modules.
-  for (const name of ["SystemDrive", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "ProgramData", "ProgramFiles", "ProgramFiles(x86)"]) {
-    const value = source[name];
-    if (value !== undefined) {
-      if (/[\x00-\x1f]/.test(value)) throw new Error("Invalid Windows utility environment");
-      result[name] = value;
-    }
-  }
-  return result;
 }
 
 async function windowsAcl(path: string, isRoot: boolean): Promise<void> {

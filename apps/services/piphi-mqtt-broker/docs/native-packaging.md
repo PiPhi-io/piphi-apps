@@ -70,7 +70,10 @@ changing permissions or reading secret contents:
   escapes, special files and hardlinked files. Traverse at most 4096 entries
   and 32 descendant levels, checking all state rather than just selected secrets.
 - Windows: read SID-based .NET ACLs via the OS PowerShell utility, with a fixed
-  script and the path supplied as data. Require the current per-user identity
+  script and the path supplied as data. Use direct .NET Framework APIs, not
+  `Get-Acl`/`ConvertTo-Json` or module discovery. Module autoloading is disabled,
+  the child module path is empty, and caller profile/temp/secret context is not
+  inherited. JSON strings contain numeric SID values only. Require the current per-user identity
   as owner, a protected root and full control for that identity. Allow ACEs may
   name only that owner, LocalSystem or Administrators. This is not a service
   account/machine-wide implementation. Inspection failures block preflight.

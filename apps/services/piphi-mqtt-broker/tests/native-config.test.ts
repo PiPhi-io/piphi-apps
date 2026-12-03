@@ -139,17 +139,17 @@ test("cross-OS permission inspection cannot become a fixture-based compatibility
   await assert.rejects(inspectNativeState(plan), /actual target OS/);
 });
 
-test("Windows utility receives OS startup context, never broker secrets or caller command paths", () => {
+test("Windows ACL host has no module search or inherited profile, temp, secret or command context", () => {
   const environment = windowsPermissionEnvironment({
     SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\Owner", TEMP: "C:\\Users\\Owner\\Temp",
     MQTT_PASSWORD: "not-for-children", PATH: "C:\\untrusted", PSModulePath: "C:\\untrusted-modules",
     NODE_OPTIONS: "--require attacker.js",
   });
-  assert.equal(environment.USERPROFILE, "C:\\Users\\Owner");
-  assert.equal(environment.TEMP, "C:\\Users\\Owner\\Temp");
+  assert.equal(environment.USERPROFILE, undefined);
+  assert.equal(environment.TEMP, undefined);
   assert.equal(environment.PATH, "C:\\Windows\\System32");
-  assert.equal(environment.PSModulePath,
-    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules;C:\\Program Files\\PowerShell\\7\\Modules");
+  assert.equal(environment.PSModulePath, "");
+  assert.deepEqual(Object.keys(environment).sort(), ["PATH", "PSModulePath", "SystemRoot", "WINDIR"].sort());
   assert.equal(environment.MQTT_PASSWORD, undefined);
   assert.equal(environment.NODE_OPTIONS, undefined);
   assert.ok(!Object.values(environment).some(value => value?.includes("untrusted")));

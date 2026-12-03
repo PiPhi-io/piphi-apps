@@ -23,7 +23,7 @@ version, existing container source or runtime dependency changes.
   records) and preservation checks for all 58 reviewed manifests pass.
 - Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-11-green/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-14-green/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
@@ -137,3 +137,35 @@ so those probe successes alone do not establish working ACL commands. Actual
 filesystem tests were never waived. The path-order regression fails before
 this correction (`final-verification-10-red`); fresh hosted qualification is
 still required, including real fixture provisioning and read-only inspection.
+
+### Module-free correction (supersedes module-path experiments)
+
+Run `47193462831` on `ab8669e` passed both Mac jobs but Windows failed.
+With strict probe errors enabled, even inherited-context ACL command discovery
+failed; the Windows-first path order again timed out. Prior phase-marker-only
+results must not be treated as working ACL inspection. Those failures remain
+in the retained logs; none has been waived.
+
+The user approved removing module dependency instead of continuing path-order
+adjustments. Production now uses direct .NET Framework `File`/`Directory`
+`GetAccessControl`, SID/ACE APIs and `Console` output inside the fixed Windows
+PowerShell host. It invokes no cmdlets and disables module autoloading. The
+child environment contains only validated `SystemRoot`/`WINDIR`, a fixed system
+PATH and an empty `PSModulePath`; no profile/temp variables or caller modules
+are inherited. JSON strings contain only `SecurityIdentifier.Value` tokens;
+rights use invariant numeric formatting and booleans are fixed JSON literals.
+The existing receipt validator, SID/DACL rules, 10-second deadline, output bound
+and public static failure messages remain unchanged.
+
+Disposable fixture ACL setup also uses direct .NET methods. Production remains
+read-only; no real state ACLs are provisioned or repaired. The environment
+regression failed first (`final-verification-12-red`). Local build, 30 app tests
+and the strict module-free boundary probe then passed (`13-green`); `14-green`
+repeats verification with final documentation/source bookends.
+
+Impact: candidate inspector, its disposable fixtures, environment regression,
+diagnostic probe and these docs only. No exported receipt shape, package module
+list, manifest, backend eligibility, container CLI, macOS behavior or real state
+format changes. Rollback is source-only while the candidate remains inert;
+there is no deployed data migration to undo. Hosted Windows and both Mac jobs
+still require fresh results before this revision can be called qualified.

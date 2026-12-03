@@ -15,11 +15,12 @@ async function setFixtureAcl(root: string, broadFile?: string): Promise<void> {
   // Changes only the disposable fixture created by this test, never real home,
   // project, account or system permissions. Production inspection is read-only.
   const script = `
-Write-Output 'fixture:started'
+$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
+[Console]::Out.WriteLine('fixture:started')
 # A fixture-only transport regression: helpers have no stdin protocol and must
 # deliver EOF, rather than leaving a redirected host waiting for input.
-[Console]::In.ReadToEnd() | Out-Null
-$ErrorActionPreference = 'Stop'
+$null = [Console]::In.ReadToEnd()
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 if (!$env:PIPHI_FIXTURE_FILE) {
   $acl = [System.Security.AccessControl.DirectorySecurity]::new()
@@ -28,15 +29,15 @@ if (!$env:PIPHI_FIXTURE_FILE) {
   $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
     $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
   $acl.AddAccessRule($rule)
-  Write-Output 'fixture:before-root-dacl'
-  Set-Acl -LiteralPath $env:PIPHI_FIXTURE_ROOT -AclObject $acl
-  Write-Output 'fixture:after-root-dacl'
+  [Console]::Out.WriteLine('fixture:before-root-dacl')
+  [System.IO.Directory]::SetAccessControl($env:PIPHI_FIXTURE_ROOT, $acl)
+  [Console]::Out.WriteLine('fixture:after-root-dacl')
 }
 if ($env:PIPHI_FIXTURE_FILE) {
-  $fileAcl = Get-Acl -LiteralPath $env:PIPHI_FIXTURE_FILE
+  $fileAcl = [System.IO.File]::GetAccessControl($env:PIPHI_FIXTURE_FILE)
   $everyone = [System.Security.Principal.SecurityIdentifier]::new('S-1-1-0')
   $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($everyone, 'Read', 'Allow'))
-  Set-Acl -LiteralPath $env:PIPHI_FIXTURE_FILE -AclObject $fileAcl
+  [System.IO.File]::SetAccessControl($env:PIPHI_FIXTURE_FILE, $fileAcl)
 }
 `;
   const provisioning = execute(join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
