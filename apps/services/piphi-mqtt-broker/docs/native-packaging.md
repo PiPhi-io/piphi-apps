@@ -83,9 +83,10 @@ changing permissions or reading secret contents:
 - Utility calls have a 10-second timeout and bounded output. Error messages
   do not expose raw ACLs, subprocess errors, secret contents or secret names.
 
-This is a read-only snapshot, **not race-free startup admission**. There is
-no native writer, launcher, identity rotation, process lease or permission
-provisioner yet. A future launcher must repeat checks while holding exclusive
+This is a read-only snapshot, **not race-free startup admission**. The separate
+candidate `src/native-state.ts` adds scoped cooperative ownership and private
+single-file writes; see [its contract and limits](native-state.md). It is not
+wired to a launcher, identity rotation or permission provisioner. A future launcher must repeat checks while holding exclusive
 ownership. Do not call the Linux CLI/identity transaction helpers with native
 paths. Candidate permissions may only be provisioned by a separately authorized
 host owner; the inspector never silently repairs them.
@@ -145,7 +146,8 @@ Chief as an executable artifact.
    availability. Do not run a vendor installer or replace host OpenSSL.
 2. **Native configuration integration:** planning and read-only permission
    inspection are implemented separately above. Wire them into a future
-   governed launcher with exclusive ownership and atomic private writes; do not
+    governed launcher using the separately tested ownership/private-write
+    foundation; do not
    bypass preflight or reuse the Linux CLI transaction model. Container behavior
    must remain unchanged.
 3. **Identity and TLS:** port candidate/commit/rollback identity handling without

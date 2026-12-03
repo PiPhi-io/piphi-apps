@@ -143,7 +143,7 @@ class MqttNativeBundleTests(unittest.TestCase):
                 bundle.assemble(self.staging)
 
     def test_missing_components_rejected(self):
-        for missing in ("bin/node.exe", "bin/mosquitto_passwd.exe", "app/dist/src/healthcheck.js",
+        for missing in ("bin/node.exe", "bin/mosquitto_passwd.exe", "app/dist/src/healthcheck.js", "app/dist/src/native-state.js",
                         "app/node_modules/mqtt/package.json"):
             lock = copy.deepcopy(self.lock)
             lock["files"] = [entry for entry in lock["files"] if entry["path"] != missing]
