@@ -23,7 +23,7 @@ version, existing container source or runtime dependency changes.
   records) and preservation checks for all 58 reviewed manifests pass.
 - Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-05/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-06/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
@@ -81,3 +81,16 @@ minimal environment, the proposed allowlist, and a warm minimal confirmation.
 It records only fixed phase markers and elapsed/status data. Actual filesystem
 tests still follow with their original policy and deadline. This separates
 environment propagation from cold startup effects before accepting another fix.
+
+Run `47151933105` on `481f956` passed both Mac jobs. On hosted Windows, the
+inherited control completed in 2682 ms, but current-minimal, proposed-OS-context
+and warm-minimal each timed out at about 10 seconds with **no phase markers**.
+The proposed allowlist is therefore insufficient; it has not been promoted.
+
+The probe now performs a bounded, at-most-20-step environment-difference
+reduction only when inherited startup succeeds and the restricted context fails.
+It first confirms a full overlay, then reports remaining **key names only**,
+with independent confirmation/removal controls where a single key is isolated.
+No environment values, credentials or ACLs are logged. Actual permission tests
+still run unchanged after diagnostics. This is root-cause investigation, not
+an alternative passing test or a production fallback to inherited credentials.

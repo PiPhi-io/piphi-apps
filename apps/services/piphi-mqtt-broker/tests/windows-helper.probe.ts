@@ -29,7 +29,7 @@ const contexts: { name: string; env: NodeJS.ProcessEnv }[] = [
   { name: "proposed-os-context", env: windowsPermissionEnvironment() },
   { name: "minimal-warm-confirmation", env: { SystemRoot: windows, WINDIR: windows } },
 ];
-for (const context of contexts) {
+async function probe(name: string, environment: NodeJS.ProcessEnv): Promise<boolean> {
   const start = performance.now();
   let stdout = "";
   let status = "exited";
@@ -39,7 +39,7 @@ for (const context of contexts) {
       Buffer.from(script, "utf16le").toString("base64"),
     ], {
       shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024,
-      env: { ...context.env, PIPHI_PROBE_DIRECTORY: process.cwd() },
+      env: { ...environment, PIPHI_PROBE_DIRECTORY: process.cwd() },
     });
     task.child.stdin?.end();
     stdout = (await task).stdout;
@@ -49,7 +49,67 @@ for (const context of contexts) {
     stdout = result.stdout ?? "";
   }
   console.log(JSON.stringify({
-    context: context.name, status, elapsedMs: Math.round(performance.now() - start),
+    context: name, status, elapsedMs: Math.round(performance.now() - start),
     phases: stdout.match(/probe:(entered|stdin-closed|identity|acl)/g) ?? [],
   }));
+  return status === "exited" && stdout.includes("probe:acl");
+}
+
+const outcomes = [];
+for (const context of contexts) outcomes.push(await probe(context.name, context.env));
+if (outcomes[0] && !outcomes[2]) {
+  const base = windowsPermissionEnvironment();
+  const canonical = (environment: NodeJS.ProcessEnv) => new Map(
+    Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)
+      .map(([key, value]) => [key.toLowerCase(), { key, value }]),
+  );
+  const inherited = canonical(process.env);
+  const restricted = canonical(base);
+  const differences = [...new Set([...inherited.keys(), ...restricted.keys()])]
+    .filter(key => inherited.get(key)?.value !== restricted.get(key)?.value).sort();
+  const overlay = (keys: string[]): NodeJS.ProcessEnv => {
+    const result = { ...base };
+    for (const key of keys) {
+      for (const existing of Object.keys(result)) {
+        if (existing.toLowerCase() === key) delete result[existing];
+      }
+      const original = inherited.get(key);
+      if (original) result[original.key] = original.value;
+    }
+    return result;
+  };
+  // Check that the overlay reproduces the inherited control before reducing.
+  // Values are never logged; this is a bounded diagnostic, not a fallback
+  // policy for the production permission helper.
+  if (await probe("full-overlay-control", overlay(differences))) {
+    let required = differences;
+    let partitions = 2;
+    let budget = 20;
+    while (required.length > 1 && budget > 0) {
+      const width = Math.ceil(required.length / partitions);
+      let reduced = false;
+      for (let offset = 0; offset < required.length && budget > 0; offset += width) {
+        const candidate = required.filter((_, index) => index < offset || index >= offset + width);
+        budget--;
+        if (await probe(`reduction-${20 - budget}`, overlay(candidate))) {
+          required = candidate;
+          partitions = Math.max(2, partitions - 1);
+          reduced = true;
+          break;
+        }
+      }
+      if (!reduced) {
+        if (partitions >= required.length) break;
+        partitions = Math.min(required.length, partitions * 2);
+      }
+    }
+    const confirmed = await probe("isolated-context-confirmation", overlay(required));
+    const removalFails = required.length === 1
+      ? !(await probe("isolated-context-removal", overlay([]))) : null;
+    console.log(JSON.stringify({
+      diagnostic: "environment-reduction", confirmed, removalFails,
+      requiredInheritedKeys: required, probesRemaining: budget,
+      productionPolicyChanged: false,
+    }));
+  }
 }
