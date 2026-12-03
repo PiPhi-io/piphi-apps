@@ -14,12 +14,67 @@
     "windows_backends": {"type": "array", "uniqueItems": true, "maxItems": 2, "items": {"enum": ["native", "docker"]}},
     "requirements": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"}},
     "notes": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
-    "evidence": {"const": "source-review-only"}
+    "evidence": {"const": "source-review-only"},
+    "preference_source_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "preference_reason": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
+    "platform_preferences": {
+      "description": "Advisory per-OS architecture, not eligibility or a runtime migration. Unfinished implementations may recommend a backend only with explicit implementation plans.",
+      "type": "object", "additionalProperties": false,
+      "required": ["linux", "windows", "macos"],
+      "properties": {
+        "linux": {"enum": ["native", "docker", null]},
+        "windows": {"enum": ["native", "docker", null]},
+        "macos": {"enum": ["native", "docker", null]}
+      }
+    },
+    "platform_plans": {
+      "type": "object", "additionalProperties": false,
+      "required": ["linux", "windows", "macos"],
+      "properties": {
+        "linux": {"$ref": "#/$defs/platformPlan"},
+        "windows": {"$ref": "#/$defs/platformPlan"},
+        "macos": {"$ref": "#/$defs/platformPlan"}
+      }
+    }
+  },
+  "$defs": {
+    "platformPlan": {
+      "type": "object", "additionalProperties": false,
+      "required": ["implementation_status", "approach", "remaining_work"],
+      "properties": {
+        "implementation_status": {"enum": ["not-implemented", "source-present"]},
+        "approach": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
+        "remaining_work": {
+          "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"}
+        }
+      }
+    }
+  },
+  "dependentRequired": {
+    "platform_preferences": ["preference_source_revision", "preference_reason"],
+    "preference_source_revision": ["platform_preferences", "preference_reason"],
+    "preference_reason": ["platform_preferences", "preference_source_revision"],
+    "platform_plans": ["platform_preferences", "preference_source_revision", "preference_reason"]
   },
   "allOf": [
     {
       "if": {"properties": {"recommendation": {"const": "implementation-blocked"}}},
-      "then": {"properties": {"activation": {"const": "implementation-blocked"}, "windows_backends": {"maxItems": 0}}},
+      "then": {
+        "properties": {
+          "activation": {"const": "implementation-blocked"},
+          "windows_backends": {"maxItems": 0},
+          "platform_plans": {"properties": {
+            "linux": {"properties": {"implementation_status": {"const": "not-implemented"}}},
+            "windows": {"properties": {"implementation_status": {"const": "not-implemented"}}},
+            "macos": {"properties": {"implementation_status": {"const": "not-implemented"}}}
+          }}
+        },
+        "anyOf": [
+          {"properties": {"platform_preferences": {"properties": {"linux": {"type": "null"}, "windows": {"type": "null"}, "macos": {"type": "null"}}}}},
+          {"required": ["platform_plans"]}
+        ]
+      },
       "else": {"properties": {"activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved"]}, "windows_backends": {"minItems": 1}}}
     }
   ]

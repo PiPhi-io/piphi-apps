@@ -21,5 +21,9 @@ jobs:
           python-version: "3.12"
       - name: Validate imported registry sources
         run: python scripts/validate_monorepo.py
+      - name: Test catalog metadata and backend preference guards
+        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Verify per-OS preferences and protected runtime fields
+        run: python scripts/review_deployments.py
       - name: Reject whitespace errors
         run: git diff --check "${{ github.event.pull_request.base.sha || github.event.before }}" HEAD

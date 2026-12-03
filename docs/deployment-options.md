@@ -64,15 +64,19 @@ Packages without the field retain old behavior. Older consumers may ignore it:
 
 ## First declarations: rtl_433
 
-`piphi.service.rtl433-bridge` prefers Docker. Its Windows candidate requires a
+`piphi.service.rtl433-bridge` retains Docker as its **operational** preference.
+The [upstream research](backend-research.md) now recommends native SDR ownership
+as an architectural target, but no native execution backend is declared.
+Its existing Windows Docker candidate requires a
 Linux Docker engine, selected SDR access, exclusive receiver ownership,
 reconnect behavior, authenticated ingress and correct host/container routing.
 The bridge does not need a Windows EXE merely because Core runs on Windows.
 
-`piphi-network-433mhz` keeps Docker as the initial preferred Windows candidate
-but also declares a possible native parent. That does not imply a native bridge
-or an existing signed parent artifact. Both candidates need a qualified bridge
-and authenticated/routable packet delivery.
+`piphi-network-433mhz` now prefers the native Windows candidate, independently
+of the bridge's operational declaration. This corrects the initial Docker-default
+preference; it does not implement a native bridge or an admitted signed parent
+artifact. Both candidates still need a qualified bridge and
+authenticated/routable packet delivery. No status or requirement was changed.
 
 Linux support and existing OCI image/version remain unchanged for both.
 No Windows executable runtime block, supported platform entry, release asset

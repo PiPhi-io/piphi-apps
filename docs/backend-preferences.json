@@ -1,0 +1,1937 @@
+{
+  "schema_version": 1,
+  "source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894",
+  "scope": "Evidence-informed architectural recommendations, not measured universal best or OS compatibility. See docs/backend-research.json for upstream facts, inference, alternatives and gaps. Preserve eligibility, runtime dependencies and legacy launch behavior.",
+  "decisions": {
+    "official-piphi-network-gps-integration": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "The packaged Node service uses SerialPort; upstream SerialPort supports major desktop platforms, and the alternative Python source uses cross-platform pyserial. Native device ownership avoids a second container device/udev boundary. Evidence: https://serialport.io/docs/guide-platform-support/; https://pyserial.readthedocs.io/en/latest/pyserial.html. Inference/limits: docs/backend-research.json#official-piphi-network-gps-integration; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding.",
+          "remaining_work": [
+            "Package the actual selected implementation and its native addons; do not silently substitute the Python source for the Node container entrypoint.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Package the actual selected implementation and its native addons; do not silently substitute the Python source for the Node container entrypoint.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Package the actual selected implementation and its native addons; do not silently substitute the Python source for the Node container entrypoint.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-camera-stream": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "go2rtc is a separate streaming engine with native binaries; this PiPhi parent is an HTTP control client, not the media engine. Evidence: https://raw.githubusercontent.com/AlexxIT/go2rtc/master/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-camera-stream; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify authenticated parent-to-service bindings and private stream identifiers.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify authenticated parent-to-service bindings and private stream identifiers.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify authenticated parent-to-service bindings and private stream identifiers.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-433mhz": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "rtl_433 supplies decoding and SDR access separately; the PiPhi parent consumes bridge data and need not own USB. Evidence: https://raw.githubusercontent.com/merbanan/rtl_433/master/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-433mhz; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Preserve authenticated packet routing and independent decoder ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve authenticated packet routing and independent decoder ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve authenticated packet routing and independent decoder ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-airthings": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Airthings documents a Consumer API for retrieving device data; this package polls cloud HTTP rather than using a local Bluetooth driver. Evidence: https://help.airthings.com/en/articles/4510990-integrations-airthings-api; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-airthings; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Consumer API access, OAuth refresh and the legacy proxy transition remain unqualified.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Consumer API access, OAuth refresh and the legacy proxy transition remain unqualified.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Consumer API access, OAuth refresh and the legacy proxy transition remain unqualified.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-android-tv": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "androidtvremote2 documents Remote v2 without requiring ADB; Android Platform Tools are separately available for each host OS. Evidence: https://raw.githubusercontent.com/tronikos/androidtvremote2/main/README.md; https://developer.android.com/tools/releases/platform-tools. Inference/limits: docs/backend-research.json#piphi-network-android-tv; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "PiPhi still declares its ADB companion required; implement conditional provisioning separately, without deleting that dependency here.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "PiPhi still declares its ADB companion required; implement conditional provisioning separately, without deleting that dependency here.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "PiPhi still declares its ADB companion required; implement conditional provisioning separately, without deleting that dependency here.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-aqara": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Aqara exposes cloud development services; the pinned PiPhi implementation uses HTTP rather than Aqara device USB or host radio APIs. Evidence: https://opendoc.aqara.com/en/docs/CloudDevelopment/QuickStart/Introduction.html; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-aqara; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Validate cloud-region authentication, callback reachability and protected tokens.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Validate cloud-region authentication, callback reachability and protected tokens.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Validate cloud-region authentication, callback reachability and protected tokens.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-atmotube": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "The actual pinned TinyGo Bluetooth v0.14.0 documents BlueZ on Linux, WinRT on Windows and CoreBluetooth on macOS; native desktop backends already exist upstream. Evidence: https://raw.githubusercontent.com/tinygo-org/bluetooth/v0.14.0/README.md; https://docs.docker.com/desktop/features/usbip/. Inference/limits: docs/backend-research.json#piphi-network-atmotube; not OS qualification.",
+      "previous": {
+        "linux": "docker",
+        "windows": null,
+        "macos": null,
+        "reason": "Current Go/TinyGo implementation is Linux BlueZ-specific; neither a desktop native preference nor Docker VM radio access is established by current source."
+      },
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify adapter ownership and least-privilege D-Bus access.",
+            "Verify device identity, reconnect and freshness against approved hardware.",
+            "Audit PiPhi address assumptions, UUID identity and platform builds; macOS compilation requires macOS/Xcode. Upstream backend existence is not app qualification.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Native host BLE client using a reviewed Windows backend, not a radio passed through a Linux VM.",
+          "remaining_work": [
+            "Audit or implement Windows BLE and native dependency packaging.",
+            "Replace Linux-only adapter/address assumptions with platform-neutral identity mapping.",
+            "Add scan/connect/disconnect fixtures before consented adapter tests.",
+            "Audit PiPhi address assumptions, UUID identity and platform builds; macOS compilation requires macOS/Xcode. Upstream backend existence is not app qualification.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Native CoreBluetooth-backed client with peripheral UUID identities and explicit Bluetooth consent.",
+          "remaining_work": [
+            "Audit or implement the BLE backend for Intel and Apple Silicon.",
+            "Handle CoreBluetooth UUIDs rather than assuming Linux MAC addresses.",
+            "Test permission denial, reconnect and sleep/wake; qualify signed packaging separately.",
+            "Audit PiPhi address assumptions, UUID identity and platform builds; macOS compilation requires macOS/Xcode. Upstream backend existence is not app qualification.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-awair-element": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "This implementation is a small HTTP LAN worker. Awair's official Local API page was located but snapshot retrieval was forbidden; deployment inference relies on the pinned HTTP source, not an invented upstream OS guarantee. Evidence: https://www.python-httpx.org/; https://pyinstaller.org/en/stable/operating-mode.html. Inference/limits: docs/backend-research.json#piphi-network-awair-element; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep LAN destination restrictions and separate Mac builds/admission; the Windows pilot does not establish macOS compatibility.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep LAN destination restrictions and separate Mac builds/admission; the Windows pilot does not establish macOS compatibility.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep LAN destination restrictions and separate Mac builds/admission; the Windows pilot does not establish macOS compatibility.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-bacnet": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "BACpypes3 0.0.110 is an asyncio Python BACnet application/network library. BACnet/IP broadcast/interface behavior requires more than a generic forwarded TCP port. Evidence: https://pypi.org/pypi/bacpypes3/0.0.110/json; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-bacnet; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify selected CIDR/interface, UDP discovery and BBMD behavior; Docker Desktop host networking is layer 4 only.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify selected CIDR/interface, UDP discovery and BBMD behavior; Docker Desktop host networking is layer 4 only.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify selected CIDR/interface, UDP discovery and BBMD behavior; Docker Desktop host networking is layer 4 only.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-bambu-lab": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Bambu documents Developer Mode opening MQTT, livestream and FTP; this PiPhi worker uses MQTT/TLS monitoring, not printer drivers on the host. Evidence: https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-bambu-lab; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Developer Mode is an explicit owner/security decision; do not enable it, disable TLS verification or assume model-wide coverage.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Developer Mode is an explicit owner/security decision; do not enable it, disable TLS verification or assume model-wide coverage.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Developer Mode is an explicit owner/security decision; do not enable it, disable TLS verification or assume model-wide coverage.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-bermuda-presence": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Upstream Bermuda is a Home Assistant integration using distributed Bluetooth proxies. This PiPhi package consumes a gateway and is not a standalone replacement for that upstream host environment. Evidence: https://raw.githubusercontent.com/agittins/bermuda/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-bermuda-presence; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Resolve managed-versus-remote gateway ownership; recommending a native HTTP consumer does not promise native Bermuda deployment.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Resolve managed-versus-remote gateway ownership; recommending a native HTTP consumer does not promise native Bermuda deployment.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Resolve managed-versus-remote gateway ownership; recommending a native HTTP consumer does not promise native Bermuda deployment.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-daikin-onecta": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Daikin's developer portal exposes HVAC cloud API integration; PiPhi implements an OAuth HTTP client, without a host-specific device stack. Evidence: https://www.daikin.eu/en_us/product-group/control-systems/daikin-developer-portal.html; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-daikin-onecta; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Verify API subscription/scope, callback binding and refresh-token protection before live use.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Verify API subscription/scope, callback binding and refresh-token protection before live use.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Verify API subscription/scope, callback binding and refresh-token protection before live use.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-dyson": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Community libdyson-neon demonstrates a Python provider approach, not an official Dyson compatibility guarantee. PiPhi's provider transport is still missing. Evidence: https://raw.githubusercontent.com/libdyson-wg/libdyson-neon/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-dyson; not OS qualification.",
+      "previous": {
+        "linux": null,
+        "windows": null,
+        "macos": null,
+        "reason": "Verified provider transport is missing; no production backend preference is justified for this scaffold."
+      },
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Preserve the existing implementation block. Containerized network client with private credentials/state and no host-device passthrough.",
+          "remaining_work": [
+            "Implement verified provider transport and device identity.",
+            "Add authentication, session recovery and read-only protocol fixtures.",
+            "Qualify lifecycle and explicit command authority before removing the implementation block.",
+            "Select and implement a reviewed transport, authentication and fixtures on all OSes before removing the implementation block.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Preserve the existing implementation block. Native worker reusing the shared network transport, not a separate Windows provider.",
+          "remaining_work": [
+            "Implement the shared provider transport and protected credential persistence.",
+            "Package dependencies and qualify TLS, lifecycle and recovery.",
+            "Keep device writes separately gated.",
+            "Select and implement a reviewed transport, authentication and fixtures on all OSes before removing the implementation block.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Preserve the existing implementation block. Native worker reusing the shared network transport on both Mac architectures.",
+          "remaining_work": [
+            "Implement provider transport and protected per-user state.",
+            "Build for Intel/Apple Silicon and test TLS, lifecycle and sleep/wake.",
+            "Qualify Developer ID/Gatekeeper admission and explicit control authority.",
+            "Select and implement a reviewed transport, authentication and fixtures on all OSes before removing the implementation block.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-huawei-solar": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "The Modbus specification separates network TCP messaging from serial transport; this PiPhi worker uses read-only Modbus TCP, not a USB adapter. Evidence: https://www.modbus.org/modbus-specifications; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-huawei-solar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep configured endpoint/unit and bounded register reads; no OS preference grants inverter write authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep configured endpoint/unit and bounded register reads; no OS preference grants inverter write authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep configured endpoint/unit and bounded register reads; no OS preference grants inverter write authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-i2c": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Linux documents /dev/i2c-N userspace interfaces. Adafruit documents MCP2221 I2C on Windows/macOS/Linux. PyFtdi requires libusb and explicitly does not officially test/support Windows. Evidence: https://docs.kernel.org/i2c/dev-interface.html; https://learn.adafruit.com/circuitpython-libraries-on-any-computer-with-mcp2221. Inference/limits: docs/backend-research.json#piphi-network-i2c; not OS qualification.",
+      "previous": {
+        "linux": null,
+        "windows": null,
+        "macos": null,
+        "reason": "Physical I2C backends are disabled; mock protocol fixtures must not acquire a production backend preference."
+      },
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding. Preserve the existing implementation block. Native owner of one selected I2C node with governed permissions; Core must not require root.",
+          "remaining_work": [
+            "Implement exact-node selection, permission preflight and exclusive ownership.",
+            "Implement bounded model-specific reads without generic register writes.",
+            "Add bus/permission fixtures before approved physical tests.",
+            "Implement exact-node Linux ownership or a specifically reviewed USB bridge; prefer the documented MCP2221 path for Windows, not an assumed supported FT232H stack.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Preserve the existing implementation block. Native selected USB-to-I2C bridge backend, such as a separately reviewed MCP2221A/FT232H path; no assumed motherboard bus.",
+          "remaining_work": [
+            "Implement an explicit bridge protocol and supported driver stack.",
+            "Enforce opaque device identity, exclusive leases and bounded sensor operations.",
+            "Qualify selected models, driver permissions and disconnect recovery.",
+            "Implement exact-node Linux ownership or a specifically reviewed USB bridge; prefer the documented MCP2221 path for Windows, not an assumed supported FT232H stack.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Preserve the existing implementation block. Native selected USB-to-I2C bridge; do not assume access to a Mac internal I2C bus.",
+          "remaining_work": [
+            "Implement bridge selection and permission/ownership preflight.",
+            "Package required host libraries for Intel and Apple Silicon.",
+            "Qualify USB access, reconnect and signed-worker admission with selected hardware.",
+            "Implement exact-node Linux ownership or a specifically reviewed USB bridge; prefer the documented MCP2221 path for Windows, not an assumed supported FT232H stack.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-ipp": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "aioipp 0.20.0 describes an asynchronous IPP/IPPS monitoring client, retains the pyipp import namespace and requires its own Python runtime baseline; it is not an OS printer driver. Evidence: https://pypi.org/pypi/aioipp/0.20.0/json; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-ipp; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Retain Python 3.14 packaging, certificate/printer identity and mDNS qualification; do not install pyipp alongside aioipp.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Retain Python 3.14 packaging, certificate/printer identity and mDNS qualification; do not install pyipp alongside aioipp.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Retain Python 3.14 packaging, certificate/printer identity and mDNS qualification; do not install pyipp alongside aioipp.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-kaiterra-api": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Kaiterra publishes HTTPS device/history API endpoints; this is a configured cloud poller, not a native sensor driver. Evidence: https://dev.kaiterra.com/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-kaiterra-api; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Protect API keys and validate regional endpoints, rate limits and stale data.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Protect API keys and validate regional endpoints, rate limits and stale data.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Protect API keys and validate regional endpoints, rate limits and stale data.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-knx": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "XKNX documents asyncio KNX/IP routing, tunneling and secure communication; host interface and multicast behavior matter more than container image availability. Evidence: https://xknx.io/; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-knx; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify routing versus tunneling, interface selection, keys and bounded write ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify routing versus tunneling, interface selection, keys and bounded write ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify routing versus tunneling, interface selection, keys and bounded write ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-matter": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "The PiPhi Node parent is a separate HTTP client of its controller service; upstream Matter server host restrictions belong to the controller, not this parent. Evidence: https://raw.githubusercontent.com/matter-js/matterjs-server/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-matter; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Package the parent separately and preserve authenticated controller/fabric bindings.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Package the parent separately and preserve authenticated controller/fabric bindings.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Package the parent separately and preserve authenticated controller/fabric bindings.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-met-no": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "PiPhi's forecast worker is an HTTP client with IANA timezone resources. MET's terms were readable through the research fetcher, but the Python snapshot collector failed certificate verification; no TLS bypass was used. Evidence: https://www.python-httpx.org/; https://docs.python.org/3/library/zoneinfo.html. Inference/limits: docs/backend-research.json#piphi-network-met-no; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Identifying User-Agent, response-header caching, coordinate privacy and human acceptance of provider terms remain required.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Identifying User-Agent, response-header caching, coordinate privacy and human acceptance of provider terms remain required.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Identifying User-Agent, response-header caching, coordinate privacy and human acceptance of provider terms remain required.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-midea-ac-lan": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "msmart-ng documents local operation without internet for device control. Native desktop LAN routing avoids an unnecessary Linux VM boundary. Evidence: https://raw.githubusercontent.com/mill1000/midea-msmart/master/README.md; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-midea-ac-lan; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Match the packaged SDK range, credentials/model and explicit climate-command authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Match the packaged SDK range, credentials/model and explicit climate-command authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Match the packaged SDK range, credentials/model and explicit climate-command authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-mikrotik-router": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "RouterOS REST exposes resource-oriented HTTP(S) URLs to ordinary HTTP clients; it does not require running RouterOS on the worker OS. Evidence: https://help.mikrotik.com/docs/spaces/ROS/pages/47579162/REST+API; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-mikrotik-router; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Require selected router destinations, HTTPS validation and least-privilege monitoring credentials.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Require selected router destinations, HTTPS validation and least-privilege monitoring credentials.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Require selected router destinations, HTTPS validation and least-privilege monitoring credentials.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-modbus": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Modbus TCP and serial RTU are distinct transports; this network parent can run independently of the serial-owning companion. Evidence: https://www.modbus.org/modbus-specifications; https://pyserial.readthedocs.io/en/latest/pyserial.html. Inference/limits: docs/backend-research.json#piphi-network-modbus; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep the current required idle RTU declaration until conditional provisioning is implemented and qualified.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep the current required idle RTU declaration until conditional provisioning is implemented and qualified.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep the current required idle RTU declaration until conditional provisioning is implemented and qualified.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-nut": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "NUT separates server/driver and monitoring responsibilities; this PiPhi package reads a network upsd service rather than owning a local UPS USB driver. Evidence: https://networkupstools.org/docs/user-manual.chunked/ar01s02.html; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-nut; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Do not infer native UPS driver or host shutdown support from this network-client recommendation.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Do not infer native UPS driver or host shutdown support from this network-client recommendation.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Do not infer native UPS driver or host shutdown support from this network-client recommendation.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-octopus-energy": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Octopus publishes product, tariff and consumption REST endpoints; public products and authenticated account resources have different access rules. Evidence: https://developer.oegb-kraken.energy/guides/rest/api-endpoints/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-octopus-energy; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep cache/pagination, timezone normalization and account key protection; documentation redirects do not authorize endpoint migration.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep cache/pagination, timezone normalization and account key protection; documentation redirects do not authorize endpoint migration.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep cache/pagination, timezone normalization and account key protection; documentation redirects do not authorize endpoint migration.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-openepaperlink": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "OpenEPaperLink uses an access point with its own firmware; PiPhi is an HTTP consumer of that AP, not an ESP32 firmware build/flash tool. Evidence: https://raw.githubusercontent.com/OpenEPaperLink/OpenEPaperLink/master/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-openepaperlink; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify the AP HTTP contract and private tag identifiers; no firmware or hardware changes are authorized.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify the AP HTTP contract and private tag identifiers; no firmware or hardware changes are authorized.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify the AP HTTP contract and private tag identifiers; no firmware or hardware changes are authorized.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-passive-ble-monitor": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "BTHome describes Bluetooth advertising payloads; this PiPhi parent consumes authenticated gateway packets rather than scanning the host radio. Evidence: https://bthome.io/format/; https://raw.githubusercontent.com/hbldh/bleak/v2.0.0/docs/backends/index.rst. Inference/limits: docs/backend-research.json#piphi-network-passive-ble-monitor; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Scanner-service backend and encryption/identity fixtures remain independent of this HTTP parent.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Scanner-service backend and encryption/identity fixtures remain independent of this HTTP parent.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Scanner-service backend and encryption/identity fixtures remain independent of this HTTP parent.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-pfsense": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "pfREST is an unofficial REST/GraphQL package installed on pfSense; PiPhi is a remote API consumer, not a local firewall service. Evidence: https://pfrest.org/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-pfsense; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Match the actually configured API/version and retain monitoring-only credentials and separate write policy.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Match the actually configured API/version and retain monitoring-only credentials and separate write policy.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Match the actually configured API/version and retain monitoring-only credentials and separate write policy.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-plex": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Plex documents token-authenticated server requests; this PiPhi HTTP/XML client does not run Plex Media Server or transcode media. Evidence: https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-plex; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Protect tokens, restrict server destinations and keep widget/media delegation separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Protect tokens, restrict server destinations and keep widget/media delegation separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Protect tokens, restrict server destinations and keep widget/media delegation separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-reolink": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "reolink-aio is a Python client for camera communication; this PiPhi package monitors cameras rather than packaging a codec/recording service. Evidence: https://raw.githubusercontent.com/starkillerOG/reolink_aio/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-reolink; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Match pinned reolink-aio 0.23.1 and selected device permissions; streaming qualification is separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Match pinned reolink-aio 0.23.1 and selected device permissions; streaming qualification is separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Match pinned reolink-aio 0.23.1 and selected device permissions; streaming qualification is separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-sense": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "The actual allowed sense-energy 0.14.3 package explicitly describes an unofficial Sense API, with web requests and realtime data access. Evidence: https://pypi.org/pypi/sense-energy/0.14.3/json; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-sense; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep MFA/session recovery, refresh limits and native dependency packaging unqualified until tested; do not upgrade to 0.15 from research.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep MFA/session recovery, refresh limits and native dependency packaging unqualified until tested; do not upgrade to 0.15 from research.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep MFA/session recovery, refresh limits and native dependency packaging unqualified until tested; do not upgrade to 0.15 from research.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-shelly": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Shelly Gen2+ documents network APIs; PiPhi's aioshelly/zeroconf stack uses LAN discovery and sessions rather than requiring a Linux hardware driver. Evidence: https://shelly-api-docs.shelly.cloud/gen2/; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-shelly; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify generation-specific transports, mDNS interfaces and opt-in relay controls.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify generation-specific transports, mDNS interfaces and opt-in relay controls.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify generation-specific transports, mDNS interfaces and opt-in relay controls.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-solaredge": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "PiPhi source implements Site Access OAuth HTTP. The current vendor documentation landing page is a JavaScript shell in the snapshot, so it is not treated as independently verified endpoint documentation. Evidence: https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-solaredge; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Revalidate current vendor OAuth/access terms, callbacks and refresh persistence; backend preference does not validate API continuity.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Revalidate current vendor OAuth/access terms, callbacks and refresh persistence; backend preference does not validate API continuity.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Revalidate current vendor OAuth/access terms, callbacks and refresh persistence; backend preference does not validate API continuity.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-sonoff-lan": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "ITEAD publishes DIY Mode LAN API documentation and firmware-specific setup differences; it is not a generic SDK for every Sonoff product. Evidence: https://raw.githubusercontent.com/itead/Sonoff_Devices_DIY_Tools/master/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-sonoff-lan; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep supported model/firmware bounds, selected LAN destinations and separately gated relay writes.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep supported model/firmware bounds, selected LAN destinations and separately gated relay writes.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep supported model/firmware bounds, selected LAN destinations and separately gated relay writes.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-spi": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Linux documents spidev userspace SPI; USB-to-SPI via PyFtdi needs native libusb and its Windows support is explicitly untested/unofficial. Evidence: https://docs.kernel.org/spi/spidev.html; https://eblot.github.io/pyftdi/installation.html. Inference/limits: docs/backend-research.json#piphi-network-spi; not OS qualification.",
+      "previous": {
+        "linux": null,
+        "windows": null,
+        "macos": null,
+        "reason": "Physical SPI execution remains disabled; mock-only fixtures are not a deployable production integration."
+      },
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding. Preserve the existing implementation block. Native exact spidev/chip-select owner with explicit mode/clock limits and governed permissions.",
+          "remaining_work": [
+            "Implement exact bus/chip-select identity and permission preflight.",
+            "Replace default-board selection with bounded sensor transactions and exclusive leases.",
+            "Add bus/permission fixtures before selected-hardware qualification.",
+            "Choose and qualify a real desktop bridge/driver on each OS. No internal desktop SPI bus or Windows FTDI compatibility is claimed.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Preserve the existing implementation block. Native selected USB-to-SPI bridge with explicit chip-select and bounded sensor transactions, not a generic raw bus API.",
+          "remaining_work": [
+            "Implement and package a reviewed bridge driver/backend.",
+            "Enforce identity, ownership, mode and clock bounds.",
+            "Qualify selected sensors, driver permissions and disconnect recovery.",
+            "Choose and qualify a real desktop bridge/driver on each OS. No internal desktop SPI bus or Windows FTDI compatibility is claimed.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Preserve the existing implementation block. Native USB-to-SPI bridge on Intel/Apple Silicon; no assumed exposed internal SPI bus.",
+          "remaining_work": [
+            "Implement explicit bridge selection and safe sensor transactions.",
+            "Package host libraries per architecture and qualify USB access.",
+            "Test reconnect, sleep/wake and signed lifecycle without arbitrary SPI writes.",
+            "Choose and qualify a real desktop bridge/driver on each OS. No internal desktop SPI bus or Windows FTDI compatibility is claimed.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-steam": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Steam exposes an HTTP Web API callable from applications able to make HTTP requests; this integration does not execute games. Evidence: https://partner.steamgames.com/doc/webapi_overview; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-steam; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Protect API keys, respect visibility/rate policy and keep legacy proxy/widget migration separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Protect API keys, respect visibility/rate policy and keep legacy proxy/widget migration separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Protect API keys, respect visibility/rate policy and keep legacy proxy/widget migration separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-tapo-cameras": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "python-kasa is a community, non-TPLink-endorsed device client with broadcast discovery; the PiPhi camera package uses it for monitoring, not playback. Evidence: https://python-kasa.readthedocs.io/en/latest/; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-tapo-cameras; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify the pinned 0.10.x range and specific camera models/authentication; no streaming support is implied.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify the pinned 0.10.x range and specific camera models/authentication; no streaming support is implied.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify the pinned 0.10.x range and specific camera models/authentication; no streaming support is implied.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-tesla-ev": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Tesla Fleet API is a customer-authorized data/command service. Network HTTP access does not require a local vehicle driver or container. Evidence: https://developer.tesla.com/docs/fleet-api/getting-started/what-is-fleet-api; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-tesla-ev; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep owner scopes, public-key/signed-command gaps, wake budgets and protected refresh state separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep owner scopes, public-key/signed-command gaps, wake budgets and protected refresh state separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep owner scopes, public-key/signed-command gaps, wake budgets and protected refresh state separate.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-thinqconnect": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "LG's thinqconnect Python SDK wraps the LG ThinQ Open API; the package's native dependencies still need per-OS bundling. Evidence: https://raw.githubusercontent.com/thinq-connect/pythinqconnect/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-thinqconnect; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Match thinqconnect 1.0.14 and distinguish simulator fixtures from a qualified live account.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Match thinqconnect 1.0.14 and distinguish simulator fixtures from a qualified live account.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Match thinqconnect 1.0.14 and distinguish simulator fixtures from a qualified live account.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-tp-link": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "python-kasa provides LAN discovery and control; its CLI documents broadcast/interface selection. IANA timezone data must be bundled where the OS lacks it. Evidence: https://python-kasa.readthedocs.io/en/latest/; https://docs.python.org/3/library/zoneinfo.html. Inference/limits: docs/backend-research.json#piphi-network-tp-link; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Preserve legacy proxy behavior and device-specific write qualification; SDK portability is not a PiPhi compatibility result.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve legacy proxy behavior and device-specific write qualification; SDK portability is not a PiPhi compatibility result.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve legacy proxy behavior and device-specific write qualification; SDK portability is not a PiPhi compatibility result.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-tuya": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "TinyTuya provides Python local Tuya device communication and discovery; this transport benefits from direct desktop LAN routing. Evidence: https://raw.githubusercontent.com/jasonacox/tinytuya/master/README.md; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-tuya; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Preserve bounded SDK versions, protected local keys, supported models and gated control.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve bounded SDK versions, protected local keys, supported models and gated control.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve bounded SDK versions, protected local keys, supported models and gated control.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-washdata": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "This is a PiPhi-owned Core-authorized telemetry consumer; there is no independent appliance driver upstream to install. FastAPI/HTTP deployment documentation supports either process or container packaging. Evidence: https://fastapi.tiangolo.com/deployment/docker/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-washdata; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Verify Core authorization, telemetry freshness and persistence rather than inventing appliance or vendor compatibility.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Verify Core authorization, telemetry freshness and persistence rather than inventing appliance or vendor compatibility.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Verify Core authorization, telemetry freshness and persistence rather than inventing appliance or vendor compatibility.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-waste-collection": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "The manual-calendar implementation needs timezone resources, not hardware. Python documents that Windows commonly lacks the IANA database and recommends tzdata for cross-platform use. Evidence: https://docs.python.org/3/library/zoneinfo.html; https://pyinstaller.org/en/stable/operating-mode.html. Inference/limits: docs/backend-research.json#piphi-network-waste-collection; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Bundle timezone data; qualify schedule/history fixtures and signed process lifecycle independently on both Mac architectures.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle timezone data; qualify schedule/history fixtures and signed process lifecycle independently on both Mac architectures.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle timezone data; qualify schedule/history fixtures and signed process lifecycle independently on both Mac architectures.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-weatherxm": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "WeatherXM now documents D1 local REST/mDNS paths, but PiPhi's current experimental implementation is a cloud HTTP client. That newer local API must not be substituted silently. Evidence: https://weatherxm.com/open/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-weatherxm; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Revalidate provider access for the current cloud transport; retain experimental status and scope any future D1 implementation separately.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Revalidate provider access for the current cloud transport; retain experimental status and scope any future D1 implementation separately.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Revalidate provider access for the current cloud transport; retain experimental status and scope any future D1 implementation separately.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-wled": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "WLED publishes a JSON HTTP API and related WebSocket libraries; this is a network client, not a host LED or GPU driver. Evidence: https://kno.wled.ge/interfaces/json-api/; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-wled; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Qualify discovery/interface selection and explicit lighting command authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify discovery/interface selection and explicit lighting command authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify discovery/interface selection and explicit lighting command authority.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-zigbee": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Zigbee2MQTT and Mosquitto are separately deployable services; the PiPhi parent consumes MQTT/HTTP and does not own the coordinator. Evidence: https://www.zigbee2mqtt.io/guide/installation/; https://mosquitto.org/download/. Inference/limits: docs/backend-research.json#piphi-network-zigbee; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Preserve independent companion lifecycle, credentials and legacy proxy migration.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve independent companion lifecycle, credentials and legacy proxy migration.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Preserve independent companion lifecycle, credentials and legacy proxy migration.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-zwave": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Z-Wave JS is a separate Node controller library; the PiPhi Python parent consumes its service and does not open the serial controller. Evidence: https://raw.githubusercontent.com/zwave-js/node-zwave-js/master/docs/getting-started/quickstart.md; https://serialport.io/docs/guide-platform-support/. Inference/limits: docs/backend-research.json#piphi-network-zwave; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep parent packaging and authenticated service bindings independent of controller NVM/key ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Keep parent packaging and authenticated service bindings independent of controller NVM/key ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Keep parent packaging and authenticated service bindings independent of controller NVM/key ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-android-adb-sidecar": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Android supplies Platform Tools for Windows, macOS and Linux; the PiPhi wrapper needs a separately pinned adb binary and private server/key state. Evidence: https://developer.android.com/tools/releases/platform-tools; https://pyinstaller.org/en/stable/operating-mode.html. Inference/limits: docs/backend-research.json#piphi-android-adb-sidecar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Bundle approved binaries/licenses and qualify network pairing, authorization, process shutdown and port ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle approved binaries/licenses and qualify network pairing, authorization, process shutdown and port ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle approved binaries/licenses and qualify network pairing, authorization, process shutdown and port ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-ble-gateway-sidecar": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Bleak 2.0.0 documents Windows 10 build 16299+, Linux BlueZ 5.55+ and macOS 10.15+; these are versioned upstream minima, unlike latest Bleak 3.x Windows requirements. Evidence: https://raw.githubusercontent.com/hbldh/bleak/v2.0.0/docs/backends/index.rst; https://raw.githubusercontent.com/hbldh/bleak/v2.0.0/docs/backends/macos.rst. Inference/limits: docs/backend-research.json#piphi-ble-gateway-sidecar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding.",
+          "remaining_work": [
+            "PiPhi needs macOS UUID identities, Bluetooth consent and scan-mode work: CoreBluetooth does not support passive scanning. Preserve selected-adapter and encrypted BTHome semantics.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "PiPhi needs macOS UUID identities, Bluetooth consent and scan-mode work: CoreBluetooth does not support passive scanning. Preserve selected-adapter and encrypted BTHome semantics.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "PiPhi needs macOS UUID identities, Bluetooth consent and scan-mode work: CoreBluetooth does not support passive scanning. Preserve selected-adapter and encrypted BTHome semantics.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-matter-js-sidecar": {
+      "linux": "docker",
+      "windows": "docker",
+      "macos": "native",
+      "reason": "Matter Server requires IPv6 link-local multicast/Thread routing and documents Linux/recent 64-bit macOS, not Windows/WSL. Its docs include stale Python wording and conflict with README Windows BLE hints, so npm portability is not Windows controller support. Evidence: https://raw.githubusercontent.com/matter-js/matterjs-server/main/docs/os_requirements.md; https://raw.githubusercontent.com/matter-js/matterjs-server/main/docs/docker.md. Inference/limits: docs/backend-research.json#piphi-matter-js-sidecar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Prefer Linux host-network containers; investigate native macOS on both architectures (upstream development guidance is arm64/macOS 14+). Windows target means a separately qualified bridged Linux VM/host, not ordinary Docker Desktop host mode; no working local Windows path is claimed.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Plan a controller on a separately qualified Linux host or bridged Linux VM on the device LAN. Windows/WSL and ordinary Docker Desktop host mode are not established Matter controller paths.",
+          "remaining_work": [
+            "Prefer Linux host-network containers; investigate native macOS on both architectures (upstream development guidance is arm64/macOS 14+). Windows target means a separately qualified bridged Linux VM/host, not ordinary Docker Desktop host mode; no working local Windows path is claimed.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Prefer Linux host-network containers; investigate native macOS on both architectures (upstream development guidance is arm64/macOS 14+). Windows target means a separately qualified bridged Linux VM/host, not ordinary Docker Desktop host mode; no working local Windows path is claimed.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-modbus-rtu-sidecar": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "pyserial provides Windows, macOS and Linux serial backends. Native ownership removes USB forwarding and extra container device permission machinery. Evidence: https://pyserial.readthedocs.io/en/latest/pyserial.html; https://docs.docker.com/desktop/features/usbip/. Inference/limits: docs/backend-research.json#piphi-modbus-rtu-sidecar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify exact serial identity, exclusive lease, profiles, bounded operations and reconnect before hardware use.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify exact serial identity, exclusive lease, profiles, bounded operations and reconnect before hardware use.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Qualify exact serial identity, exclusive lease, profiles, bounded operations and reconnect before hardware use.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-mqtt-broker": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Mosquitto publishes supported Windows binary installers, macOS Homebrew and Linux package paths. TLS/ACL requirements do not inherently require Docker. Evidence: https://mosquitto.org/download/. Inference/limits: docs/backend-research.json#piphi-mqtt-broker; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-llm-vision": {
+      "linux": "docker",
+      "windows": "docker",
+      "macos": "docker",
+      "reason": "Ollama documents different native macOS Apple GPU and Docker GPU paths; this is only an example optional engine, not a selected PiPhi dependency. The missing PiPhi broker can remain CPU/explicit-provider containerized. Evidence: https://docs.ollama.com/docker; https://docs.ollama.com/macos.md. Inference/limits: docs/backend-research.json#piphi-network-llm-vision; not OS qualification.",
+      "previous": {
+        "linux": null,
+        "windows": null,
+        "macos": null,
+        "reason": "Provider/media-consent/pipeline/retention implementation is missing and the package is quarantined; no backend preference may imply installability."
+      },
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Preserve the existing implementation block. Containerized bounded analysis broker with private state and explicit provider endpoints; optional model engines are independently owned.",
+          "remaining_work": [
+            "Implement authenticated media ingestion, consent and provider credential isolation.",
+            "Implement bounded queues, cancellation, backpressure, results and retention deletion.",
+            "Qualify CPU/remote-provider operation first; GPU engines need independent device/driver contracts.",
+            "Implement consent/provider/queue/retention first. GPU engines need independently selected endpoints/lifecycle; Docker Desktop GPU support is not Metal passthrough and remote fallback must be explicit.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Use an explicitly approved architecture-matched Linux engine; qualify host/guest routing. Preserve the existing implementation block. Linux container broker under an approved engine; any native model engine uses an explicit authenticated endpoint.",
+          "remaining_work": [
+            "Implement the shared consent/provider/queue/retention pipeline.",
+            "Qualify host-container routing, private storage and secret delivery.",
+            "Do not assume CUDA/DirectML availability or silently fall back to a remote provider.",
+            "Implement consent/provider/queue/retention first. GPU engines need independently selected endpoints/lifecycle; Docker Desktop GPU support is not Metal passthrough and remote fallback must be explicit.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Use an explicitly approved architecture-matched Linux engine; qualify host/guest routing. Preserve the existing implementation block. Architecture-matched container broker using CPU/explicit remote-provider operation; a Metal-native model engine would be a separate host service.",
+          "remaining_work": [
+            "Implement the shared consent/provider/queue/retention pipeline.",
+            "Build/test Intel/Apple Silicon images and authenticated host-container bindings.",
+            "Do not assume Docker exposes Metal; qualify any native engine's consent and lifecycle separately.",
+            "Implement consent/provider/queue/retention first. GPU engines need independently selected endpoints/lifecycle; Docker Desktop GPU support is not Metal passthrough and remote fallback must be explicit.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-network-zigbee2mqtt": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Zigbee2MQTT explicitly documents native Windows installation and coordinator COM ports; its Node runtime is portable, while macOS native installation is an architectural inference requiring addon qualification. Evidence: https://www.zigbee2mqtt.io/guide/installation/; https://www.zigbee2mqtt.io/guide/installation/05_windows.html. Inference/limits: docs/backend-research.json#piphi-network-zigbee2mqtt; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Bundle upstream Zigbee2MQTT, Node/native addons and MQTT independently from this Python wrapper; qualify coordinator drivers and durable state. Current docs deprecate 32-bit with April 2027 end of support.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle upstream Zigbee2MQTT, Node/native addons and MQTT independently from this Python wrapper; qualify coordinator drivers and durable state. Current docs deprecate 32-bit with April 2027 end of support.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle upstream Zigbee2MQTT, Node/native addons and MQTT independently from this Python wrapper; qualify coordinator drivers and durable state. Current docs deprecate 32-bit with April 2027 end of support.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-rtl433-bridge": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "rtl_433 documents portable C builds on Linux/macOS/Windows and macOS Homebrew; direct native SDR access avoids VM USB forwarding on desktops and container device mapping on Linux. Evidence: https://raw.githubusercontent.com/merbanan/rtl_433/master/README.md; https://docs.docker.com/desktop/features/usbip/. Inference/limits: docs/backend-research.json#piphi-rtl433-bridge; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle a pinned decoder/librtlsdr or selected SoapySDR stack, licenses and host USB drivers. Lease one approved SDR; decoder portability does not qualify PiPhi bridge routing or hardware.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle a pinned decoder/librtlsdr or selected SoapySDR stack, licenses and host USB drivers. Lease one approved SDR; decoder portability does not qualify PiPhi bridge routing or hardware.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle a pinned decoder/librtlsdr or selected SoapySDR stack, licenses and host USB drivers. Lease one approved SDR; decoder portability does not qualify PiPhi bridge routing or hardware.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-webrtc-sidecar": {
+      "linux": "docker",
+      "windows": "native",
+      "macos": "native",
+      "reason": "go2rtc publishes Windows, Intel/Apple Silicon macOS and Linux binaries; FFmpeg is separately required for transcoding and preinstalled in upstream containers. Evidence: https://raw.githubusercontent.com/AlexxIT/go2rtc/master/README.md; https://raw.githubusercontent.com/AlexxIT/go2rtc/master/internal/ffmpeg/README.md. Inference/limits: docs/backend-research.json#piphi-webrtc-sidecar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Bundle pinned go2rtc and approved FFmpeg/codecs/licenses with the PiPhi wrapper; qualify UDP/ICE, authenticated sessions and host process-tree lifecycle. Linux retains the packaged codec container.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle pinned go2rtc and approved FFmpeg/codecs/licenses with the PiPhi wrapper; qualify UDP/ICE, authenticated sessions and host process-tree lifecycle. Linux retains the packaged codec container.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle pinned go2rtc and approved FFmpeg/codecs/licenses with the PiPhi wrapper; qualify UDP/ICE, authenticated sessions and host process-tree lifecycle. Linux retains the packaged codec container.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-wyze-camera-service": {
+      "linux": "docker",
+      "windows": "docker",
+      "macos": "docker",
+      "reason": "Upstream docker-wyze-bridge distributes a multi-component container stack and documents x64/modern ARM including Apple Silicon, plus Docker Desktop networking caveats. Evidence: https://raw.githubusercontent.com/mrlt8/docker-wyze-bridge/main/README.md; https://docs.docker.com/desktop/features/networking/. Inference/limits: docs/backend-research.json#piphi-wyze-camera-service; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.",
+          "remaining_work": [
+            "Keep Docker on each OS; qualify pinned image architectures, native TUTK/media dependencies, account/cloud restrictions, consent and authenticated ports rather than assuming the Python wrapper is standalone.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Use an explicitly approved architecture-matched Linux engine; qualify host/guest routing.",
+          "remaining_work": [
+            "Keep Docker on each OS; qualify pinned image architectures, native TUTK/media dependencies, account/cloud restrictions, consent and authenticated ports rather than assuming the Python wrapper is standalone.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Use an explicitly approved architecture-matched Linux engine; qualify host/guest routing.",
+          "remaining_work": [
+            "Keep Docker on each OS; qualify pinned image architectures, native TUTK/media dependencies, account/cloud restrictions, consent and authenticated ports rather than assuming the Python wrapper is standalone.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    },
+    "piphi-zwave-js-sidecar": {
+      "linux": "native",
+      "windows": "native",
+      "macos": "native",
+      "reason": "Z-Wave JS runs as a Node library with serial access; SerialPort supports the major host platforms. Native serial ownership avoids a device-forwarding/container boundary. Evidence: https://raw.githubusercontent.com/zwave-js/node-zwave-js/master/docs/getting-started/quickstart.md; https://serialport.io/docs/guide-platform-support/. Inference/limits: docs/backend-research.json#piphi-zwave-js-sidecar; not OS qualification.",
+      "platform_plans": {
+        "linux": {
+          "implementation_status": "source-present",
+          "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle the pinned Z-Wave JS 15.32.3/addons; qualify selected controller identity, NVM/network keys, reconnect and exclusive ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "windows": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle the pinned Z-Wave JS 15.32.3/addons; qualify selected controller identity, NVM/network keys, reconnect and exclusive ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        },
+        "macos": {
+          "implementation_status": "not-implemented",
+          "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.",
+          "remaining_work": [
+            "Bundle the pinned Z-Wave JS 15.32.3/addons; qualify selected controller identity, NVM/network keys, reconnect and exclusive ownership.",
+            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+          ]
+        }
+      }
+    }
+  }
+}

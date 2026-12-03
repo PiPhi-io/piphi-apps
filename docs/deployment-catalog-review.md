@@ -8,6 +8,81 @@ integration/service execution backends.
 - [Machine-readable report](deployment-review.json)
 - [Explicit review decisions](deployment-decisions.json)
 - [Pinned source baseline and input digests](deployment-baseline.json)
+- [Per-OS preference corrections](backend-preferences.json)
+- [Upstream research, trade-offs and limitations](backend-research.md)
+- [Per-package citation/evidence ledger](backend-research.json)
+
+## Per-OS preference correction
+
+The earlier rollout preserved legacy behavior and chose Docker for every
+`either` package. That was a conservative packaging default, **not a per-OS
+assessment**, and should not remain the preferred desktop backend by accident.
+The explicit correction policy reviews all 58 packages against Apps source
+`5123f3466c88d467157effd49c7efc6f2f0c4894`.
+
+Every `deployment_review` now includes `platform_preferences` for Linux,
+Windows and macOS, a pinned `preference_source_revision` and a package-specific
+`preference_reason`. These fields are advisory only. The older `recommendation`
+describes the broad packaging class; it is not the authoritative OS preference.
+Backend recommendation and current implementation are separate questions.
+Every package now has an architectural target on every OS, including unfinished
+packages. `platform_plans` records the approach, implementation status and
+remaining work for all 58 packages. None of those plans changes
+runtime eligibility or removes an implementation block.
+
+- **34 existing Windows candidate preferences change Docker → native.**
+  These are host-network/cloud/gateway consumers and independent parents, not
+  copies of their companion services. Their backend statuses and every
+  prerequisite are unchanged; they still cannot execute as qualified packages.
+- **Research revises full-stack desktop defaults:** Mosquitto, Zigbee2MQTT,
+  rtl_433 and go2rtc have upstream native paths; their wrappers alone still do
+  not supply those binaries, dependencies or durable state. Wyze remains Docker;
+  Matter's Windows plan requires a separately qualified Linux VM/host, while
+  macOS targets native investigation. See the research ledger for OS limits.
+- **Nine legacy proxy packages keep their actual runtime paths.** Advisory
+  desktop preference does not relabel `proxy` as native, install Docker, or
+  shadow legacy behavior with a new `deployment_options` object. In particular,
+  Zigbee's Python parent and Zigbee2MQTT both target native desktops, but
+  independently: neither recommendation migrates their legacy runtime.
+  The legacy migration remains explicit follow-up work.
+- **Four hardware-deferred execution declarations remain Linux-only.** GPS,
+  Modbus RTU and Z-Wave JS have host-serial desktop preferences but no newly
+  enabled backend. Atmotube now has a native desktop BLE implementation plan,
+  including Windows backend and CoreBluetooth UUID/consent work.
+- **Four missing implementations stay blocked but have architecture plans.**
+  Dyson targets the Linux container and shared native desktop network client.
+  I2C/SPI target native exact-adapter ownership on all OSes: Linux bus nodes or
+  explicitly selected desktop USB bridges, not assumed Mac/PC internal buses.
+  LLM Vision targets a portable containerized broker on all OSes, with optional
+  native model engines kept independent. Its consent/provider/queue/retention
+  implementation remains required before quarantine can be lifted.
+- **macOS choices are source-level planning only:** no macOS execution options,
+  artifact declarations or compatibility claims are introduced. Bleak's generic
+  backend path is not proof of macOS permissions, passive scanning or hardware
+  behavior.
+
+Architectural counts: Linux 50 Docker / eight native; Windows 55 native /
+three Docker; macOS 56 native / two Docker. LLM Vision's container recommendation
+is a planned broker, not a newly implemented service. I2C/SPI's future Linux native preference
+does not replace their current mock-only package behavior. Ten widgets remain
+separate UI artifacts, not independent native/Docker runtimes.
+
+`scripts/review_deployments.py --refresh-preferences` regenerates only known
+old/new metadata values from the explicit policy. It fails on unfamiliar edits.
+The preservation guard permits only a preference within an already declared
+platform/backend set, never platform/backend addition, requirement removal,
+status promotion or edits to runtime, dependency, version or artifact fields.
+When an architectural target is undeclared (including native Windows rtl_433),
+it remains advisory and the operational preference is retained. No backend is
+added just to make the recommendation executable.
+The original baseline is retained; even the pre-existing 433 MHz execution
+options permit only the reviewed preference delta.
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py'
+python scripts/review_deployments.py
+python scripts/validate_monorepo.py
+```
 
 Every one of the 58 manifests now contains `deployment_review`: recommendation,
 planned Windows backends, prerequisites, source assessment and an explicit
@@ -15,7 +90,7 @@ planned Windows backends, prerequisites, source assessment and an explicit
 execution grant; Core must not launch from it. Execution selection uses the
 separate, already shared `deployment_options` contract.
 
-## Actual manifest changes
+## Original rollout (historical)
 
 Runtime recommendations: four native-preferred, six Docker-preferred, 39 either,
 five hardware-dependent and four implementation-blocked.
@@ -24,7 +99,9 @@ Deployment actions:
 
 - **41 candidate-option packages:** Core-readable native/Docker Windows
   candidates with explicit prerequisites. The two previously changed rtl_433
-  packages keep their execution options byte-semantically unchanged.
+   packages originally kept their execution options unchanged. The later
+   preference-only correction above changes the 433 MHz parent's Windows
+   preference, not the bridge or any eligibility requirement.
 - **Four hardware-deferred packages:** preserve the existing Linux Docker
   declaration but do not invent a preferred Windows driver/adapter. Their
   execution options contain Linux only until hardware/backend selection.
@@ -36,9 +113,9 @@ Deployment actions:
   restrictions. No new backend eligibility is added.
 
 There are now 45 `deployment_options` objects, **43 newly added**. All newly
-listed Windows choices are candidates, never supported. For “either” packages,
-the initial candidate preference keeps the already packaged OCI approach;
-native remains an alternative. This is not a blanket native-port program.
+listed Windows choices are candidates, never supported. The initial “either”
+preference kept the packaged OCI approach. That default is superseded by the
+explicit per-OS correction above, not by a native-port or certification program.
 
 Linux `supported` declarations copy existing publisher platform/container
 metadata; they do not newly certify devices or accounts. Existing platforms,

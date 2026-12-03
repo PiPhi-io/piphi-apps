@@ -8,9 +8,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 from collections import Counter
 from pathlib import Path, PurePosixPath
+
+import backend_preferences
+from deployment_options import validate_deployment_options, validate_deployment_review
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "docs/deployment-decisions.json"
@@ -115,7 +119,7 @@ def capture_baseline(policy):
     }
 
 
-def proposed_fields(folder, record, policy):
+def proposed_fields(folder, record, policy, *, preferences=None):
     recommendation, notes, requirements = policy["decisions"][folder]
     legacy = any(platform in record["runtime_types"] for platform in ("windows", "macos"))
     if recommendation == "implementation-blocked":
@@ -152,14 +156,122 @@ def proposed_fields(folder, record, policy):
                 },
             }
         fields["deployment_options"] = {"schema_version": 1, "platforms": platforms}
+    if preferences is not False:
+        if preferences is None:
+            preferences = backend_preferences.load_policy()
+        return backend_preferences.apply_preferences(folder, fields, preferences)
     return fields
 
 
-def verify_preserved(manifest, record):
+def render_root_field(text, name, value):
+    """Replace one generated root JSON value without reformatting app source."""
+    matches = list(re.finditer(rf'^  "{re.escape(name)}":\s*', text, re.MULTILINE))
+    if len(matches) != 1:
+        raise ValueError(f"Expected one root {name} field")
+    start = matches[0].end()
+    _, length = json.JSONDecoder().raw_decode(text[start:])
+    return text[:start] + json.dumps(value, ensure_ascii=False) + text[start + length:]
+
+
+def refresh_preferences(policy, baseline):
+    """Regenerate only reviewed metadata, accepting only known old/new inputs."""
+    preferences = backend_preferences.load_policy(baseline["packages"].keys())
+    pending = []
+    for folder, record in sorted(baseline["packages"].items()):
+        path = confined(record["manifest"])
+        text = path.read_text(encoding="utf-8")
+        manifest = json.loads(text)
+        before = proposed_fields(folder, record, policy, preferences=False)
+        after = proposed_fields(folder, record, policy, preferences=preferences)
+        predecessor = backend_preferences.predecessor_fields(folder, before, preferences)
+        provisional = backend_preferences.provisional_fields(folder, before)
+        validate_deployment_review(after["deployment_review"])
+        if "deployment_options" in after:
+            validate_deployment_options(after["deployment_options"])
+        for key in ("deployment_review", "deployment_options"):
+            allowed = [before.get(key), after.get(key)]
+            if predecessor is not None:
+                allowed.append(predecessor.get(key))
+            if provisional is not None:
+                allowed.append(provisional.get(key))
+            if manifest.get(key) not in allowed:
+                raise ValueError(f"Do not overwrite unfamiliar {key}: {folder}")
+        verify_preserved(manifest, record, expected_options=manifest.get("deployment_options"))
+        backend_preferences.verify_preference_only_options(
+            before.get("deployment_options"), after.get("deployment_options"),
+        )
+        updated = text
+        for key in ("deployment_review", "deployment_options"):
+            if manifest.get(key) != after.get(key):
+                updated = render_root_field(updated, key, after[key])
+        expected = {**manifest, **after}
+        if json.loads(updated) != expected:
+            raise ValueError("Generated correction changed unrelated manifest content")
+        pending.append((path, text, updated))
+    # Check every input before any writes. This is generation from explicit
+    # reviewed policy, never a blanket JSON rewrite or guessed migration.
+    if any(path.read_text(encoding="utf-8") != text for path, text, _ in pending):
+        raise ValueError("Manifest changed during preference generation")
+    for path, text, updated in pending:
+        if text != updated:
+            path.write_text(updated, encoding="utf-8", newline="\n")
+    return len(pending)
+
+
+def preference_source_evidence(baseline):
+    """Hash pinned entrypoints/packaging inputs; never import application code."""
+    preferences = backend_preferences.load_policy(baseline["packages"].keys())
+    revision = preferences["source_revision"]
+    tracked = set(git("ls-tree", "-r", "--name-only", revision, "--", "apps").decode().splitlines())
+    evidence = {}
+    extras = {
+        "official-piphi-network-gps-integration": ["server.ts"],
+        "piphi-network-atmotube": ["atmotube/client.go", "atmotube/spec.go"],
+        "piphi-network-matter": ["src/main.ts"],
+        "piphi-ble-gateway-sidecar": ["src/piphi_ble_gateway_sidecar/scanner.py", "src/piphi_ble_gateway_sidecar/bluez.py"],
+        "piphi-matter-js-sidecar": ["src/index.ts"],
+        "piphi-zwave-js-sidecar": ["src/index.ts"],
+    }
+    for folder, record in sorted(baseline["packages"].items()):
+        base = PurePosixPath(record["manifest"]).parent
+        if base.name == "src":
+            base = base.parent
+        tokens = {
+            (base / name).as_posix() for name in (
+                "piphi-app.json", "README.md", "Dockerfile", "dockerfile", "pyproject.toml",
+                "package.json", "go.mod", "native-build.json", *extras.get(folder, []),
+            )
+        } & tracked
+        profile_path = (base / "native-build.json").as_posix()
+        if profile_path in tokens:
+            profile = json.loads(git("show", f"{revision}:{profile_path}"))
+            module = profile["entrypoint"].split(":")[0].replace(".", "/")
+            entrypoint = (base / profile["source_directory"] / f"{module}.py").as_posix()
+            if entrypoint not in tracked:
+                raise ValueError(f"Missing pinned source entrypoint: {entrypoint}")
+            tokens.add(entrypoint)
+        hashes = {}
+        for token in sorted(tokens):
+            data = git("show", f"{revision}:{token}").decode("utf-8").replace("\r\n", "\n")
+            if confined(token).read_text(encoding="utf-8") != data:
+                raise ValueError(f"Preference evidence changed; re-review source: {token}")
+            hashes[token] = sha(data.encode())
+        evidence[folder] = hashes
+    return evidence
+
+
+def verify_preserved(manifest, record, *, expected_options=None):
     original = dict(manifest)
     original.pop("deployment_review", None)
     if record["existing_options"] is None:
         original.pop("deployment_options", None)
+    elif expected_options is not None:
+        # Existing options remain protected except for a separately reviewed
+        # preference within the same platform/backend set (currently 433 MHz).
+        backend_preferences.verify_preference_only_options(record["existing_options"], expected_options)
+        if original.get("deployment_options") != expected_options:
+            raise ValueError("Unreviewed existing execution-option change")
+        original["deployment_options"] = record["existing_options"]
     if semantic_sha(original) != record["preserved_manifest_sha256"]:
         raise ValueError(f"Unreviewed non-deployment change: {record['manifest']}")
 
@@ -208,11 +320,15 @@ def check(policy, baseline):
     if current_folders != baseline["packages"].keys():
         raise ValueError("Catalog coverage changed; review new or removed packages")
     reviewed = reviewed_source_digests(policy, baseline)
+    preferences = backend_preferences.load_policy(baseline["packages"].keys())
     rows = []
     for folder, record in sorted(baseline["packages"].items()):
-        fields = proposed_fields(folder, record, policy)
+        fields = proposed_fields(folder, record, policy, preferences=preferences)
+        validate_deployment_review(fields["deployment_review"])
+        if "deployment_options" in fields:
+            validate_deployment_options(fields["deployment_options"])
         manifest = json.loads(confined(record["manifest"]).read_text(encoding="utf-8"))
-        verify_preserved(manifest, record)
+        verify_preserved(manifest, record, expected_options=fields.get("deployment_options"))
         for key in ("deployment_review", "deployment_options"):
             if manifest.get(key) != fields.get(key):
                 raise ValueError(f"Stale or missing {key}: {folder}")
@@ -227,6 +343,10 @@ def check(policy, baseline):
             "has_execution_options": "deployment_options" in fields,
             "existing_runtime_types": record["runtime_types"],
             "declared_services": record["services"],
+            "execution_preferences": {
+                p: value["preferred_backend"]
+                for p, value in fields.get("deployment_options", {}).get("platforms", {}).items()
+            },
         })
     return rows
 
@@ -276,6 +396,10 @@ def write_reports(policy, baseline, rows):
         "policy_sha256": sha(POLICY.read_text(encoding="utf-8").encode()),
         "baseline_sha256": sha(BASELINE.read_text(encoding="utf-8").encode()),
         "reviewed_source_updates": policy.get("reviewed_source_updates", {}),
+        "preference_policy_sha256": sha(backend_preferences.POLICY.read_bytes()),
+        "preference_source_revision": backend_preferences.load_policy()["source_revision"],
+        "preference_source_evidence": preference_source_evidence(baseline),
+        "upstream_research_sha256": sha((ROOT / "docs/backend-research.json").read_bytes()),
         "packages": rows,
     }
     (ROOT / "docs/deployment-review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -284,13 +408,38 @@ def write_reports(policy, baseline, rows):
         "**Source review, not Windows/device certification.** Candidate paths cannot execute.",
         "Existing platforms, runtimes, versions, artifacts and dependency edges are preserved.", "",
         f"Source baseline: `{policy['source_revision']}`. All {len(rows)} integration/service packages are covered.",
+        f"Per-OS preference review: `{report['preference_source_revision']}`; packaging and entrypoint SHA-256 inputs are in the JSON report.",
         "Widgets are outside this runtime review. See [rollout notes](deployment-catalog-review.md).", "",
-        "| Package | Recommendation | Metadata action | Prerequisites and assessment |",
-        "| --- | --- | --- | --- |",
+        "See [upstream research and limits](backend-research.md) and its [citation ledger](backend-research.json).",
+        "OS preferences below are evidence-informed architectural choices, not execution grants.",
+        "Every package has an architectural target, including unfinished implementations.",
+        "Implementation status and remaining work stay separate from execution eligibility.",
+        "Existing Linux OCI execution remains unchanged even where native hardware ownership is the architectural target.",
+        "Undeclared target backends remain advisory; no execution backend is synthesized.", "",
+        "| Package | Linux | Windows | macOS | Current execution gate | Architecture rationale |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
-        note = (row["notes"] + " Prerequisites: " + ", ".join(row["requirements"])).replace("|", "\\|")
-        lines.append(f"| {row['id']} | {row['recommendation']} | {row['activation']} | {note} |")
+        note = (row["preference_reason"] + " Prerequisites: " + ", ".join(row["requirements"])).replace("|", "\\|")
+        choices = " | ".join(row["platform_preferences"][p] or "unreviewed" for p in backend_preferences.PLATFORMS)
+        lines.append(f"| {row['id']} | {choices} | {row['activation']} | {note} |")
+    lines += ["", "## Architectural targets not yet declared for execution", "",
+              "These retain the existing operational preference; implementing the target requires a separate reviewed backend declaration.", ""]
+    for row in rows:
+        for platform, current in row["execution_preferences"].items():
+            desired = row["platform_preferences"][platform]
+            if desired != current:
+                lines.append(f"- **{row['folder']} / {platform}**: architectural `{desired}`, existing operational `{current}`.")
+    lines += ["", "## Cross-platform implementation plans", "",
+              "These plans recommend a direction; they do not enable a backend or remove quarantine.", ""]
+    for row in rows:
+        if not row.get("platform_plans"):
+            continue
+        lines += [f"### {row['id']}", ""]
+        for platform, plan in row["platform_plans"].items():
+            lines += [f"- **{platform} / {row['platform_preferences'][platform]}** — `{plan['implementation_status']}`: {plan['approach']}"]
+            lines.extend(f"  - {item}" for item in plan["remaining_work"])
+        lines.append("")
     if policy.get("reviewed_source_updates"):
         lines += ["", "## Reviewed source updates", ""]
         for path, update in policy["reviewed_source_updates"].items():
@@ -313,6 +462,8 @@ def main():
     actions.add_argument("--capture-baseline", action="store_true")
     actions.add_argument("--emit-patch", action="store_true")
     actions.add_argument("--report", action="store_true")
+    actions.add_argument("--refresh-preferences", action="store_true",
+                         help="Regenerate only explicit per-OS preferences; preserve eligibility and runtime paths")
     parser.add_argument("--batch", type=int, default=0)
     parser.add_argument("--batch-size", type=int, default=10)
     args = parser.parse_args()
@@ -323,6 +474,9 @@ def main():
         print(f"Captured {len(baseline['packages'])} pinned package records")
         return
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    if args.refresh_preferences:
+        print(f"Refreshed {refresh_preferences(policy, baseline)} package preferences")
+        return
     if args.emit_patch:
         print(emit_patch(policy, baseline, args.batch, args.batch_size), end="")
         return
