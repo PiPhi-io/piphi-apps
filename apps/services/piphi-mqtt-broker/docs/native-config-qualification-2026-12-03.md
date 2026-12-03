@@ -169,3 +169,15 @@ list, manifest, backend eligibility, container CLI, macOS behavior or real state
 format changes. Rollback is source-only while the candidate remains inert;
 there is no deployed data migration to undo. Hosted Windows and both Mac jobs
 still require fresh results before this revision can be called qualified.
+
+Run `47210972541` on `03b1589` passed both Mac jobs and the strict module-free
+Windows probe. Real Windows fixtures now reach recursive child inspection, but
+fail there with the public static ACL error (root inspection completed). This
+does not establish an owner-policy defect or permission-check success.
+
+A test-only diagnostic now classifies owner equality on the six known newly
+created fixture entries (root, config, data, secrets, identity and password).
+Only booleans are logged, not paths, account names, SIDs, ACLs or secrets.
+It does not modify ownership, change production policy or waive the failing
+inspection. The next hosted result will test the hypothesis that the runner's
+default child owner differs from its current user.

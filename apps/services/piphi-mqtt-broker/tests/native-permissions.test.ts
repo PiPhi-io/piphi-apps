@@ -11,6 +11,34 @@ import { inspectNativeState, windowsPermissionEnvironment } from "../src/native-
 
 const execute = promisify(execFile);
 
+async function diagnoseFixtureOwners(root: string): Promise<void> {
+  // Disposable-fixture diagnostics only: report booleans, never paths or SIDs.
+  const script = `
+$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$root = $env:PIPHI_FIXTURE_ROOT
+$relative = @('', 'config', 'data', 'secrets', 'config\\identity', 'secrets\\password')
+$values = @(foreach ($name in $relative) {
+  $p = if ($name) { [System.IO.Path]::Combine($root, $name) } else { $root }
+  $a = if ([System.IO.Directory]::Exists($p)) { [System.IO.Directory]::GetAccessControl($p) } else { [System.IO.File]::GetAccessControl($p) }
+  if ($a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq $sid.Value) { 'true' } else { 'false' }
+})
+[Console]::Out.WriteLine('[' + ($values -join ',') + ']')
+`;
+  const task = execute(join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
+    "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
+  ], {
+    shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 4096,
+    env: { ...windowsPermissionEnvironment(), PIPHI_FIXTURE_ROOT: root },
+  });
+  task.child.stdin?.end();
+  const { stdout } = await task;
+  const ownerMatches: unknown = JSON.parse(stdout.trim());
+  assert.ok(Array.isArray(ownerMatches) && ownerMatches.length === 6 && ownerMatches.every(value => typeof value === "boolean"));
+  console.log(JSON.stringify({ diagnostic: "disposable-fixture-current-user-owners", ownerMatches }));
+}
+
 async function setFixtureAcl(root: string, broadFile?: string): Promise<void> {
   // Changes only the disposable fixture created by this test, never real home,
   // project, account or system permissions. Production inspection is read-only.
@@ -63,6 +91,7 @@ async function fixture(): Promise<{ root: string; plan: NativeBrokerPlan; secret
       await mkdir(path, { mode: 0o700 });
     }
     await writeFile(secret, "synthetic-fixture-only\n", { mode: 0o600, flag: "wx" });
+    if (process.platform === "win32") await diagnoseFixtureOwners(root);
     return { root, plan, secret };
   } catch (error) {
     await rm(root, { recursive: true, force: true });
