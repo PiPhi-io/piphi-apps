@@ -78,7 +78,10 @@ class DeploymentOptionsTests(unittest.TestCase):
             self.assertNotIn("windows", manifest["runtime"])
             self.assertEqual(options["platforms"]["linux"]["backends"]["docker"]["status"], "supported")
             windows = options["platforms"]["windows"]
-            self.assertEqual(windows["preferred_backend"], "docker")
+            self.assertEqual(
+                windows["preferred_backend"],
+                "docker" if path == paths[0] else "native",
+            )
             for backend in windows["backends"].values():
                 self.assertEqual(backend["status"], "candidate")
                 self.assertIn("authenticated-rtl433-ingress", backend["requirements"])

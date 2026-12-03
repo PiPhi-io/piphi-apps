@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894",
+  "scope": "Per-OS architectural preferences for every package, including unfinished implementations. Plans and implementation gaps are advisory only; preserve eligibility, legacy runtime paths and dependencies.",
+  "decisions": {
+    "official-piphi-network-gps-integration": {"linux":"docker","windows":"native","macos":"native","reason":"Node serialport/NMEA host service should access the selected host serial device directly on desktops; native addon packaging remains deferred."},
+    "piphi-camera-stream": {"linux":"docker","windows":"native","macos":"native","reason":"The Python HTTP parent delegates media to a separate service; it does not need the companion media container's backend."},
+    "piphi-network-433mhz": {"linux":"docker","windows":"native","macos":"native","reason":"The Python packet parent consumes authenticated bridge packets; rtl_433/librtlsdr packaging belongs to the independent bridge."},
+    "piphi-network-airthings": {"linux":"docker","windows":"native","macos":"native","reason":"Python Consumer Cloud HTTP client has no container-only dependency; desktop native is the source preference, not a migration of the legacy proxy."},
+    "piphi-network-android-tv": {"linux":"docker","windows":"native","macos":"native","reason":"Python Remote v2 LAN client benefits from host routing; keep the currently required ADB companion and conditional-provisioning gap unchanged."},
+    "piphi-network-aqara": {"linux":"docker","windows":"native","macos":"native","reason":"Python cloud HTTP client and callback handling do not require a container; proxy migration, callback reachability and credential protection remain separate."},
+    "piphi-network-atmotube": {
+      "linux":"docker","windows":"native","macos":"native",
+      "reason":"Keep the Linux BlueZ container distribution; plan native Windows/macOS BLE clients rather than assuming VM access to host radios. Desktop backend and peripheral-identity work remains unfinished.",
+      "previous":{"linux":"docker","windows":null,"macos":null,"reason":"Current Go/TinyGo implementation is Linux BlueZ-specific; neither a desktop native preference nor Docker VM radio access is established by current source."},
+      "platform_plans":{
+        "linux":{"implementation_status":"source-present","approach":"Linux container with explicitly scoped BlueZ/D-Bus access to the selected adapter.","remaining_work":["Qualify adapter ownership and least-privilege D-Bus access.","Verify device identity, reconnect and freshness against approved hardware."]},
+        "windows":{"implementation_status":"not-implemented","approach":"Native host BLE client using a reviewed Windows backend, not a radio passed through a Linux VM.","remaining_work":["Audit or implement Windows BLE and native dependency packaging.","Replace Linux-only adapter/address assumptions with platform-neutral identity mapping.","Add scan/connect/disconnect fixtures before consented adapter tests."]},
+        "macos":{"implementation_status":"not-implemented","approach":"Native CoreBluetooth-backed client with peripheral UUID identities and explicit Bluetooth consent.","remaining_work":["Audit or implement the BLE backend for Intel and Apple Silicon.","Handle CoreBluetooth UUIDs rather than assuming Linux MAC addresses.","Test permission denial, reconnect and sleep/wake; qualify signed packaging separately."]}
+      }
+    },
+    "piphi-network-awair-element": {"linux":"docker","windows":"native","macos":"native","reason":"Restricted Python LAN worker favors host execution on desktops; the signed Windows pilot does not qualify a Mac build."},
+    "piphi-network-bacnet": {"linux":"docker","windows":"native","macos":"native","reason":"Python BACnet/IP interface and UDP traffic favor direct desktop networking over a Linux VM; explicit interface/CIDR qualification remains required."},
+    "piphi-network-bambu-lab": {"linux":"docker","windows":"native","macos":"native","reason":"Python MQTT/TLS printer client needs no container-only runtime; host networking does not waive Developer Mode consent or certificate verification."},
+    "piphi-network-bermuda-presence": {"linux":"docker","windows":"native","macos":"native","reason":"Python HTTPS gateway consumer is not a host BLE scanner; managed-versus-remote gateway ownership remains unresolved independently of its backend."},
+    "piphi-network-daikin-onecta": {"linux":"docker","windows":"native","macos":"native","reason":"Python OAuth/cloud HTTP parent has no container-only dependency; token scope, callbacks and write authority still require qualification."},
+    "piphi-network-dyson": {
+      "linux":"docker","windows":"native","macos":"native",
+      "reason":"Planned architecture: share a network-provider client between the existing Linux container and native desktop workers. Implement the actual verified transport before enabling any backend.",
+      "previous":{"linux":null,"windows":null,"macos":null,"reason":"Verified provider transport is missing; no production backend preference is justified for this scaffold."},
+      "platform_plans":{
+        "linux":{"implementation_status":"not-implemented","approach":"Containerized network client with private credentials/state and no host-device passthrough.","remaining_work":["Implement verified provider transport and device identity.","Add authentication, session recovery and read-only protocol fixtures.","Qualify lifecycle and explicit command authority before removing the implementation block."]},
+        "windows":{"implementation_status":"not-implemented","approach":"Native worker reusing the shared network transport, not a separate Windows provider.","remaining_work":["Implement the shared provider transport and protected credential persistence.","Package dependencies and qualify TLS, lifecycle and recovery.","Keep device writes separately gated."]},
+        "macos":{"implementation_status":"not-implemented","approach":"Native worker reusing the shared network transport on both Mac architectures.","remaining_work":["Implement provider transport and protected per-user state.","Build for Intel/Apple Silicon and test TLS, lifecycle and sleep/wake.","Qualify Developer ID/Gatekeeper admission and explicit control authority."]}
+      }
+    },
+    "piphi-network-huawei-solar": {"linux":"docker","windows":"native","macos":"native","reason":"Read-only Python Modbus TCP client is a network parent, not a USB driver; direct desktop execution avoids unnecessary VM routing."},
+    "piphi-network-i2c": {
+      "linux":"native","windows":"native","macos":"native",
+      "reason":"Planned architecture: least-privilege native adapter ownership using an exact Linux I2C node or a reviewed desktop USB-to-I2C bridge. Existing mock-only physical-execution blocks remain intact.",
+      "previous":{"linux":null,"windows":null,"macos":null,"reason":"Physical I2C backends are disabled; mock protocol fixtures must not acquire a production backend preference."},
+      "platform_plans":{
+        "linux":{"implementation_status":"not-implemented","approach":"Native owner of one selected I2C node with governed permissions; Core must not require root.","remaining_work":["Implement exact-node selection, permission preflight and exclusive ownership.","Implement bounded model-specific reads without generic register writes.","Add bus/permission fixtures before approved physical tests."]},
+        "windows":{"implementation_status":"not-implemented","approach":"Native selected USB-to-I2C bridge backend, such as a separately reviewed MCP2221A/FT232H path; no assumed motherboard bus.","remaining_work":["Implement an explicit bridge protocol and supported driver stack.","Enforce opaque device identity, exclusive leases and bounded sensor operations.","Qualify selected models, driver permissions and disconnect recovery."]},
+        "macos":{"implementation_status":"not-implemented","approach":"Native selected USB-to-I2C bridge; do not assume access to a Mac internal I2C bus.","remaining_work":["Implement bridge selection and permission/ownership preflight.","Package required host libraries for Intel and Apple Silicon.","Qualify USB access, reconnect and signed-worker admission with selected hardware."]}
+      }
+    },
+    "piphi-network-ipp": {"linux":"docker","windows":"native","macos":"native","reason":"Python IPP/IPPS and mDNS client favors host desktop networking; Python 3.14 and TLS/printer identity requirements remain unchanged."},
+    "piphi-network-kaiterra-api": {"linux":"docker","windows":"native","macos":"native","reason":"Python configured cloud HTTP polling needs no container-only runtime; scoped key storage and freshness remain prerequisites."},
+    "piphi-network-knx": {"linux":"docker","windows":"native","macos":"native","reason":"Python xknx/IP tunnels and multicast favor host desktop networking; tunnel/interface/key ownership and bounded writes remain independent."},
+    "piphi-network-matter": {"linux":"docker","windows":"native","macos":"native","reason":"Node HTTP parent uses an external controller and has no controller native-addon stack; parent packaging is deferred and does not choose the fabric service backend."},
+    "piphi-network-met-no": {"linux":"docker","windows":"native","macos":"native","reason":"Small Python forecast HTTP client with timezone resources needs no desktop VM; identifying User-Agent, cache policy and location privacy remain required."},
+    "piphi-network-midea-ac-lan": {"linux":"docker","windows":"native","macos":"native","reason":"Python msmart-ng LAN transport favors host networking; native packaging does not grant climate write authority."},
+    "piphi-network-mikrotik-router": {"linux":"docker","windows":"native","macos":"native","reason":"Python RouterOS HTTP client needs no container-only service; host execution keeps selected-destination and scoped authentication checks intact."},
+    "piphi-network-modbus": {"linux":"docker","windows":"native","macos":"native","reason":"Python network parent can run on the desktop host independently of serial execution; retain the tested required idle RTU service and conditional-provisioning gap."},
+    "piphi-network-nut": {"linux":"docker","windows":"native","macos":"native","reason":"Python network upsd client is not a USB UPS driver or shutdown daemon; host execution needs no Linux VM."},
+    "piphi-network-octopus-energy": {"linux":"docker","windows":"native","macos":"native","reason":"Python tariff HTTP client and persistence need no container-only runtime; provider cache/rate and normalization policies remain required."},
+    "piphi-network-openepaperlink": {"linux":"docker","windows":"native","macos":"native","reason":"Python access-point HTTP client needs no desktop container; private tag identifiers and selected-host restrictions remain unchanged."},
+    "piphi-network-passive-ble-monitor": {"linux":"docker","windows":"native","macos":"native","reason":"Python authenticated BTHome gateway consumer is separate from its required scanner service; parent preference must not inherit BLE backend constraints."},
+    "piphi-network-pfsense": {"linux":"docker","windows":"native","macos":"native","reason":"Python firewall HTTP monitoring client has no container-only dependency; explicit control policy and least-privilege credentials remain required."},
+    "piphi-network-plex": {"linux":"docker","windows":"native","macos":"native","reason":"Python HTTP/XML media provider is not a codec stack; widget artifacts and Core media delegation remain separate."},
+    "piphi-network-reolink": {"linux":"docker","windows":"native","macos":"native","reason":"Python reolink-aio monitoring client favors selected-host execution; it does not package media playback or a recording engine."},
+    "piphi-network-sense": {"linux":"docker","windows":"native","macos":"native","reason":"Python unofficial cloud/MFA client has no container-only runtime; account consent and protected session recovery are still unqualified."},
+    "piphi-network-shelly": {"linux":"docker","windows":"native","macos":"native","reason":"Python aioshelly/mDNS/WebSocket transport favors host desktop networking; discovery and opt-in relay writes remain separate checks."},
+    "piphi-network-solaredge": {"linux":"docker","windows":"native","macos":"native","reason":"Python Site Access OAuth HTTP client needs no container-only runtime; callback validation and token persistence remain required."},
+    "piphi-network-sonoff-lan": {"linux":"docker","windows":"native","macos":"native","reason":"Bounded Python DIY Mode LAN client favors host networking; this does not broaden model coverage or permit relay control."},
+    "piphi-network-spi": {
+      "linux":"native","windows":"native","macos":"native",
+      "reason":"Planned architecture: native exact-target SPI ownership using a selected Linux spidev node or reviewed desktop USB-to-SPI bridge. Do not re-enable implicit Blinka/default-board paths.",
+      "previous":{"linux":null,"windows":null,"macos":null,"reason":"Physical SPI execution remains disabled; mock-only fixtures are not a deployable production integration."},
+      "platform_plans":{
+        "linux":{"implementation_status":"not-implemented","approach":"Native exact spidev/chip-select owner with explicit mode/clock limits and governed permissions.","remaining_work":["Implement exact bus/chip-select identity and permission preflight.","Replace default-board selection with bounded sensor transactions and exclusive leases.","Add bus/permission fixtures before selected-hardware qualification."]},
+        "windows":{"implementation_status":"not-implemented","approach":"Native selected USB-to-SPI bridge with explicit chip-select and bounded sensor transactions, not a generic raw bus API.","remaining_work":["Implement and package a reviewed bridge driver/backend.","Enforce identity, ownership, mode and clock bounds.","Qualify selected sensors, driver permissions and disconnect recovery."]},
+        "macos":{"implementation_status":"not-implemented","approach":"Native USB-to-SPI bridge on Intel/Apple Silicon; no assumed exposed internal SPI bus.","remaining_work":["Implement explicit bridge selection and safe sensor transactions.","Package host libraries per architecture and qualify USB access.","Test reconnect, sleep/wake and signed lifecycle without arbitrary SPI writes."]}
+      }
+    },
+    "piphi-network-steam": {"linux":"docker","windows":"native","macos":"native","reason":"Python Web API presence client does not execute games and needs no container-only service; legacy proxy and widget migration are separate."},
+    "piphi-network-tapo-cameras": {"linux":"docker","windows":"native","macos":"native","reason":"Python Kasa camera monitoring client favors direct host LAN access; streaming and playback are not included."},
+    "piphi-network-tesla-ev": {"linux":"docker","windows":"native","macos":"native","reason":"Python cached Fleet HTTP client needs no desktop VM; wake budgets, missing signed commands and legacy proxy migration remain unchanged."},
+    "piphi-network-thinqconnect": {"linux":"docker","windows":"native","macos":"native","reason":"Python ThinQ cloud SDK has no container-only runtime; simulator/live-account truth and existing legacy proxy restrictions remain intact."},
+    "piphi-network-tp-link": {"linux":"docker","windows":"native","macos":"native","reason":"Python Kasa discovery/polling favors host desktop networking; legacy proxy migration and device-specific write qualification remain separate."},
+    "piphi-network-tuya": {"linux":"docker","windows":"native","macos":"native","reason":"Python TinyTuya local protocol favors host networking; preserve SDK bounds, gated writes and uncertified-model status."},
+    "piphi-network-washdata": {"linux":"docker","windows":"native","macos":"native","reason":"Python Core-authorized telemetry consumer is not a direct appliance driver and needs no container-only runtime."},
+    "piphi-network-waste-collection": {"linux":"docker","windows":"native","macos":"native","reason":"Restricted Python manual-calendar worker with timezone data needs no desktop VM or physical device; onboarding/history and signed admission remain separate."},
+    "piphi-network-weatherxm": {"linux":"docker","windows":"native","macos":"native","reason":"Experimental Python cloud HTTP client has no container-only dependency; native preference does not confer official provider support."},
+    "piphi-network-wled": {"linux":"docker","windows":"native","macos":"native","reason":"Python WLED HTTP/WebSocket and discovery favor direct desktop networking; lighting writes stay separately gated."},
+    "piphi-network-zigbee": {"linux":"docker","windows":"native","macos":"native","reason":"Python MQTT/HTTP parent does not own the coordinator or upstream Zigbee2MQTT process; companions and legacy proxy migration remain independent."},
+    "piphi-network-zwave": {"linux":"docker","windows":"native","macos":"native","reason":"Python HTTP parent does not own the serial controller; native desktop preference does not choose or qualify its required controller service."},
+    "piphi-android-adb-sidecar": {"linux":"docker","windows":"native","macos":"native","reason":"Python network-ADB wrapper should use explicitly pinned host Platform Tools on desktops; binary packaging, authorization and private ADB state remain prerequisites."},
+    "piphi-ble-gateway-sidecar": {"linux":"docker","windows":"native","macos":"native","reason":"Bleak host scanning favors direct desktop BLE access rather than assumed VM radio forwarding; generic non-Linux/Windows Bleak selection is not macOS entitlement, passive-scan or adapter qualification."},
+    "piphi-matter-js-sidecar": {"linux":"docker","windows":"docker","macos":"docker","reason":"Preserve the packaged Node Matter controller, D-Bus/noble dependencies and durable fabric; desktop IPv6/multicast and commissioning paths need separate evidence."},
+    "piphi-modbus-rtu-sidecar": {"linux":"docker","windows":"native","macos":"native","reason":"Python pyserial controller should lease the selected desktop serial device directly rather than assume VM USB forwarding; profiles and bounded write authority remain required."},
+    "piphi-mqtt-broker": {"linux":"docker","windows":"docker","macos":"docker","reason":"Mosquitto/OpenSSL/TLS/ACL packaging is the runtime, not its Node config generator; preserve the container distribution and durable state contract."},
+    "piphi-network-llm-vision": {
+      "linux":"docker","windows":"docker","macos":"docker",
+      "reason":"Planned architecture: a portable containerized media/provider broker with a CPU or explicitly configured remote-provider baseline. Optional host GPU/model engines remain separate services; quarantine stays until the consent, provider, queue and retention pipeline exists.",
+      "previous":{"linux":null,"windows":null,"macos":null,"reason":"Provider/media-consent/pipeline/retention implementation is missing and the package is quarantined; no backend preference may imply installability."},
+      "platform_plans":{
+        "linux":{"implementation_status":"not-implemented","approach":"Containerized bounded analysis broker with private state and explicit provider endpoints; optional model engines are independently owned.","remaining_work":["Implement authenticated media ingestion, consent and provider credential isolation.","Implement bounded queues, cancellation, backpressure, results and retention deletion.","Qualify CPU/remote-provider operation first; GPU engines need independent device/driver contracts."]},
+        "windows":{"implementation_status":"not-implemented","approach":"Linux container broker under an approved engine; any native model engine uses an explicit authenticated endpoint.","remaining_work":["Implement the shared consent/provider/queue/retention pipeline.","Qualify host-container routing, private storage and secret delivery.","Do not assume CUDA/DirectML availability or silently fall back to a remote provider."]},
+        "macos":{"implementation_status":"not-implemented","approach":"Architecture-matched container broker using CPU/explicit remote-provider operation; a Metal-native model engine would be a separate host service.","remaining_work":["Implement the shared consent/provider/queue/retention pipeline.","Build/test Intel/Apple Silicon images and authenticated host-container bindings.","Do not assume Docker exposes Metal; qualify any native engine's consent and lifecycle separately."]}
+      }
+    },
+    "piphi-network-zigbee2mqtt": {"linux":"docker","windows":"docker","macos":"docker","reason":"The wrapper does not bundle upstream Zigbee2MQTT or its coordinator/MQTT runtime; prefer the existing full container stack while flagging legacy proxy migration."},
+    "piphi-rtl433-bridge": {"linux":"docker","windows":"docker","macos":"docker","reason":"Preserve rtl_433/librtlsdr decoder packaging; selected SDR forwarding, exclusive ownership and authenticated packet routing are separate desktop prerequisites."},
+    "piphi-webrtc-sidecar": {"linux":"docker","windows":"docker","macos":"docker","reason":"Preserve packaged go2rtc/FFmpeg codecs and media dependencies; desktop UDP routes, licensing and authenticated sessions require independent qualification."},
+    "piphi-wyze-camera-service": {"linux":"docker","windows":"docker","macos":"docker","reason":"The Python wrapper depends on the upstream docker-wyze-bridge/media stack, not a standalone native worker; account consent, tokens and licenses stay required."},
+    "piphi-zwave-js-sidecar": {"linux":"docker","windows":"native","macos":"native","reason":"Node Z-Wave JS should own the selected desktop serial controller directly; native-addon bundling, durable keys/NVM and hardware qualification remain deferred."}
+  }
+}
