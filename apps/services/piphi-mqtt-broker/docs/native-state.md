@@ -3,6 +3,21 @@
 This source-only API is not a launcher, installer, state-root provisioner,
 credential transaction or enabled backend. Container behavior is unchanged.
 
+## Hosted result
+
+Source **`c5fe56696cd0ff1675ad883eef292412d94ca86e`** passed
+[run 47219658134](https://github.com/PiPhi-io/piphi-apps/actions/runs/47219658134):
+Windows x64, macOS ARM64 and macOS Intel each built and passed **20 tests,
+zero failures and zero skips** (16 configuration/privacy plus four foundation
+tests). These include real disposable state, process contention/crash remnants,
+private writes and normal-cadence old-or-new replacement observations.
+
+Full logs are retained as `state-ci-144658243068.log` (ARM Mac),
+`state-ci-144658243561.log` (Windows) and `state-ci-144658243764.log` (Intel Mac)
+beside the local candidate logs. This establishes the bounded source milestone,
+not broker-runtime or power-loss qualification. Local failures recorded below
+remain historical evidence; they were not relabeled successful.
+
 ## Scope
 
 `withNativeState(plan, action)` checks the already provisioned instance, creates
@@ -74,7 +89,7 @@ modules; the prior missing-module test failed as expected.
 An initial combined verification command hit its overall 120-second wrapper
 limit. This was not a helper deadline or a passing result. The next run allows
 more time for the suite without increasing the 10-second production child
-deadline. Hosted Windows/macOS qualification remains pending for this new slice.
+deadline. Hosted Windows/macOS qualification was still pending at that stage.
 
 No blanket soak, exhaustive failure-injection framework, real broker, device,
 service, trust change or publication is part of these checks. Unsimulated
@@ -98,6 +113,6 @@ changed-marker checks. Direct pinned-Node TypeScript compilation passes;
 These are local source results, not a claimed all-target/full-suite green.
 
 The three-target CI matrix runs the existing 16 preflight tests plus four
-foundation tests. Hosted results remain the next check. The current conservative
+foundation tests; its passing result is recorded above. The current conservative
 full-tree inspections are relatively slow on local Windows; no native startup
 latency or power-loss durability claim is made.
