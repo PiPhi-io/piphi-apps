@@ -1,0 +1,38 @@
+name: MQTT native configuration
+
+on:
+  pull_request:
+    paths:
+      - apps/services/piphi-mqtt-broker/**
+      - .github/workflows/mqtt-native-config.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/services/piphi-mqtt-broker/**
+      - .github/workflows/mqtt-native-config.yml
+
+permissions:
+  contents: read
+
+jobs:
+  host-configuration:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/services/piphi-mqtt-broker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Test candidate config and disposable host permission fixtures only
+        run: node --test dist/tests/native-config.test.js dist/tests/native-permissions.test.js

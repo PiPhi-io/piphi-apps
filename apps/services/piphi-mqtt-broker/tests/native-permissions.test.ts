@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+import { loadNativeBrokerConfig, type NativeBrokerPlan } from "../src/native-config.js";
+import { inspectNativeState } from "../src/native-permissions.js";
+
+const execute = promisify(execFile);
+
+async function setFixtureAcl(root: string, broadFile?: string): Promise<void> {
+  // Changes only the disposable fixture created by this test, never real home,
+  // project, account or system permissions. Production inspection is read-only.
+  const script = `
+$ErrorActionPreference = 'Stop'
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+if (!$env:PIPHI_FIXTURE_FILE) {
+  $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+  $acl.SetOwner($sid)
+  $acl.SetAccessRuleProtection($true, $false)
+  $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+    $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+  $acl.AddAccessRule($rule)
+  Set-Acl -LiteralPath $env:PIPHI_FIXTURE_ROOT -AclObject $acl
+}
+if ($env:PIPHI_FIXTURE_FILE) {
+  $fileAcl = Get-Acl -LiteralPath $env:PIPHI_FIXTURE_FILE
+  $everyone = [System.Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+  $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($everyone, 'Read', 'Allow'))
+  Set-Acl -LiteralPath $env:PIPHI_FIXTURE_FILE -AclObject $fileAcl
+}
+`;
+  await execute(join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
+    "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
+  ], {
+    shell: false, windowsHide: true, timeout: 10_000,
+    env: { SystemRoot: process.env.SystemRoot!, PIPHI_FIXTURE_ROOT: root, PIPHI_FIXTURE_FILE: broadFile ?? "" },
+  });
+}
+
+async function fixture(): Promise<{ root: string; plan: NativeBrokerPlan; secret: string }> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "piphi-mqtt-native-")));
+  try {
+    await chmod(root, 0o700);
+    const secret = join(root, "secrets", "password");
+    const plan = loadNativeBrokerConfig({ platform: process.platform as "win32" | "darwin", stateRoot: root }, {
+      MQTT_USERNAME: "fixture", MQTT_PASSWORD_SECRET_FILE: secret, MQTT_ALLOW_PLAINTEXT: "true",
+    });
+    if (process.platform === "win32") await setFixtureAcl(root);
+    for (const path of [plan.configDir, plan.dataDir, plan.secretsDir, join(plan.configDir, "identity")]) {
+      await mkdir(path, { mode: 0o700 });
+    }
+    await writeFile(secret, "synthetic-fixture-only\n", { mode: 0o600, flag: "wx" });
+    return { root, plan, secret };
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("actual host permission inspection accepts only private preprovisioned state", async () => {
+  if (process.platform !== "win32" && process.platform !== "darwin") {
+    const plan = loadNativeBrokerConfig({ platform: "darwin", stateRoot: "/not-a-real-fixture" }, {
+      MQTT_AUTH_POLICY_FILE: "/not-a-real-fixture/secrets/policy", MQTT_ALLOW_PLAINTEXT: "true",
+    });
+    await assert.rejects(inspectNativeState(plan), /actual target OS/);
+    return;
+  }
+  const { root, plan, secret } = await fixture();
+  try {
+    const before = await readFile(secret);
+    assert.equal((await inspectNativeState(plan)).checkedEntries, 6);
+    assert.deepEqual(await readFile(secret), before);
+    if (process.platform === "darwin") {
+      await execute("/bin/chmod", ["+a", "everyone allow read", secret], { shell: false });
+      await assert.rejects(inspectNativeState(plan), /macOS ACL inspection failed/);
+      await execute("/bin/chmod", ["-N", secret], { shell: false });
+    }
+    if (process.platform === "win32") await setFixtureAcl(root, secret);
+    else await chmod(secret, 0o640);
+    await assert.rejects(inspectNativeState(plan), /not private|ACL inspection failed/);
+    // Inspection never repairs permissions or rewrites the secret.
+    assert.deepEqual(await readFile(secret), before);
+    await assert.rejects(inspectNativeState(plan), /not private|ACL inspection failed/);
+    await rm(secret);
+    await assert.rejects(inspectNativeState(plan), error => error instanceof Error
+      && error.message === "Native state filesystem inspection failed"
+      && !error.message.includes(secret));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("actual host inspection rejects state aliases without following them", async () => {
+  if (process.platform !== "win32" && process.platform !== "darwin") return;
+  const { root, plan, secret } = await fixture();
+  const outside = await realpath(await mkdtemp(join(tmpdir(), "piphi-mqtt-outside-")));
+  try {
+    await link(secret, join(plan.secretsDir, "alias"));
+    await assert.rejects(inspectNativeState(plan), /alias or special file/);
+    await rm(join(plan.secretsDir, "alias"));
+    await symlink(outside, join(plan.dataDir, "escape"), process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(inspectNativeState(plan), /alias or special file|ACL inspection failed/);
+    // Outside directories are never enumerated or changed.
+    assert.deepEqual(await readFile(secret, "utf8"), "synthetic-fixture-only\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});

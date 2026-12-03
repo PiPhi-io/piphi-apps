@@ -21,7 +21,7 @@ MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
 MAX_FILES = 20_000
 TARGETS = {("windows", "x64"), ("windows", "arm64"), ("macos", "x64"), ("macos", "arm64")}
-APP_MODULES = ("cli", "config", "identity", "mosquitto", "healthcheck", "diagnostics")
+APP_MODULES = ("cli", "config", "identity", "mosquitto", "healthcheck", "diagnostics", "native-config", "native-permissions")
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 

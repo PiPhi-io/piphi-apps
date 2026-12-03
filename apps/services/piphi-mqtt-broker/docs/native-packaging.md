@@ -1,8 +1,9 @@
-# Native packaging: first implementation slice
+# Native packaging and configuration candidates
 
 Catalog recommendations merged in Apps PR #183 as
 `67534db9c9a538d62405313b4a2dfd124a9f24e0`. This follow-up starts an
-**inert candidate bundle assembler**, not a native installer or runnable worker.
+**inert candidate bundle assembler**, followed by pure native configuration
+planning and read-only private-state inspection—not an installer or runnable worker.
 Existing Linux containers and all manifest eligibility remain unchanged.
 
 ## Implemented
@@ -40,6 +41,56 @@ The tool packages only inventory entries, not arbitrary staging contents.
 Use a private staging/output parent controlled by the builder; it is not a
 sandbox for concurrent attacker-controlled filesystem mutation. The ZIP's
 permission metadata does not establish Windows ACLs or runtime state privacy.
+
+## Native configuration and private-state preflight
+
+`src/native-config.ts` exports a separate planner; the existing container
+`loadBrokerConfig`, CLI, renderer and shell entrypoint are unchanged.
+
+- The host owner supplies an absolute, per-instance root. Outputs are fixed
+  descendants: `config`, `config/identity`, `data` and `secrets`; environment
+  overrides cannot relocate them.
+- Bind to `127.0.0.1` by default. `::1` is permitted; any other literal IP needs
+  a separate host-policy flag. Hostnames are rejected rather than resolved.
+- Credentials come from confined secret files or an auth-policy file, never
+  `MQTT_PASSWORD` on the native path. Anonymous access remains forbidden;
+  plaintext is still explicitly opt-in; TLS/mTLS and resource rules reuse the
+  existing validator.
+- Reject path traversal, prefix lookalikes, configuration-line injection,
+  Windows UNC/device paths, alternate streams, reserved device names and
+  normalization aliases. Spaces within path components are preserved, not
+  shell-quoted into configuration values. Mosquitto 2.0.22's
+  [`conf__parse_string`](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.0.22/src/conf.c)
+  consumes string values as the rest of the directive line.
+
+`src/native-permissions.ts` inspects **already provisioned** state, without
+changing permissions or reading secret contents:
+
+- Require the actual target OS. Reject symlinks/junctions, canonicalization
+  escapes, special files and hardlinked files. Traverse at most 4096 entries
+  and 32 descendant levels, checking all state rather than just selected secrets.
+- Windows: read SID-based .NET ACLs via the OS PowerShell utility, with a fixed
+  script and the path supplied as data. Require the current per-user identity
+  as owner, a protected root and full control for that identity. Allow ACEs may
+  name only that owner, LocalSystem or Administrators. This is not a service
+  account/machine-wide implementation. Inspection failures block preflight.
+- macOS: require the unprivileged current UID, directories exactly `0700`,
+  files exactly `0600`, and **no extended ACLs**, inspected with `/bin/ls -lde`.
+  POSIX mode bits alone must not be mistaken for complete macOS privacy.
+- Utility calls have a 10-second timeout and bounded output. Error messages
+  do not expose raw ACLs, subprocess errors, secret contents or secret names.
+
+This is a read-only snapshot, **not race-free startup admission**. There is
+no native writer, launcher, identity rotation, process lease or permission
+provisioner yet. A future launcher must repeat checks while holding exclusive
+ownership. Do not call the Linux CLI/identity transaction helpers with native
+paths. Candidate permissions may only be provisioned by a separately authorized
+host owner; the inspector never silently repairs them.
+
+Tests provision and modify ACLs **only on newly created disposable fixture
+directories**. They do not change project, account, real-home or system ACLs.
+The dedicated `MQTT native configuration` CI matrix checks Windows, macOS Apple
+Silicon and macOS Intel; green source tests do not qualify a broker binary.
 
 ## Input contract
 
@@ -89,11 +140,11 @@ Chief as an executable artifact.
    obtain/build pinned Mosquitto with trusted source hashes, inspect complete
    native dependency closure and licensing, and record actual architecture
    availability. Do not run a vendor installer or replace host OpenSSL.
-2. **Native configuration:** replace `/mosquitto` and `/run/secrets` assumptions
-   with confined per-instance host roots; reject traversal/symlink escapes and
-   configuration-line injection. Default to loopback unless explicit binding
-   policy permits LAN exposure. Keep anonymous access forbidden and plaintext
-   opt-in. Container configuration behavior must stay unchanged.
+2. **Native configuration integration:** planning and read-only permission
+   inspection are implemented separately above. Wire them into a future
+   governed launcher with exclusive ownership and atomic private writes; do not
+   bypass preflight or reuse the Linux CLI transaction model. Container behavior
+   must remain unchanged.
 3. **Identity and TLS:** port candidate/commit/rollback identity handling without
    shell helpers or Unix symlink assumptions. Keep password hashing out of
    command arguments/logs, preserve principal ACLs, and provision Windows DACLs
