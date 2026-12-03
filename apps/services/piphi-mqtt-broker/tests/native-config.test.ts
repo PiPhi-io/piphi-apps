@@ -149,7 +149,7 @@ test("Windows utility receives OS startup context, never broker secrets or calle
   assert.equal(environment.TEMP, "C:\\Users\\Owner\\Temp");
   assert.equal(environment.PATH, "C:\\Windows\\System32");
   assert.equal(environment.PSModulePath,
-    "C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules");
+    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules;C:\\Program Files\\PowerShell\\7\\Modules");
   assert.equal(environment.MQTT_PASSWORD, undefined);
   assert.equal(environment.NODE_OPTIONS, undefined);
   assert.ok(!Object.values(environment).some(value => value?.includes("untrusted")));

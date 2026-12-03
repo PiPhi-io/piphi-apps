@@ -15,6 +15,7 @@ const execute = promisify(execFile);
 const windows = process.env.SystemRoot!;
 const utility = join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const script = `
+$ErrorActionPreference = 'Stop'
 Write-Output 'probe:entered'
 [Console]::In.ReadToEnd() | Out-Null
 Write-Output 'probe:stdin-closed'
@@ -22,6 +23,9 @@ Write-Output 'probe:stdin-closed'
 Write-Output 'probe:identity'
 Get-Acl -LiteralPath $env:PIPHI_PROBE_DIRECTORY | Out-Null
 Write-Output 'probe:acl'
+# Resolve fixture-only Set-Acl too; Get-Acl alone did not expose its load error.
+Get-Command Set-Acl -ErrorAction Stop | Out-Null
+Write-Output 'probe:fixture-command'
 `;
 const contexts: { name: string; env: NodeJS.ProcessEnv }[] = [
   { name: "inherited-control", env: { ...process.env } },
@@ -74,9 +78,9 @@ async function probe(name: string, environment: NodeJS.ProcessEnv): Promise<bool
   }
   console.log(JSON.stringify({
     context: name, status, elapsedMs: Math.round(performance.now() - start),
-    phases: stdout.match(/probe:(entered|stdin-closed|identity|acl)/g) ?? [],
+    phases: stdout.match(/probe:(entered|stdin-closed|identity|acl|fixture-command)/g) ?? [],
   }));
-  return status === "exited" && stdout.includes("probe:acl");
+  return status === "exited" && stdout.includes("probe:fixture-command");
 }
 
 const outcomes = [];

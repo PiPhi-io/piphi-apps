@@ -68,8 +68,8 @@ export function windowsPermissionEnvironment(source: NodeJS.ProcessEnv = process
     // inherit PSModulePath: it can contain user-writable or caller-added code.
     // Keep the Windows PowerShell built-ins for Get-Acl/ConvertTo-Json.
     PSModulePath: [
-      win32.join(win32.parse(windows).root, "Program Files", "PowerShell", "7", "Modules"),
       win32.join(windows, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+      win32.join(win32.parse(windows).root, "Program Files", "PowerShell", "7", "Modules"),
     ].join(";"),
   };
   // PowerShell/.NET needs the OS user profile/temp context on hosted Windows
