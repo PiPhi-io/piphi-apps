@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { loadNativeBrokerConfig, type NativeBrokerPlan } from "../src/native-config.js";
-import { inspectNativeState } from "../src/native-permissions.js";
+import { inspectNativeState, windowsPermissionEnvironment } from "../src/native-permissions.js";
 
 const execute = promisify(execFile);
 
@@ -43,7 +43,7 @@ if ($env:PIPHI_FIXTURE_FILE) {
     "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
   ], {
     shell: false, windowsHide: true, timeout: 10_000,
-    env: { SystemRoot: process.env.SystemRoot!, PIPHI_FIXTURE_ROOT: root, PIPHI_FIXTURE_FILE: broadFile ?? "" },
+    env: { ...windowsPermissionEnvironment(), PIPHI_FIXTURE_ROOT: root, PIPHI_FIXTURE_FILE: broadFile ?? "" },
   });
   provisioning.child.stdin?.end();
   await provisioning;

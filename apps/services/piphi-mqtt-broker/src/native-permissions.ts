@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 
 import { nativePathWithin, type NativeBrokerPlan } from "./native-config.js";
@@ -63,8 +63,14 @@ export function windowsPermissionEnvironment(source: NodeJS.ProcessEnv = process
   if (!windows || !/^[A-Za-z]:\\Windows$/i.test(windows)) throw new Error("Windows system utility location unavailable");
   const result: NodeJS.ProcessEnv = {
     SystemRoot: windows, WINDIR: windows,
-    PATH: join(windows, "System32"),
-    PSModulePath: join(windows, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+    PATH: win32.join(windows, "System32"),
+    // Hosted PowerShell startup needs the PowerShell 7 system entry. Do not
+    // inherit PSModulePath: it can contain user-writable or caller-added code.
+    // Keep the Windows PowerShell built-ins for Get-Acl/ConvertTo-Json.
+    PSModulePath: [
+      win32.join(win32.parse(windows).root, "Program Files", "PowerShell", "7", "Modules"),
+      win32.join(windows, "System32", "WindowsPowerShell", "v1.0", "Modules"),
+    ].join(";"),
   };
   // PowerShell/.NET needs the OS user profile/temp context on hosted Windows
   // too. Do not forward the broker environment, caller PATH, or user modules.
@@ -89,7 +95,7 @@ async function windowsAcl(path: string, isRoot: boolean): Promise<void> {
       Buffer.from(aclScript, "utf16le").toString("base64"),
     ], {
       shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024,
-      env: { SystemRoot: windows, WINDIR: windows, PIPHI_MQTT_PREFLIGHT_PATH: path },
+      env: { ...windowsPermissionEnvironment(), PIPHI_MQTT_PREFLIGHT_PATH: path },
     });
     // No input protocol: explicitly deliver EOF. A redirected PowerShell host
     // can otherwise wait on its open stdin pipe, particularly on CI runners.

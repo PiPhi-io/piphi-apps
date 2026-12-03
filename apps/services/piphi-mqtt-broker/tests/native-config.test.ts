@@ -147,10 +147,9 @@ test("Windows utility receives OS startup context, never broker secrets or calle
   });
   assert.equal(environment.USERPROFILE, "C:\\Users\\Owner");
   assert.equal(environment.TEMP, "C:\\Users\\Owner\\Temp");
-  // The path module uses the real test host's separators; the executed helper
-  // is Windows-only, while this allowlist test also runs on Linux/macOS.
-  assert.ok(environment.PATH!.endsWith("System32"));
-  assert.ok(environment.PSModulePath!.endsWith("Modules"));
+  assert.equal(environment.PATH, "C:\\Windows\\System32");
+  assert.equal(environment.PSModulePath,
+    "C:\\Program Files\\PowerShell\\7\\Modules;C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules");
   assert.equal(environment.MQTT_PASSWORD, undefined);
   assert.equal(environment.NODE_OPTIONS, undefined);
   assert.ok(!Object.values(environment).some(value => value?.includes("untrusted")));

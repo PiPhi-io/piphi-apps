@@ -23,7 +23,7 @@ version, existing container source or runtime dependency changes.
   records) and preservation checks for all 58 reviewed manifests pass.
 - Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-07/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-09-green/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
@@ -106,3 +106,19 @@ directories and tests approved entries together and individually. Unrecognized
 paths and all environment values remain unlogged. Production and fixture
 permission calls remain unchanged; arbitrary inherited module paths will not be
 accepted as the fix.
+
+Run `47155770640` on `20f75fb` isolated approved system entries: the inherited
+system-only set completed in 329 ms and the single fixed
+`Program Files/PowerShell/7/Modules` entry in 296 ms. The single Windows
+PowerShell Program Files and Windows system entries each timed out before
+the first phase. Intel macOS passed; the ARM job timed out at 15 minutes without
+executing tests, so this run does not qualify ARM.
+
+The correction now wires the restricted environment into both production
+inspection and disposable fixture provisioning. Module search uses only fixed
+PowerShell 7 and Windows PowerShell system directories anchored to the validated
+Windows drive, never caller PATH or inherited PSModulePath. This does not run
+PowerShell 7, install it, or claim hosts without it are qualified. Other allowed
+OS startup context is unchanged; deadlines and ACL assertions are unchanged.
+An exact environment regression failed before the implementation change
+(`final-verification-08-red`); fresh hosted results remain required.
