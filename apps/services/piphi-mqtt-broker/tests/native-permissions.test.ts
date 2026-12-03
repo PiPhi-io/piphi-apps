@@ -11,8 +11,10 @@ import { inspectNativeState, windowsPermissionEnvironment } from "../src/native-
 
 const execute = promisify(execFile);
 
-async function diagnoseFixtureOwners(root: string): Promise<void> {
-  // Disposable-fixture diagnostics only: report booleans, never paths or SIDs.
+async function finishFixtureOwnership(root: string): Promise<void> {
+  // Only the six known entries in this freshly created disposable fixture.
+  // Elevated Windows runners can choose a group as the default child owner.
+  // Do not weaken the production per-user-owner rule to accommodate that.
   const script = `
 $ErrorActionPreference = 'Stop'
 $PSModuleAutoLoadingPreference = 'None'
@@ -22,6 +24,14 @@ $relative = @('', 'config', 'data', 'secrets', 'config\\identity', 'secrets\\pas
 $values = @(foreach ($name in $relative) {
   $p = if ($name) { [System.IO.Path]::Combine($root, $name) } else { $root }
   $a = if ([System.IO.Directory]::Exists($p)) { [System.IO.Directory]::GetAccessControl($p) } else { [System.IO.File]::GetAccessControl($p) }
+  $a.SetOwner($sid)
+  if ([System.IO.Directory]::Exists($p)) {
+    [System.IO.Directory]::SetAccessControl($p, $a)
+    $a = [System.IO.Directory]::GetAccessControl($p)
+  } else {
+    [System.IO.File]::SetAccessControl($p, $a)
+    $a = [System.IO.File]::GetAccessControl($p)
+  }
   if ($a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq $sid.Value) { 'true' } else { 'false' }
 })
 [Console]::Out.WriteLine('[' + ($values -join ',') + ']')
@@ -35,8 +45,8 @@ $values = @(foreach ($name in $relative) {
   task.child.stdin?.end();
   const { stdout } = await task;
   const ownerMatches: unknown = JSON.parse(stdout.trim());
-  assert.ok(Array.isArray(ownerMatches) && ownerMatches.length === 6 && ownerMatches.every(value => typeof value === "boolean"));
-  console.log(JSON.stringify({ diagnostic: "disposable-fixture-current-user-owners", ownerMatches }));
+  assert.deepEqual(ownerMatches, [true, true, true, true, true, true],
+    "Disposable fixture entries must be explicitly owned by the current user");
 }
 
 async function setFixtureAcl(root: string, broadFile?: string): Promise<void> {
@@ -91,7 +101,7 @@ async function fixture(): Promise<{ root: string; plan: NativeBrokerPlan; secret
       await mkdir(path, { mode: 0o700 });
     }
     await writeFile(secret, "synthetic-fixture-only\n", { mode: 0o600, flag: "wx" });
-    if (process.platform === "win32") await diagnoseFixtureOwners(root);
+    if (process.platform === "win32") await finishFixtureOwnership(root);
     return { root, plan, secret };
   } catch (error) {
     await rm(root, { recursive: true, force: true });

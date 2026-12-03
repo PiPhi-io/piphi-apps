@@ -23,7 +23,7 @@ version, existing container source or runtime dependency changes.
   records) and preservation checks for all 58 reviewed manifests pass.
 - Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-14-green/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-16-green/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
@@ -181,3 +181,17 @@ Only booleans are logged, not paths, account names, SIDs, ACLs or secrets.
 It does not modify ownership, change production policy or waive the failing
 inspection. The next hosted result will test the hypothesis that the runner's
 default child owner differs from its current user.
+
+Run `47212363088` on `6bf2fb3` confirmed this hypothesis in both Windows
+fixtures: owner equality was `[true,false,false,false,false,false]`. Both Mac
+jobs and the strict Windows module-free probe passed, but actual Windows state
+inspection correctly rejected the differently owned children. This is a
+fixture-provisioning defect, not grounds to relax production ownership.
+
+The fixture now sets the current SID as owner on exactly its six known new
+entries, preserving their existing DACLs, then rereads and asserts all six
+owners match. This occurs before hardlinks/junctions or broad-access mutations
+are introduced. It never traverses or modifies real state or external paths.
+Production code and privacy policy are unchanged. The prior hosted failure is
+the behavioral red evidence; fresh hosted qualification is required to prove
+the fixture correction works on that runner.
