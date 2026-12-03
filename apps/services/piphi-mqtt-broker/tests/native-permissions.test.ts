@@ -15,6 +15,10 @@ async function setFixtureAcl(root: string, broadFile?: string): Promise<void> {
   // Changes only the disposable fixture created by this test, never real home,
   // project, account or system permissions. Production inspection is read-only.
   const script = `
+Write-Output 'fixture:started'
+# A fixture-only transport regression: helpers have no stdin protocol and must
+# deliver EOF, rather than leaving a redirected host waiting for input.
+[Console]::In.ReadToEnd() | Out-Null
 $ErrorActionPreference = 'Stop'
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 if (!$env:PIPHI_FIXTURE_FILE) {
@@ -24,7 +28,9 @@ if (!$env:PIPHI_FIXTURE_FILE) {
   $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
     $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
   $acl.AddAccessRule($rule)
+  Write-Output 'fixture:before-root-dacl'
   Set-Acl -LiteralPath $env:PIPHI_FIXTURE_ROOT -AclObject $acl
+  Write-Output 'fixture:after-root-dacl'
 }
 if ($env:PIPHI_FIXTURE_FILE) {
   $fileAcl = Get-Acl -LiteralPath $env:PIPHI_FIXTURE_FILE
@@ -33,12 +39,14 @@ if ($env:PIPHI_FIXTURE_FILE) {
   Set-Acl -LiteralPath $env:PIPHI_FIXTURE_FILE -AclObject $fileAcl
 }
 `;
-  await execute(join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
+  const provisioning = execute(join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
   ], {
     shell: false, windowsHide: true, timeout: 10_000,
     env: { SystemRoot: process.env.SystemRoot!, PIPHI_FIXTURE_ROOT: root, PIPHI_FIXTURE_FILE: broadFile ?? "" },
   });
+  provisioning.child.stdin?.end();
+  await provisioning;
 }
 
 async function fixture(): Promise<{ root: string; plan: NativeBrokerPlan; secret: string }> {

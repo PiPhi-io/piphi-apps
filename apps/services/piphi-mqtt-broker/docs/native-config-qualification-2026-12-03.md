@@ -48,3 +48,19 @@ The macOS CI fixture separately exercises an extended ACL, then restores only
 its own disposable fixture before testing POSIX-mode rejection. New workflows
 perform source builds and tests, not publication, installation or broker startup.
 Core's separate alpha-publication hold is unaffected.
+
+## First hosted matrix result and transport correction
+
+On `5194f71`, hosted run `47148741575` passed the Intel macOS job.
+Windows passed the 13 pure checks but both filesystem tests timed out in
+fixture provisioning: the redirected PowerShell process was killed at the
+unchanged 10-second deadline with no stdout/stderr. The actual permission
+inspector had not been reached. Apple Silicon was still queued at inspection.
+
+Both production inspection and test provisioning now explicitly close the
+child stdin pipe: neither helper has an input protocol. The fixture includes a
+stdin-to-EOF regression and static phase markers so a future timeout can be
+localized without printing paths or credentials. This addresses a possible
+redirected-host wait; a hosted pass is still required to establish resolution.
+No timeout, ACL requirement or assertion was relaxed. The failed hosted run is
+retained, not relabeled successful.

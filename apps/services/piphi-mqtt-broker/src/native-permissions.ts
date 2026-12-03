@@ -64,13 +64,17 @@ async function windowsAcl(path: string, isRoot: boolean): Promise<void> {
   if (!windows || !/^[A-Za-z]:\\Windows$/i.test(windows)) throw new Error("Windows system utility location unavailable");
   const utility = join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   try {
-    const { stdout } = await execute(utility, [
+    const inspection = execute(utility, [
       "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
       Buffer.from(aclScript, "utf16le").toString("base64"),
     ], {
       shell: false, windowsHide: true, timeout: 10_000, maxBuffer: 64 * 1024,
       env: { SystemRoot: windows, WINDIR: windows, PIPHI_MQTT_PREFLIGHT_PATH: path },
     });
+    // No input protocol: explicitly deliver EOF. A redirected PowerShell host
+    // can otherwise wait on its open stdin pipe, particularly on CI runners.
+    inspection.child.stdin?.end();
+    const { stdout } = await inspection;
     assertPrivateWindowsAcl(JSON.parse(stdout.replace(/^\uFEFF/, "").trim()), isRoot);
   } catch {
     // execFile errors can include stderr and paths; do not leak secret names or
