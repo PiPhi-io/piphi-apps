@@ -1,8 +1,24 @@
-# Native configuration candidate: local verification
+# Native configuration candidate: local and hosted verification
 
 Scope: continue draft Apps PR #184 with host configuration and permission
 preflight only. No supported/selectable backend, artifact declaration, package
 version, existing container source or runtime dependency changes.
+
+## Qualified source revision
+
+Hosted run [47212856702](https://github.com/PiPhi-io/piphi-apps/actions/runs/47212856702)
+on **`e5232da5579f1fddfbebc31a3165b0b4655f603e`** passed all three actual-host
+jobs: Windows x64 (`144634530532`), macOS ARM64 (`144634530092`) and macOS
+Intel x64 (`144634530686`). Each built the source and passed **16 tests, zero
+failures and zero skips**, including its real disposable filesystem/ACL tests.
+The Windows module-free boundary probe also passed.
+
+This qualifies only the source configuration/privacy preflight on those runners,
+not a runnable native Mosquitto backend or every OS version. Windows tests
+accepted private state, rejected Everyone-read grants and aliases, preserved
+secret bytes, and did not repair inspected permissions. Both Mac jobs exercised
+actual owner/mode/extended-ACL checks. Historical failures below remain recorded.
+Full job logs are retained as `host-ci-<job-id>.log` beside the local receipts.
 
 ## Local Windows verification
 
@@ -16,14 +32,13 @@ version, existing container source or runtime dependency changes.
 - **30 app tests pass**, including existing container config/identity/release
   tests, pure Windows/macOS path/policy tests, and real Windows DACL inspection
   on disposable state.
-- The exact compiled CI test command previously passed **15 native-specific
-  tests** on the earlier local revision; the new environment-allowlist regression
-  adds one unique test. This subset is not added again to the app test count.
+- The compiled native-specific CI subset passes **16 tests** on all three
+  hosted targets above. This subset is not added again to the app test count.
 - **62 repository tooling tests**, monorepo metadata validation (68 package
   records) and preservation checks for all 58 reviewed manifests pass.
 - Frozen source/candidate bookends cover 43 files with zero input drift.
   Local receipt and build/test logs:
-  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-16-green/`.
+  `C:/Users/KelFor3xWin/AppData/Local/Temp/opencode/mqtt-native-config-tools-20261203/final-verification-17-evidence/`.
 - The Windows fixture proves acceptance of a private root, rejection after an
   Everyone-read ACE is added, rejection of hardlinks/junctions and no
   permission repair or secret-content rewrite by inspection.
