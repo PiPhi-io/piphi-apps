@@ -9,6 +9,7 @@
     "dev": "tsx src/cli.ts --print",
     "print-config": "tsx src/cli.ts --print",
     "generate-config": "tsx src/cli.ts",
+    "native:dev": "tsx src/native-cli.ts --development",
     "test": "node --test --import tsx tests/*.test.ts"
   },
   "engines": {

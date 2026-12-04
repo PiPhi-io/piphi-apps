@@ -24,6 +24,7 @@ TARGETS = {("windows", "x64"), ("windows", "arm64"), ("macos", "x64"), ("macos",
 APP_MODULES = (
     "cli", "config", "identity", "mosquitto", "healthcheck", "diagnostics",
     "native-config", "native-permissions", "native-state", "native-identity", "native-generation",
+    "native-worker", "native-runtime", "native-cli",
 )
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 

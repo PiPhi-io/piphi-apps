@@ -2,8 +2,9 @@
 
 Catalog recommendations merged in Apps PR #183 as
 `67534db9c9a538d62405313b4a2dfd124a9f24e0`. This follow-up starts an
-**inert candidate bundle assembler**, followed by pure native configuration
-planning and read-only private-state inspection—not an installer or runnable worker.
+**inert candidate bundle assembler**, followed by native configuration,
+private-state/credential transactions and an explicit development worker.
+It is not an installer or enabled managed backend.
 Existing Linux containers and all manifest eligibility remain unchanged.
 
 ## Implemented
@@ -86,7 +87,11 @@ changing permissions or reading secret contents:
 `src/native-identity.ts` and `src/native-generation.ts` add a separate candidate
 for private immutable credential/TLS generations and one-record transactional
 selection. See [its contract and qualification limits](native-identity.md).
-This is not wired into a broker launcher and does not change backend eligibility.
+This does not change backend eligibility.
+
+The separate [development worker](native-worker.md) now connects generation
+transactions to an explicitly supplied binary, MQTT readiness and normal
+shutdown. It is not a managed/qualified backend or an unattended service.
 
 This is a read-only snapshot, **not race-free startup admission**. The separate
 candidate `src/native-state.ts` adds scoped cooperative ownership and private

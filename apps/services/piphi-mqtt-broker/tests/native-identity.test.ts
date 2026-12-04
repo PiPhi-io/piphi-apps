@@ -5,7 +5,7 @@ import { rm, writeFile } from "node:fs/promises";
 import test from "node:test";
 
 import { loadNativeBrokerConfig } from "../src/native-config.js";
-import { encodeNativePasswordRow, loadNativeIdentityMaterial, parseNativeIdentityPolicy } from "../src/native-identity.js";
+import { encodeNativePasswordRow, loadNativeHealthCredentials, loadNativeIdentityMaterial, parseNativeIdentityPolicy } from "../src/native-identity.js";
 import { renderIdentityAcl } from "../src/identity.js";
 import { withNativeState } from "../src/native-state.js";
 import { nativeFixture } from "./native-state-fixture.js";
@@ -65,6 +65,11 @@ test("native identity reads private file credentials without persisting plaintex
       assert.match(material.passwordFile.toString(), /^fixture:\$7\$210000\$/);
       assert.ok(!material.passwordFile.includes("synthetic-fixture-only"));
       assert.match(material.aclFile.toString(), /user fixture/);
+      const health = await loadNativeHealthCredentials(plan);
+      assert.equal(health.username, "fixture");
+      assert.equal(health.password.toString(), "synthetic-fixture-only");
+      assert.equal(health.topic, "piphi/_health/round-trip");
+      health.password.fill(0);
       for (const bytes of [Buffer.from("echo-marker\nbroken"), Buffer.from([0xff]), Buffer.alloc(8193)]) {
         await writeFile(secret, bytes);
         await assert.rejects(loadNativeIdentityMaterial(plan), error =>

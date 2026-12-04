@@ -1,0 +1,86 @@
+# Native development worker
+
+This is an explicit development entry point, not an enabled managed backend.
+It connects the existing private-state and generation code to process startup,
+MQTT readiness, commit and shutdown. The Linux container CLI is unchanged.
+
+## Run with an existing binary and private state
+
+Use Node 24 and an existing Mosquitto 2.0.22 binary whose SHA-256 you have
+reviewed. Supply the already provisioned private instance root and native MQTT
+configuration, including secret-file paths, through the existing native
+configuration contract. The worker does not install software, create a state
+root, register a service, download a binary or alter trust.
+
+```text
+npm run native:dev -- --state-root <absolute-private-root> --binary <absolute-mosquitto-path> --sha256 <reviewed-sha256>
+```
+
+Or use `node dist/src/native-cli.js --development` with the same options after
+building. `--help` prints the options. LAN binding still needs the explicit
+`--allow-lan` option; loopback remains the default. No plaintext password is
+accepted on the command line. All secret inputs remain private files.
+
+The executable path is absolute, unaliased and hash checked, never looked up on
+caller PATH. This developer-supplied hash is **not** signing, dependency closure,
+publisher verification or Chief admission. No vendor binary is bundled by this
+source change.
+
+## Connected lifecycle
+
+1. Acquire the instance owner and load health credentials into worker memory.
+2. Prepare and activate one complete candidate generation.
+3. Check listener availability and persistence free space, then start the
+   supplied broker with that generation's config and a stripped environment.
+4. Retry authenticated MQTT subscription/publish round-trip readiness within
+   the startup deadline, with TLS verification and health mTLS material when
+   configured. A TCP connection alone is not readiness.
+5. Commit only after readiness and while the child is still alive; emit a small
+   `ready` status containing generation id, pid and port.
+6. Hold instance ownership for the broker lifetime. SIGINT/SIGTERM asks it to
+   stop. Failed startup stops the child before rolling back the pending record.
+
+The default readiness window is 10 seconds **after generation preparation**;
+configuration generation is not advertised as part of that deadline.
+Broker output is not forwarded as potentially secret-bearing public logs.
+
+macOS children inherit a private `077` umask so broker-created persistence files
+do not default to public modes. Windows requires a current-user default owner,
+rejecting tokens that would create group-owned persistence files.
+
+On macOS, shutdown signals the child's process group. On Windows, graceful
+shutdown sets Mosquitto's own `mosq<PID>_shutdown` event, as implemented by
+[2.0.22 src/signals.c](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.0.22/src/signals.c).
+Node's Windows `SIGTERM` is not treated as graceful. After the shutdown deadline,
+the worker attempts forced cleanup and reports failure rather than a clean
+stop. If even forced exit cannot be confirmed, ownership stays held until the
+actual exit is observed, rather than releasing state under an unknown process.
+
+Health passwords stay in memory and are cleared on exit where practical. Each
+invocation prepares fresh credentials from inputs held stable under cooperative
+instance ownership. A failed invocation does not automatically relaunch an old
+generation with potentially changed health secrets.
+
+## What remains
+
+No reviewed Mosquitto binary has been supplied or run for this slice.
+Three focused tests use real disposable
+Node children for lifecycle order, cleanup and early exit, with transaction and
+readiness adapters at their boundaries. A build and affected identity tests
+cover the connected interfaces. This is not a broker/TLS socket test.
+
+Hard supervisor-death containment (including Windows Job Objects/guardian
+behavior) is not complete. Normal-stop process-group/tree cleanup must not be
+mistaken for guaranteed cleanup after a worker crash. Automatic stale ownership
+takeover, service installation, unattended restart, old health-secret version
+restoration, binary provenance/signing, and persistence/session qualification
+remain separate work before managed admission.
+
+The worker checks readiness once and watches process exit; it does not yet run
+continuous liveness or rotate a running broker. Graceful exit is not proof of
+power-loss durability or successful persistence writes. A broker dying after
+commit leaves a committed generation but no advertised running worker.
+
+The next useful integration check is one isolated real-binary loopback run,
+not another source-only qualification milestone. Manifest eligibility remains
+disabled and this PR remains draft.

@@ -102,16 +102,13 @@ export async function encodeNativePasswordRow(username: string, password: Uint8A
   }
 }
 
-/** Call only while holding withNativeState; never a native launch entrypoint. */
-export async function loadNativeIdentityMaterial(plan: NativeBrokerPlan): Promise<{ passwordFile: Buffer; aclFile: Buffer }> {
-  try {
-    let policy: IdentityPolicy;
+async function loadNativePolicy(plan: NativeBrokerPlan): Promise<IdentityPolicy> {
     if (plan.config.authPolicyFile) {
       const raw = await readNativePrivateFile(plan, plan.config.authPolicyFile, 1_048_576);
-      policy = parseNativeIdentityPolicy(utf8(raw), plan);
+      return parseNativeIdentityPolicy(utf8(raw), plan);
     } else {
       if (!plan.config.username || !plan.config.passwordSecretFile || plan.config.password !== null) throw invalid();
-      policy = {
+      return {
         schemaVersion: 1, sourceDigest: "native-single-principal",
         principals: [{
           username: plan.config.username,
@@ -121,6 +118,27 @@ export async function loadNativeIdentityMaterial(plan: NativeBrokerPlan): Promis
         }],
       };
     }
+}
+
+/** Scoped worker memory only: never serialize these credentials in a generation. */
+export async function loadNativeHealthCredentials(plan: NativeBrokerPlan): Promise<{ username: string; password: Buffer; topic: string }> {
+  try {
+    const policy = await loadNativePolicy(plan);
+    const health = policy.principals.find(principal => principal.health);
+    if (!health) throw invalid();
+    const raw = await readNativePrivateFile(plan, health.passwordSecretFile, 8192);
+    try {
+      const password = Buffer.from(utf8(raw).replace(/[\r\n]+$/, ""), "utf8");
+      if (!password.length || /[\r\n\0]/.test(utf8(password))) { password.fill(0); throw invalid(); }
+      return { username: health.username, password, topic: `${plan.config.topicPrefix}/_health/round-trip` };
+    } finally { raw.fill(0); }
+  } catch { throw invalid(); }
+}
+
+/** Call only while holding withNativeState; never a native launch entrypoint. */
+export async function loadNativeIdentityMaterial(plan: NativeBrokerPlan): Promise<{ passwordFile: Buffer; aclFile: Buffer }> {
+  try {
+    const policy = await loadNativePolicy(plan);
     const rows: string[] = [];
     const snapshots = new Map<string, Buffer>();
     try {
