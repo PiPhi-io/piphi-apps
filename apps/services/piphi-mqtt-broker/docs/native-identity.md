@@ -4,6 +4,21 @@ This source-only layer builds on the qualified private-state foundation. It is
 not wired to a launcher or backend selector. It does not start/reload Mosquitto,
 provision real instance roots, install software or alter host trust.
 
+## Hosted result
+
+Source **`c2e3f37ba41c7a08a97119cc57d8d51f3b37c918`** passed
+[run 47261414598](https://github.com/PiPhi-io/piphi-apps/actions/runs/47261414598):
+Windows x64, macOS ARM64 and macOS Intel each built and passed **27 native
+tests, zero failures and zero skips**. This retains the 20 foundation/preflight
+checks and adds four identity plus three generation checks.
+
+The generation case exercises actual private-file commit/rollback and tamper
+rejection on each target. TLS parsing/key matching and pending-record recovery
+are source checks, not live broker or network qualification.
+Full logs are retained as `identity-ci-144801500843.log` (Windows),
+`identity-ci-144801501147.log` (ARM Mac) and
+`identity-ci-144801501314.log` (Intel Mac) beside the local candidate logs.
+
 ## Identity material
 
 `native-identity.ts` adapts native secret paths to the existing **pure** policy
@@ -103,7 +118,7 @@ then deduplicated reads for shared principal-password and TLS-role input paths
 within their respective snapshots. The affected rerun (`identity-03-review`)
 compiled and passed eight identity tests; the two pure generation checks also
 passed. The longer real transaction case was not repeated solely for that
-read-cache adjustment. Hosted target qualification is still pending.
+read-cache adjustment. The subsequent hosted result is recorded above.
 
 Limits: no chain-trust/revocation, external certificate policy, real-broker
 authentication/TLS sockets, live reload, process containment, readiness or
