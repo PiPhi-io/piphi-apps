@@ -4,6 +4,41 @@ This is an explicit development entry point, not an enabled managed backend.
 It connects the existing private-state and generation code to process startup,
 MQTT readiness, commit and shutdown. The Linux container CLI is unchanged.
 
+## Docker default, native optional
+
+The intended deployment experience is Docker as the straightforward default
+when available, with native execution as an optional Docker-free path. Docker
+Desktop's Linux-container backend can run the existing Linux broker image on
+Windows. This direction does not itself enable a managed Windows backend or
+change the catalog/manifest's current eligibility.
+
+Several native brokers can share one Mosquitto executable. Give each instance:
+
+- A different private `--state-root` (configuration, identity and data stay local).
+- A different listener port, set per process with `PORT` or `MQTT_PORT`.
+  If both are set, `PORT` takes precedence.
+- Its own secret inputs beneath that root.
+
+The worker never registers a global service or uses the installed default
+`mosquitto.conf`. Shutdown targets its owned process, not all Mosquitto processes
+on the machine. Reusing an owned root is rejected; an occupied listener port
+fails startup instead of stopping the other broker. A Docker broker and a native
+broker can coexist under the same port/state separation rules.
+
+### Try two disposable instances
+
+After `npm run build`, run:
+
+```text
+npm run native:smoke -- --binary <absolute-mosquitto-path> --sha256 <reviewed-sha256>
+```
+
+This developer demo uses two private temporary roots, two distinct loopback
+ports and synthetic credentials. It waits for both real MQTT round trips,
+stops both brokers, checks their persistence databases and removes successful
+fixture state. A failed demo retains only its own diagnostic fixtures. It never
+installs software, registers a service or stops an existing broker.
+
 ## Run with an existing binary and private state
 
 Use Node 24 and an existing Mosquitto 2.0.22 binary whose SHA-256 you have
@@ -61,10 +96,23 @@ invocation prepares fresh credentials from inputs held stable under cooperative
 instance ownership. A failed invocation does not automatically relaunch an old
 generation with potentially changed health secrets.
 
-## What remains
+## Real loopback result and remaining work
 
-No reviewed Mosquitto binary has been supplied or run for this slice.
-Three focused tests use real disposable
+On Windows, two instances of the official Mosquitto 2.0.22 payload reached
+authenticated MQTT round-trip readiness simultaneously on separate loopback
+ports (59871 and 59872), using separate private state roots and one shared
+executable. Both stopped through the native wrapper's graceful shutdown path;
+each wrote its own 47-byte persistence database. Successful disposable state
+was then removed. No installer was executed, no service was registered, and no
+existing broker or trust setting was changed.
+
+The official installer payload was extracted in an external temporary directory.
+The executable was unsigned and used only for this explicit developer run, not
+admitted as a signed distribution. This demonstrates the plaintext loopback
+path and normal shutdown—not TLS sockets, session restoration, hard-crash
+containment, other OS runtimes or release readiness.
+
+Three focused tests also use real disposable
 Node children for lifecycle order, cleanup and early exit, with transaction and
 readiness adapters at their boundaries. A build and affected identity tests
 cover the connected interfaces. This is not a broker/TLS socket test.
@@ -81,6 +129,6 @@ continuous liveness or rotate a running broker. Graceful exit is not proof of
 power-loss durability or successful persistence writes. A broker dying after
 commit leaves a committed generation but no advertised running worker.
 
-The next useful integration check is one isolated real-binary loopback run,
-not another source-only qualification milestone. Manifest eligibility remains
-disabled and this PR remains draft.
+The next implementation work is hard supervisor-death cleanup and a usable
+native distribution, while Docker remains the intended default route.
+Manifest eligibility remains disabled and this PR remains draft.
