@@ -83,6 +83,11 @@ changing permissions or reading secret contents:
 - Utility calls have a 10-second timeout and bounded output. Error messages
   do not expose raw ACLs, subprocess errors, secret contents or secret names.
 
+`src/native-identity.ts` and `src/native-generation.ts` add a separate candidate
+for private immutable credential/TLS generations and one-record transactional
+selection. See [its contract and qualification limits](native-identity.md).
+This is not wired into a broker launcher and does not change backend eligibility.
+
 This is a read-only snapshot, **not race-free startup admission**. The separate
 candidate `src/native-state.ts` adds scoped cooperative ownership and private
 single-file writes; see [its contract and limits](native-state.md). It is not
