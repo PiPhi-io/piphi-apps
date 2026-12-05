@@ -6,7 +6,7 @@ import { createSecureContext } from "node:tls";
 
 import type { NativeBrokerPlan } from "./native-config.js";
 import { loadNativeIdentityMaterial, readNativePrivateFile } from "./native-identity.js";
-import { withNativeState } from "./native-state.js";
+import { NativeStateRecoveryRequired, withNativeState } from "./native-state.js";
 import { renderMosquittoConfig } from "./mosquitto.js";
 
 const roles = ["passwordfile", "aclfile", "broker.conf", "ca.pem", "server-cert.pem", "server-key.pem", "health-cert.pem", "health-key.pem"] as const;
@@ -278,7 +278,7 @@ export async function withNativeIdentityTransaction<T>(
       } finally {
         accepting = false;
         await queue;
-        await rollbackOwned();
+        if (!(callbackError?.value instanceof NativeStateRecoveryRequired)) await rollbackOwned();
       }
     } catch (error) {
       if (callbackError && callbackError.value === error) throw error;

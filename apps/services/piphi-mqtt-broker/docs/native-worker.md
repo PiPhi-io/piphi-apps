@@ -117,9 +117,26 @@ Node children for lifecycle order, cleanup and early exit, with transaction and
 readiness adapters at their boundaries. A build and affected identity tests
 cover the connected interfaces. This is not a broker/TLS socket test.
 
-Hard supervisor-death containment (including Windows Job Objects/guardian
-behavior) is not complete. Normal-stop process-group/tree cleanup must not be
-mistaken for guaranteed cleanup after a worker crash. Automatic stale ownership
+The broker now runs beneath a small guardian. It watches the owning worker's
+IPC channel and stdin pipe; losing either requests shutdown even if the worker
+was killed before running its own cleanup. The guardian owns the broker handle,
+uses the same graceful shutdown path, then escalates if necessary.
+
+The real Windows worker-kill run reached authenticated readiness, then killed
+the owning worker abruptly. The detached guardian stopped Mosquitto 2.0.22,
+which wrote its 47-byte database; the instance marker remained for explicit
+recovery. Detaching the guardian matters: the first attempt lost the broker
+without a database when it shared the worker's Windows process boundary.
+
+If the guardian disappears without confirming broker exit, the worker reports
+`manual-recovery-required` and retains both the instance marker and any pending
+transaction. It does not roll state back beneath an unknown running process.
+This is not an automatic stale-lock takeover.
+
+Simultaneous guardian failure and worker failure, and Windows Job Object
+kill-on-guardian-death containment, are not guaranteed by this Node guardian.
+Normal-stop process-group/tree cleanup must not be mistaken for that guarantee.
+Automatic stale ownership
 takeover, service installation, unattended restart, old health-secret version
 restoration, binary provenance/signing, and persistence/session qualification
 remain separate work before managed admission.
@@ -129,6 +146,6 @@ continuous liveness or rotate a running broker. Graceful exit is not proof of
 power-loss durability or successful persistence writes. A broker dying after
 commit leaves a committed generation but no advertised running worker.
 
-The next implementation work is hard supervisor-death cleanup and a usable
-native distribution, while Docker remains the intended default route.
+The next implementation work is a usable optional native distribution, while
+Docker remains the intended default route.
 Manifest eligibility remains disabled and this PR remains draft.

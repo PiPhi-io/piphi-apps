@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
 
-import { withNativeState, type NativeState } from "../src/native-state.js";
+import { NativeStateRecoveryRequired, withNativeState, type NativeState } from "../src/native-state.js";
 import { nativeFixture } from "./native-state-fixture.js";
 
 const supported = process.platform === "win32" || process.platform === "darwin";
@@ -42,6 +42,11 @@ test("native state owns one instance exclusively and releases after callback fai
     assert.equal(result, 42);
     await assert.rejects(withNativeState(first.plan, async () => { throw new Error("synthetic-callback"); }), /synthetic-callback/);
     assert.equal(await withNativeState(first.plan, async () => "released"), "released");
+    await assert.rejects(withNativeState(first.plan, async () => {
+      throw new NativeStateRecoveryRequired();
+    }), error => error instanceof NativeStateRecoveryRequired);
+    assert.ok((await readFile(`${first.root}/.piphi-owner.lock`)).length > 0,
+      "Uncertain ownership must leave the marker for manual recovery");
   } finally {
     await rm(first.root, { recursive: true, force: true });
     await rm(second.root, { recursive: true, force: true });

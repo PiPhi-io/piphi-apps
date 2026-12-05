@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readFile, realpath, statfs } from "node:fs/promises";
@@ -11,7 +11,8 @@ import { connect } from "mqtt";
 import { nativeAbsolutePath, type NativeBrokerPlan } from "./native-config.js";
 import type { NativeGeneration } from "./native-generation.js";
 import { windowsPermissionEnvironment } from "./native-permissions.js";
-import type { NativeBrokerExit, NativeBrokerProcess, NativeBrokerRuntime, NativeHealthCredentials } from "./native-worker.js";
+import type { NativeBrokerRuntime, NativeHealthCredentials } from "./native-worker.js";
+import { startGuardedBroker } from "./native-guard-client.js";
 
 const execute = promisify(execFile);
 const failure = () => new Error("Native broker runtime failed");
@@ -43,31 +44,6 @@ async function available(generation: NativeGeneration): Promise<void> {
     listener.listen({ host: generation.connection.host, port: generation.connection.port, exclusive: true },
       () => listener.close(error => error ? reject(failure()) : resolve()));
   });
-}
-
-async function within<T>(promise: Promise<T>, milliseconds: number): Promise<T | undefined> {
-  let timer: NodeJS.Timeout;
-  try {
-    return await Promise.race([promise, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), milliseconds); })]);
-  } finally { clearTimeout(timer!); }
-}
-
-async function requestWindowsShutdown(pid: number): Promise<void> {
-  // Mosquitto 2.0.22 src/signals.c exposes this event specifically for graceful
-  // shutdown. Node's Windows SIGTERM is a forced termination, not a substitute.
-  const environment = windowsPermissionEnvironment();
-  const script = `
-$ErrorActionPreference = 'Stop'
-$PSModuleAutoLoadingPreference = 'None'
-$event = [System.Threading.EventWaitHandle]::OpenExisting('mosq' + $env:PIPHI_BROKER_PID + '_shutdown')
-try { $null = $event.Set() } finally { $event.Dispose() }
-[Console]::Out.WriteLine('ok')
-`;
-  const task = execute(join(environment.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
-    "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
-  ], { shell: false, windowsHide: true, timeout: 3000, maxBuffer: 4096, env: { ...environment, PIPHI_BROKER_PID: String(pid) } });
-  task.child.stdin?.end();
-  if ((await task).stdout.trim() !== "ok") throw failure();
 }
 
 async function requireWindowsUserOwner(): Promise<void> {
@@ -168,56 +144,10 @@ export async function createNativeBrokerRuntime(
           const storage = await statfs(plan.dataDir, { bigint: true });
           if (storage.bavail * storage.bsize < BigInt(plan.config.minimumFreeBytes)) throw failure();
         }
-        const env: NodeJS.ProcessEnv = plan.platform === "win32"
-          ? windowsPermissionEnvironment()
-          : { PATH: "/usr/bin:/bin", LC_ALL: "C" };
-        // Mosquitto creates its own persistence files. A dedicated CLI worker
-        // must not let the ordinary 022 umask turn those into public files.
-        const previousMask = plan.platform === "darwin" ? process.umask(0o077) : undefined;
-        let child: ReturnType<typeof spawn>;
-        try {
-          child = spawn(executable, ["-c", generation.brokerConfigPath], {
-            cwd: plan.dataDir, env, shell: false, windowsHide: true,
-            detached: plan.platform === "darwin", stdio: "ignore",
-          });
-        } finally {
-          if (previousMask !== undefined) process.umask(previousMask);
-        }
-        let result: NativeBrokerExit | undefined;
-        const exited = new Promise<NativeBrokerExit>(resolve => {
-          child.once("exit", (code, signal) => { result = { code, signal }; resolve(result); });
-          child.once("error", () => { result = { code: null, signal: null }; resolve(result); });
+        return startGuardedBroker({
+          executable, args: ["-c", generation.brokerConfigPath], cwd: plan.dataDir,
+          platform: plan.platform, shutdownTimeoutMs: shutdown,
         });
-        await new Promise<void>((resolve, reject) => {
-          child.once("spawn", resolve);
-          child.once("error", () => reject(failure()));
-        });
-        const pid = child.pid!;
-        let stopping: Promise<boolean> | undefined;
-        const broker: NativeBrokerProcess = {
-          pid, exited,
-          stop: () => stopping ??= (async () => {
-            if (result) return result.code === 0;
-            let graceful = true;
-            try {
-              if (plan.platform === "win32") await requestWindowsShutdown(pid);
-              else process.kill(-pid, "SIGTERM");
-            } catch { graceful = false; }
-            const normal = await within(exited, shutdown);
-            if (normal) return graceful && normal.code === 0;
-            try {
-              if (plan.platform === "win32") {
-                const environment = windowsPermissionEnvironment();
-                await execute(join(environment.SystemRoot!, "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
-                  shell: false, windowsHide: true, timeout: 3000, maxBuffer: 4096, env: environment,
-                });
-              } else process.kill(-pid, "SIGKILL");
-            } catch { /* Caller retains ownership until actual exit is observed. */ }
-            if (!await within(exited, 3000)) throw failure();
-            return false;
-          })(),
-        };
-        return broker;
       },
     };
   } catch { throw failure(); }

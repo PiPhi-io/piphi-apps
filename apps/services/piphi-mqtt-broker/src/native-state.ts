@@ -12,6 +12,14 @@ export interface NativeState {
   replacePrivate(relativePath: string, bytes: Uint8Array): Promise<void>;
 }
 
+/** A process may still own this instance: retain the marker for manual recovery. */
+export class NativeStateRecoveryRequired extends Error {
+  constructor(readonly brokerPid?: number, readonly guardianPid?: number) {
+    super("Native state recovery is required; process cleanup could not be confirmed");
+    this.name = "NativeStateRecoveryRequired";
+  }
+}
+
 const execute = promisify(execFile);
 const MAX_BYTES = 1_048_576;
 const failure = () => new Error("Native state operation failed");
@@ -209,7 +217,7 @@ export async function withNativeState<T>(plan: NativeBrokerPlan, action: (state:
   } finally {
     accepting = false;
     await queue;
-    if (lease) {
+    if (lease && !(callbackError?.value instanceof NativeStateRecoveryRequired)) {
       try {
         if (!same(lease.root, await lstat(plan.stateRoot, { bigint: true }))
           || !same(lease.identity, await stamp(lease.path))

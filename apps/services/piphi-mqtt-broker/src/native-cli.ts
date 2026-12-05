@@ -1,6 +1,7 @@
 import { loadNativeBrokerConfig } from "./native-config.js";
 import { createNativeBrokerRuntime } from "./native-runtime.js";
 import { runNativeWorker } from "./native-worker.js";
+import { NativeStateRecoveryRequired } from "./native-state.js";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -34,7 +35,12 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(() => {
+main().catch(error => {
+  if (error instanceof NativeStateRecoveryRequired) {
+    console.error(JSON.stringify({ status: "manual-recovery-required", brokerPid: error.brokerPid, guardianPid: error.guardianPid }));
+    process.exitCode = 1;
+    return;
+  }
   console.error("Native development worker failed; no backend has been enabled.");
   process.exitCode = 1;
 });

@@ -2,6 +2,7 @@ import type { NativeGeneration, NativeIdentityTransaction } from "./native-gener
 import { withNativeIdentityTransaction } from "./native-generation.js";
 import { loadNativeHealthCredentials } from "./native-identity.js";
 import type { NativeBrokerPlan } from "./native-config.js";
+import { NativeStateRecoveryRequired } from "./native-state.js";
 
 export interface NativeBrokerExit { code: number | null; signal: NodeJS.Signals | null }
 export interface NativeBrokerProcess {
@@ -40,7 +41,8 @@ export async function superviseNativeBroker(
   };
   const stopOwned = async (): Promise<boolean> => {
     if (!child) return true;
-    stopTask ??= child.stop().catch(async () => {
+    stopTask ??= child.stop().catch(async error => {
+      if (error instanceof NativeStateRecoveryRequired) throw error;
       // If OS cleanup fails, retain the enclosing instance lease until exit is
       // actually observed. Never roll back/release beneath an unknown process.
       await child!.exited;
@@ -83,8 +85,9 @@ export async function superviseNativeBroker(
     options.onReady?.(generation, child.pid);
     await Promise.race([cancellation.promise, unexpectedExit]);
     if (!await stopOwned()) throw failure();
-  } catch {
+  } catch (error) {
     await stopOwned();
+    if (error instanceof NativeStateRecoveryRequired) throw error;
     if (!committed) await tx.rollback();
     throw failure();
   } finally {

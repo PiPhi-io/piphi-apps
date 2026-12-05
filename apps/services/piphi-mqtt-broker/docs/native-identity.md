@@ -94,6 +94,9 @@ later entry rolls back a valid interrupted pending record before exposing
 committed state. Malformed records and missing/tampered referenced generations
 fail rather than becoming an empty installation or a silently promoted
 candidate. Another transaction's token is never committed or rolled back.
+An explicit process-ownership uncertainty is the exception: it preserves the
+pending record and ownership marker for manual recovery instead of rolling
+back files still potentially in use.
 
 This does **not** bypass a stale foundation ownership marker. A hard process
 crash still blocks automatic entry until a separately governed ownership

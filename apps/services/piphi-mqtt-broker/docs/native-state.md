@@ -57,6 +57,11 @@ Release checks both file identity and exact marker bytes; a changed or replaced
 marker is not deleted. Crashed, malformed and ambiguous markers block takeover.
 Automatic stale-lock recovery is intentionally absent, not inferred from a PID.
 
+If a worker cannot confirm process cleanup, `NativeStateRecoveryRequired`
+deliberately preserves its ownership marker. Its generation transaction is not
+rolled back while a process may still be using that generation. This explicit
+recovery-required path is distinct from an ordinary callback failure.
+
 This is cooperative per-instance exclusion, not a sandbox against simultaneous
 same-user/admin filesystem mutation. Full privacy checks are snapshots; the
 governed lifecycle and recovery design remains separate.

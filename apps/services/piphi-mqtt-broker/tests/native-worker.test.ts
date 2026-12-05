@@ -4,6 +4,7 @@ import test from "node:test";
 
 import type { NativeGeneration, NativeIdentityTransaction } from "../src/native-generation.js";
 import { superviseNativeBroker, type NativeBrokerExit, type NativeBrokerRuntime } from "../src/native-worker.js";
+import { NativeStateRecoveryRequired } from "../src/native-state.js";
 
 const generation: NativeGeneration = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -105,4 +106,16 @@ test("a child that exits during startup cannot commit the candidate", { timeout:
     assert.ok(!events.includes("commit"));
     assert.equal(events.at(-1), "rollback");
   } finally { await host.cleanup(); }
+});
+
+test("uncertain process ownership does not roll back beneath a possibly live broker", async () => {
+  const events: string[] = [];
+  const adapter: NativeBrokerRuntime = {
+    start: async () => { events.push("start"); throw new NativeStateRecoveryRequired(123, 456); },
+    probe: async () => { throw new Error("Must not probe"); },
+  };
+  await assert.rejects(superviseNativeBroker(transaction(events), adapter, credentials, {
+    signal: new AbortController().signal,
+  }), error => error instanceof NativeStateRecoveryRequired);
+  assert.deepEqual(events, ["prepare", "activate", "start"]);
 });

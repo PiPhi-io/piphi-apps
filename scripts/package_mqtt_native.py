@@ -25,6 +25,7 @@ APP_MODULES = (
     "cli", "config", "identity", "mosquitto", "healthcheck", "diagnostics",
     "native-config", "native-permissions", "native-state", "native-identity", "native-generation",
     "native-worker", "native-runtime", "native-cli",
+    "native-guard-client", "native-guardian", "native-process",
 )
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
