@@ -27,6 +27,7 @@ APP_MODULES = (
     "native-worker", "native-runtime", "native-cli",
     "native-guard-client", "native-guardian", "native-process",
     "native-bundle",
+    "native-control", "native-chief-contract",
 )
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
@@ -171,6 +172,9 @@ def assemble(staging: Path):
         "input_lock_sha256": hashlib.sha256(raw).hexdigest(),
         "verification": "file-hashes-and-machine-headers-only",
         "runtime_qualified": False, "signed": False, "installable": False,
+        "development_control_contract": json.loads(
+            (Path(__file__).resolve().parents[1] / "contracts/mqtt-worker-control.v1.schema.json").read_text(encoding="utf-8")
+        )["start"]["properties"]["contract"]["const"],
         "files": [records[name] for name in sorted(records)],
     }
     # Freeze verified bytes before producing an archive; never reread mutable

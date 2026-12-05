@@ -52,4 +52,4 @@ jobs:
         if: runner.os == 'Windows'
         run: node dist/tests/windows-helper.probe.js
       - name: Test candidate config and disposable host permission fixtures only
-        run: node --test dist/tests/native-config.test.js dist/tests/native-permissions.test.js dist/tests/native-state.test.js dist/tests/native-identity.test.js dist/tests/native-generation.test.js dist/tests/native-worker.test.js dist/tests/native-guardian.test.js dist/tests/native-bundle.test.js
+        run: node --test dist/tests/native-config.test.js dist/tests/native-permissions.test.js dist/tests/native-state.test.js dist/tests/native-identity.test.js dist/tests/native-generation.test.js dist/tests/native-worker.test.js dist/tests/native-guardian.test.js dist/tests/native-bundle.test.js dist/tests/native-control.test.js

@@ -85,6 +85,7 @@ class MqttNativeBundleTests(unittest.TestCase):
                 self.assertFalse(manifest["runtime_qualified"])
                 self.assertFalse(manifest["installable"])
                 self.assertFalse(manifest["signed"])
+                self.assertEqual(manifest["development_control_contract"], "piphi.mqtt-worker-control.v1")
                 with zipfile.ZipFile(io.BytesIO(first)) as archive:
                     self.assertIsNone(archive.testzip())
                     self.assertNotIn("bundle-input.json", archive.namelist())
@@ -152,6 +153,7 @@ class MqttNativeBundleTests(unittest.TestCase):
                         "app/dist/src/native-worker.js", "app/dist/src/native-runtime.js", "app/dist/src/native-cli.js",
                         "app/dist/src/native-guard-client.js", "app/dist/src/native-guardian.js", "app/dist/src/native-process.js",
                         "app/dist/src/native-bundle.js",
+                        "app/dist/src/native-control.js", "app/dist/src/native-chief-contract.js",
                         "app/node_modules/mqtt/package.json"):
             lock = copy.deepcopy(self.lock)
             lock["files"] = [entry for entry in lock["files"] if entry["path"] != missing]

@@ -149,4 +149,22 @@ commit leaves a committed generation but no advertised running worker.
 The optional [portable development layout](native-portable.md) adds a bundled
 Node launcher and manifest-based broker selection. Docker remains the intended
 default route; a redistributable native release is still separate work.
+
+## Chief development control
+
+`--chief-control` is an explicit development-only owned-pipe mode. The worker
+waits for a bounded, versioned start message before preparing state or creating
+the guardian/broker. EOF before start launches nothing; EOF after start aborts
+the worker lifecycle through its normal graceful cleanup. Malformed, extra or
+oversized control input cancels the lifecycle.
+
+Ready/stopped/recovery events include `piphi.mqtt-worker-control.v1` and are
+validated by Chief. The generated `native-chief-contract.ts` comes from Chief's
+authoritative Pydantic contract/export script; do not hand-edit it.
+
+This allows Chief to assign containment before allowing descendants to start,
+then request normal stop without treating Windows SIGTERM/TerminateProcess as
+graceful shutdown. Chief's hard Job Object termination remains forced cleanup;
+do not infer persistence or automatic stale-lock recovery from process exit.
+Manual `native:dev` use without this flag retains its existing behavior.
 Manifest eligibility remains disabled and this PR remains draft.
