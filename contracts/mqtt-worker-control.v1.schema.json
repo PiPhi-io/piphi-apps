@@ -1,0 +1,154 @@
+{
+  "event": {
+    "$defs": {
+      "MqttWorkerReady": {
+        "additionalProperties": false,
+        "properties": {
+          "contract": {
+            "const": "piphi.mqtt-worker-control.v1",
+            "title": "Contract",
+            "type": "string"
+          },
+          "generation": {
+            "format": "uuid",
+            "title": "Generation",
+            "type": "string"
+          },
+          "pid": {
+            "exclusiveMinimum": 0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "port": {
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "status": {
+            "const": "ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract",
+          "status",
+          "generation",
+          "pid",
+          "port"
+        ],
+        "title": "MqttWorkerReady",
+        "type": "object"
+      },
+      "MqttWorkerRecovery": {
+        "additionalProperties": false,
+        "properties": {
+          "brokerPid": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Brokerpid"
+          },
+          "contract": {
+            "const": "piphi.mqtt-worker-control.v1",
+            "title": "Contract",
+            "type": "string"
+          },
+          "guardianPid": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Guardianpid"
+          },
+          "status": {
+            "const": "manual-recovery-required",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract",
+          "status"
+        ],
+        "title": "MqttWorkerRecovery",
+        "type": "object"
+      },
+      "MqttWorkerStopped": {
+        "additionalProperties": false,
+        "properties": {
+          "contract": {
+            "const": "piphi.mqtt-worker-control.v1",
+            "title": "Contract",
+            "type": "string"
+          },
+          "status": {
+            "const": "stopped",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract",
+          "status"
+        ],
+        "title": "MqttWorkerStopped",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "manual-recovery-required": "#/$defs/MqttWorkerRecovery",
+        "ready": "#/$defs/MqttWorkerReady",
+        "stopped": "#/$defs/MqttWorkerStopped"
+      },
+      "propertyName": "status"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/MqttWorkerReady"
+      },
+      {
+        "$ref": "#/$defs/MqttWorkerStopped"
+      },
+      {
+        "$ref": "#/$defs/MqttWorkerRecovery"
+      }
+    ]
+  },
+  "start": {
+    "additionalProperties": false,
+    "properties": {
+      "command": {
+        "const": "start",
+        "title": "Command",
+        "type": "string"
+      },
+      "contract": {
+        "const": "piphi.mqtt-worker-control.v1",
+        "title": "Contract",
+        "type": "string"
+      }
+    },
+    "required": [
+      "contract",
+      "command"
+    ],
+    "title": "MqttWorkerStart",
+    "type": "object"
+  }
+}
