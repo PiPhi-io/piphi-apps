@@ -147,6 +147,7 @@ class MqttNativeBundleTests(unittest.TestCase):
                         "app/dist/src/native-identity.js", "app/dist/src/native-generation.js",
                         "app/dist/src/native-worker.js", "app/dist/src/native-runtime.js", "app/dist/src/native-cli.js",
                         "app/dist/src/native-guard-client.js", "app/dist/src/native-guardian.js", "app/dist/src/native-process.js",
+                        "app/dist/src/native-bundle.js",
                         "app/node_modules/mqtt/package.json"):
             lock = copy.deepcopy(self.lock)
             lock["files"] = [entry for entry in lock["files"] if entry["path"] != missing]

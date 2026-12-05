@@ -26,6 +26,7 @@ APP_MODULES = (
     "native-config", "native-permissions", "native-state", "native-identity", "native-generation",
     "native-worker", "native-runtime", "native-cli",
     "native-guard-client", "native-guardian", "native-process",
+    "native-bundle",
 )
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 

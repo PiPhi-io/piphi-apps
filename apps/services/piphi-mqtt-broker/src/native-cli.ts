@@ -2,6 +2,7 @@ import { loadNativeBrokerConfig } from "./native-config.js";
 import { createNativeBrokerRuntime } from "./native-runtime.js";
 import { runNativeWorker } from "./native-worker.js";
 import { NativeStateRecoveryRequired } from "./native-state.js";
+import { resolveNativeBundle } from "./native-bundle.js";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -11,14 +12,18 @@ async function main(): Promise<void> {
     return args[index + 1];
   };
   if (args.includes("--help")) {
-    console.log("Development only: --development --state-root <private existing root> --binary <absolute Mosquitto path> --sha256 <reviewed binary hash> [--allow-lan]");
+    console.log("Development only: --development --state-root <private existing root> (--bundle-root <portable bundle> | --binary <absolute Mosquitto path> --sha256 <reviewed binary hash>) [--port <port>] [--allow-lan]");
     return;
   }
   if (!args.includes("--development") || !["win32", "darwin"].includes(process.platform)) throw new Error("Development opt-in required");
   const plan = loadNativeBrokerConfig({
     platform: process.platform as "win32" | "darwin", stateRoot: value("--state-root"), allowLanBinding: args.includes("--allow-lan"),
-  });
-  const runtime = await createNativeBrokerRuntime(plan, { executable: value("--binary"), sha256: value("--sha256") });
+  }, args.includes("--port") ? { ...process.env, PORT: value("--port") } : process.env);
+  if (args.includes("--bundle-root") && (args.includes("--binary") || args.includes("--sha256"))) throw new Error("Ambiguous binary selection");
+  const binary = args.includes("--bundle-root")
+    ? await resolveNativeBundle(value("--bundle-root"), plan.platform, process.arch)
+    : { executable: value("--binary"), sha256: value("--sha256") };
+  const runtime = await createNativeBrokerRuntime(plan, binary);
   const stop = new AbortController();
   const cancel = () => stop.abort();
   process.on("SIGINT", cancel);

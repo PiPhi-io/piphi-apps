@@ -146,6 +146,7 @@ continuous liveness or rotate a running broker. Graceful exit is not proof of
 power-loss durability or successful persistence writes. A broker dying after
 commit leaves a committed generation but no advertised running worker.
 
-The next implementation work is a usable optional native distribution, while
-Docker remains the intended default route.
+The optional [portable development layout](native-portable.md) adds a bundled
+Node launcher and manifest-based broker selection. Docker remains the intended
+default route; a redistributable native release is still separate work.
 Manifest eligibility remains disabled and this PR remains draft.
