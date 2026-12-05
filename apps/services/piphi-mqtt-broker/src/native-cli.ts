@@ -5,6 +5,7 @@ import { NativeStateRecoveryRequired } from "./native-state.js";
 import { resolveNativeBundle } from "./native-bundle.js";
 import { bindNativeChiefControl } from "./native-control.js";
 import { chiefControlContract, type MqttWorkerEvent } from "./native-chief-contract.js";
+import { nativeLaunchMode } from "./native-mode.js";
 
 const chiefMode = process.argv.includes("--chief-control");
 type WithoutContract<T> = T extends unknown ? Omit<T, "contract"> : never;
@@ -20,10 +21,10 @@ async function main(): Promise<void> {
     return args[index + 1];
   };
   if (args.includes("--help")) {
-    console.log("Development only: --development --state-root <private existing root> (--bundle-root <portable bundle> | --binary <absolute Mosquitto path> --sha256 <reviewed binary hash>) [--port <port>] [--allow-lan]");
+    console.log("Managed: --managed --chief-control --bundle-root <admitted bundle> --state-root <Chief-owned private root>. Manual: --development --state-root <private existing root> (--bundle-root <portable bundle> | --binary <absolute Mosquitto path> --sha256 <reviewed binary hash>) [--port <port>] [--allow-lan]");
     return;
   }
-  if (!args.includes("--development") || !["win32", "darwin"].includes(process.platform)) throw new Error("Development opt-in required");
+  nativeLaunchMode(args, process.platform);
   const stop = new AbortController();
   const cancel = () => stop.abort();
   process.on("SIGINT", cancel);
@@ -69,6 +70,6 @@ main().catch(error => {
     process.exitCode = 1;
     return;
   }
-  console.error("Native development worker failed; no backend has been enabled.");
+  console.error("Native MQTT worker failed.");
   process.exitCode = 1;
 });

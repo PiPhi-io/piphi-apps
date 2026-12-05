@@ -73,7 +73,7 @@ function inferNamespace(value: unknown, field: string, prefix: string): string {
 }
 
 function assertFilters(value: unknown, field: string, prefix: string, namespace: string): string[] {
-  if (!Array.isArray(value) || value.length === 0) throw new Error(`${field} must contain at least one topic filter`);
+  if (!Array.isArray(value)) throw new Error(`${field} must be an array of topic filters`);
   return value.map((filter) => {
     if (typeof filter !== "string" || /[\r\n\0]/.test(filter) || !filter.startsWith(`${prefix}/${namespace}/`) || filter.includes("$SYS") || filter.includes("$CONTROL")) {
       throw new Error(`${field} must stay beneath ${prefix}/${namespace}/ and cannot access reserved topics`);
