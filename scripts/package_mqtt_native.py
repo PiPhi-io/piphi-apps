@@ -41,10 +41,10 @@ def safe_path(value):
     parts = value.split("/")
     require(
         parts and all(
-            re.fullmatch(r"[A-Za-z0-9_@+.-]+", part)
+            re.fullmatch(r"[A-Za-z0-9_@+.-](?:[A-Za-z0-9_@+ .-]*[A-Za-z0-9_@+.-])?", part)
             and part not in (".", "..")
             and not part.endswith(".")
-            and part.split(".")[0].casefold() not in RESERVED
+            and part.split(".")[0].rstrip(" ").casefold() not in RESERVED
             for part in parts
         ),
         "Unsafe or nonportable payload path",

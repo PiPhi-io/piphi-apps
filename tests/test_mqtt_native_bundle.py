@@ -128,11 +128,15 @@ class MqttNativeBundleTests(unittest.TestCase):
     def test_path_traversal_and_nonportable_names_rejected(self):
         for path in (
             "../outside", "/etc/passwd", "C:/secret", r"bin\evil.exe", "bin/../evil",
-            "bin//evil", "bin/CON.exe", "app/NUL", "app/foo.", "app/evil:stream",
-            "app/.env", "app/secrets/password", "app/state/password", "app/a\nb",
+            "bin//evil", "bin/CON.exe", "bin/CON .exe", "app/NUL", "app/foo.", "app/evil:stream",
+            "app/.env", "app/secrets/password", "app/state/password", "app/a\nb", "app/trailing ",
         ):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 bundle.safe_path(path)
+
+    def test_portable_interior_spaces_preserve_real_npm_package_files(self):
+        self.assertEqual(str(bundle.safe_path("app/node_modules/help-me/fixture/hello world.txt")),
+                         "app/node_modules/help-me/fixture/hello world.txt")
 
     def test_case_alias_and_file_directory_conflicts_rejected(self):
         for path in ("bin/NODE.exe", "app/package.json/child"):
