@@ -81,3 +81,9 @@ test("release contract keeps exact-artifact qualification separate and immutable
   assert.match(qualifier, /EXPECTED_REVISION/);
   assert.match(dockerfile, /HEALTHCHECK/);
 });
+
+test("Windows checkouts cannot leave a CRLF Linux entrypoint in the image", () => {
+  assert.ok(dockerfile.includes("sed -i 's/\\r$//' /app/docker/*.sh"));
+  const attributes = readFileSync(new URL("../.gitattributes", import.meta.url), "utf8");
+  assert.match(attributes, /docker\/\*\.sh text eol=lf/);
+});

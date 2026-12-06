@@ -44,6 +44,7 @@ RUN apk add --no-cache \
       "openssl=${OPENSSL_VERSION}" \
       "su-exec=${SU_EXEC_VERSION}" \
       "libstdc++=${LIBSTDCXX_VERSION}" \
+    && sed -i 's/\r$//' /app/docker/*.sh \
     && chmod +x /app/docker/entrypoint.sh /app/docker/credentials-admin.sh /app/docker/tls-admin.sh /app/docker/storage-admin.sh \
     && mkdir -p /mosquitto/config /mosquitto/data /mosquitto/log \
     && chown -R mosquitto:mosquitto /mosquitto/config /mosquitto/data /mosquitto/log \
