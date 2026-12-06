@@ -13,7 +13,7 @@
   "reviewed_package_updates": {
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
-      "source_revision": "341ac0d3ccf7833cb1f6dbf46bad53b0abdc054d",
+      "source_revision": "6ae12b4585ab391ab918240a0aea0db55602d979",
       "reason": "Review MQTT 0.5.0 source: Node 24, explicit Windows Docker/default and managed-native prerequisites, private fresh-health/recovery worker, publisher-bound packaging and matching package metadata. This is not signing, publication or Docker Desktop execution evidence. All other package baselines remain unchanged."
     }
   },

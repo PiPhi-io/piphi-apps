@@ -17,7 +17,7 @@
     "legacy-declarations-preserved": 9,
     "reviewed-options": 1
   },
-  "policy_sha256": "6832c2626af9f36e0f4515f86ca31869de1dfef5b6e13b111597133cdb87c41c",
+  "policy_sha256": "69da202c51f6b93e8b9115bb17961b03e004ab50237ba3d46fbbcb243b192309",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -30,7 +30,7 @@
   "reviewed_package_updates": {
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
-      "source_revision": "341ac0d3ccf7833cb1f6dbf46bad53b0abdc054d",
+      "source_revision": "6ae12b4585ab391ab918240a0aea0db55602d979",
       "reason": "Review MQTT 0.5.0 source: Node 24, explicit Windows Docker/default and managed-native prerequisites, private fresh-health/recovery worker, publisher-bound packaging and matching package metadata. This is not signing, publication or Docker Desktop execution evidence. All other package baselines remain unchanged."
     }
   },
@@ -87,7 +87,7 @@
       "apps/services/piphi-modbus-rtu-sidecar/src/piphi_modbus_rtu_sidecar/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
     },
     "piphi-mqtt-broker": {
-      "apps/services/piphi-mqtt-broker/Dockerfile": "e6b7497c2f5698b7851c0d5befece7c49c343a358615d009404cdf0ac909ec0f",
+      "apps/services/piphi-mqtt-broker/Dockerfile": "165cfc3a6021f2fb4729081e86c31737dde6998d050e0b0e60b57632c1cb5204",
       "apps/services/piphi-mqtt-broker/README.md": "bd30d420302d61534b74cace16fd3661853eeefde8220859ddfbf3dc82ceb5f0",
       "apps/services/piphi-mqtt-broker/package.json": "76545c0dc2b36fecaad9b00267e19c63e87397233c37f1305d9ac89c0026b7a0",
       "apps/services/piphi-mqtt-broker/piphi-app.json": "b6b47a6f0cd34b4b2958e962ec21043ef91fa684017b82d176b364ad84abe7f7"
@@ -882,7 +882,7 @@
       "version": "0.5.0",
       "manifest": "apps/services/piphi-mqtt-broker/src/manifest.json",
       "schema_version": 1,
-      "source_revision": "341ac0d3ccf7833cb1f6dbf46bad53b0abdc054d",
+      "source_revision": "6ae12b4585ab391ab918240a0aea0db55602d979",
       "recommendation": "docker-preferred",
       "activation": "reviewed-options",
       "windows_backends": [
