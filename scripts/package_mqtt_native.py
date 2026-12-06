@@ -28,6 +28,7 @@ APP_MODULES = (
     "native-guard-client", "native-guardian", "native-process",
     "native-bundle",
     "native-control", "native-chief-contract",
+    "native-mode", "native-managed", "native-windows-helper",
 )
 RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
@@ -90,7 +91,42 @@ def check_binary(data, platform, arch):
         require(cpu == {"x64": 0x01000007, "arm64": 0x0100000C}[arch], "Mach-O architecture mismatch")
 
 
-def assemble(staging: Path):
+def signed_payload_digest(data: bytes):
+    """Read only the Authenticode-covered .text resource, never the overlay."""
+    try:
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[:2] != b"MZ" or data[pe:pe + 4] != b"PE\0\0":
+            raise ValueError
+        sections = struct.unpack_from("<H", data, pe + 6)[0]
+        optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+        optional = pe + 24
+        magic = struct.unpack_from("<H", data, optional)[0]
+        if magic not in {0x10B, 0x20B} or not 1 <= sections <= 96:
+            raise ValueError
+        directories = optional + (112 if magic == 0x20B else 96)
+        certificate, certificate_size = struct.unpack_from("<II", data, directories + 4 * 8)
+        table = optional + optional_size
+        markers = []
+        for index in range(sections):
+            entry = table + index * 40
+            if data[entry:entry + 8].rstrip(b"\0") != b".text":
+                continue
+            size, start = struct.unpack_from("<II", data, entry + 16)
+            end = start + size
+            if start < table + sections * 40 or end > len(data):
+                raise ValueError
+            if certificate_size and start < certificate + certificate_size and end > certificate:
+                raise ValueError
+            markers.extend(re.findall(rb"PIPHI_MQTT_PAYLOAD_SHA256=([a-f0-9]{64})", data[start:end]))
+        if len(markers) != 1:
+            raise ValueError
+        return markers[0].decode()
+    except (struct.error, ValueError, IndexError):
+        raise ValueError("MQTT signed payload binding is missing or malformed") from None
+
+
+def assemble(staging: Path, *, managed: bool = False, prepare_binding: bool = False):
+    require(not prepare_binding or managed, "Payload binding preparation requires managed mode")
     require(staging.is_absolute(), "Use an absolute private staging path")
     # Do not resolve away a symlink before checking it.
     for path in (staging, *staging.parents):
@@ -163,10 +199,31 @@ def assemble(staging: Path):
         expected_name = "piphi-mqtt-broker" if name == "app/package.json" else "mqtt"
         require(metadata.get("name") == expected_name, "Unexpected package identity")
         require(bool(metadata.get("version")), "Package version required")
-    require(json.loads(payload["app/package.json"]).get("version") == "0.4.2",
-            "PiPhi package version must match the reviewed baseline")
+    version = json.loads(payload["app/package.json"]).get("version")
+    require(isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version), "Invalid PiPhi package version")
+    if managed:
+        require((platform, arch) == ("windows", "x64"), "Managed release currently targets Windows x64")
+        require("bin/piphi-mqtt.exe" in payload, "Managed release requires a PiPhi-owned signable launcher")
+        payload["piphi-runtime.json"] = (json.dumps({
+            "contract": "piphi.native-runtime-bundle.v1", "runtime_contract": "piphi.runtime-mqtt.v1",
+            "package_id": "piphi-mqtt-broker", "package_version": version,
+            "source_revision": lock["source_revision"],
+            "entrypoint": "bin/piphi-mqtt.exe", "working_directory": ".",
+        }, sort_keys=True) + "\n").encode()
+        binding = (json.dumps({
+            "schema_version": 1, "package_id": "piphi-mqtt-broker", "package_version": version,
+            "source_revision": lock["source_revision"],
+            "files": {
+                name: hashlib.sha256(data).hexdigest()
+                for name, data in sorted(payload.items()) if name != "bin/piphi-mqtt.exe"
+            },
+        }, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        if not prepare_binding:
+            require(signed_payload_digest(payload["bin/piphi-mqtt.exe"]) == hashlib.sha256(binding).hexdigest(),
+                    "MQTT publisher payload binding mismatch; rebuild and sign the bound launcher")
+        payload["payload-integrity.json"] = binding
     manifest = {
-        "schema_version": 1, "package": "piphi-mqtt-broker", "version": "0.4.2",
+        "schema_version": 1, "package": "piphi-mqtt-broker", "version": version,
         "platform": platform, "arch": arch, "source_revision": lock["source_revision"],
         "declared_runtime_versions": versions,
         "input_lock_sha256": hashlib.sha256(raw).hexdigest(),
@@ -176,7 +233,13 @@ def assemble(staging: Path):
             (Path(__file__).resolve().parents[1] / "contracts/mqtt-worker-control.v1.schema.json").read_text(encoding="utf-8")
         )["start"]["properties"]["contract"]["const"],
         "files": [records[name] for name in sorted(records)],
+        "runtime_contract": "piphi.runtime-mqtt.v1" if managed else None,
+        "admission_required": True,
     }
+    if prepare_binding:
+        # This returns a signing input only, never an executable/archive or
+        # an admitted bundle. Final assembly always checks the bound launcher.
+        return binding, manifest
     # Freeze verified bytes before producing an archive; never reread mutable
     # source files while writing it.
     payload["bundle-manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
@@ -196,12 +259,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staging", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--managed", action="store_true")
+    parser.add_argument("--prepare-binding", action="store_true",
+                        help="write only payload-integrity.json for the launcher build, not an archive")
     args = parser.parse_args()
     output = args.output.absolute()
-    require(output.suffix == ".zip", "Candidate archive must use .zip")
+    require(output.suffix == (".json" if args.prepare_binding else ".zip"), "Unexpected output extension")
     require(not output.exists(), "Refuse to overwrite an existing archive")
     require(not output.is_relative_to(args.staging.absolute()), "Output must be outside staging")
-    data, manifest = assemble(args.staging)
+    data, manifest = assemble(args.staging, managed=args.managed, prepare_binding=args.prepare_binding)
     # Exclusive creation protects an existing output even if it appeared during
     # validation. No parent directories or host state are provisioned.
     with output.open("xb") as stream:

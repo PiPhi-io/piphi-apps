@@ -6,6 +6,7 @@ import { renderMosquittoConfig } from "./mosquitto.js";
 
 export type NativePlatform = "win32" | "darwin";
 export interface NativeBrokerPlan {
+  readonly ownershipToken?: string;
   readonly platform: NativePlatform;
   readonly stateRoot: string;
   readonly configDir: string;

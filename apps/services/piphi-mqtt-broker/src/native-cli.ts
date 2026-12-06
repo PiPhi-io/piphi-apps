@@ -6,6 +6,7 @@ import { resolveNativeBundle } from "./native-bundle.js";
 import { bindNativeChiefControl } from "./native-control.js";
 import { chiefControlContract, type MqttWorkerEvent } from "./native-chief-contract.js";
 import { nativeLaunchMode } from "./native-mode.js";
+import { loadManagedInputs } from "./native-managed.js";
 
 const chiefMode = process.argv.includes("--chief-control");
 type WithoutContract<T> = T extends unknown ? Omit<T, "contract"> : never;
@@ -24,7 +25,7 @@ async function main(): Promise<void> {
     console.log("Managed: --managed --chief-control --bundle-root <admitted bundle> --state-root <Chief-owned private root>. Manual: --development --state-root <private existing root> (--bundle-root <portable bundle> | --binary <absolute Mosquitto path> --sha256 <reviewed binary hash>) [--port <port>] [--allow-lan]");
     return;
   }
-  nativeLaunchMode(args, process.platform);
+  const mode = nativeLaunchMode(args, process.platform);
   const stop = new AbortController();
   const cancel = () => stop.abort();
   process.on("SIGINT", cancel);
@@ -36,9 +37,13 @@ async function main(): Promise<void> {
       chiefEvent({ status: "stopped" });
       return;
     }
-    const plan = loadNativeBrokerConfig({
+    const managed = mode === "managed"
+      ? await loadManagedInputs(value("--state-root"), value("--managed-inputs"), process.platform as "win32" | "darwin") : undefined;
+    const environment = managed?.environment ?? process.env;
+    const basePlan = loadNativeBrokerConfig({
       platform: process.platform as "win32" | "darwin", stateRoot: value("--state-root"), allowLanBinding: args.includes("--allow-lan"),
-    }, args.includes("--port") ? { ...process.env, PORT: value("--port") } : process.env);
+    }, args.includes("--port") ? { ...environment, PORT: value("--port") } : environment);
+    const plan = Object.freeze({ ...basePlan, ownershipToken: managed?.ownershipToken });
     if (args.includes("--bundle-root") && (args.includes("--binary") || args.includes("--sha256"))) throw new Error("Ambiguous binary selection");
     const binary = args.includes("--bundle-root")
       ? await resolveNativeBundle(value("--bundle-root"), plan.platform, process.arch)
@@ -46,6 +51,8 @@ async function main(): Promise<void> {
     const runtime = await createNativeBrokerRuntime(plan, binary);
     await runNativeWorker(plan, runtime, {
       signal: stop.signal,
+      healthIntervalMs: mode === "managed" ? 15_000 : undefined,
+      onHealthy: generation => chiefEvent({ status: "healthy", generation: generation.id }),
       onReady: (generation, pid) => {
         const event = { status: "ready" as const, generation: generation.id, pid, port: generation.connection.port };
         if (chiefMode) chiefEvent(event);

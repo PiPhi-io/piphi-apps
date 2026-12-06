@@ -2,22 +2,37 @@
   "manifest_version": "1.0",
   "kind": "platform_service",
   "id": "piphi.service.mqtt-broker",
-  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "docker-preferred", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["broker-principal-acls", "broker-tls-policy", "durable-broker-state"], "notes": "Keep Mosquitto/container dependencies; qualify TLS/principal ACLs, protected credentials and durable broker state.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "Mosquitto publishes supported Windows binary installers, macOS Homebrew and Linux package paths. TLS/ACL requirements do not inherently require Docker. Evidence: https://mosquitto.org/download/. Inference/limits: docs/backend-research.json#piphi-mqtt-broker; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
-  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["broker-principal-acls", "broker-tls-policy", "durable-broker-state", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["broker-principal-acls", "broker-tls-policy", "docker-linux-engine", "durable-broker-state", "host-container-routing", "windows-runtime-qualification"]}}}}},
+  "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "docker-preferred", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["broker-principal-acls", "broker-tls-policy", "durable-broker-state"], "notes": "Keep Mosquitto/container dependencies; qualify TLS/principal ACLs, protected credentials and durable broker state.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "docker", "macos": "native"}, "preference_reason": "Docker remains the default MQTT deployment; Windows x64 native is an explicit Docker-free option. Managed native source implements private state, TLS/principal ACLs, fresh health and owned crash recovery. Source evidence does not qualify signing, release admission or Docker Desktop execution; macOS remains unqualified.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "source-present", "approach": "Default to an approved Linux-container engine; offer Windows x64 managed native only when explicitly selected and admitted by a compatible local Chief.", "remaining_work": ["Publish a publisher-bound signed native artifact with real SBOM/provenance and verify normal Core artifact discovery/admission.", "Run focused Docker Desktop private-mount and host/container-routing checks on an approved Linux-container engine; retain candidate eligibility until release gates are met."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
+  "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported", "requirements": ["mqtt.linux-engine"]}}}, "windows": {"preferred_backend": "docker", "backends": {"native": {"status": "supported", "requirements": ["mqtt.local-chief", "mqtt.native-artifact"]}, "docker": {"status": "supported", "requirements": ["mqtt.linux-engine"]}}}}},
   "name": "MQTT Broker",
   "description": "Shared MQTT broker for PiPhi integrations and helpers.",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "platforms": [
-    "linux"
+    "linux",
+    "windows"
   ],
   "runtime": {
+    "windows": {
+      "type": "container",
+      "health": {"type": "container"},
+      "container": {
+        "image": "ghcr.io/piphi-io/mqtt-broker:0.5.0",
+        "environment": {
+          "MQTT_ALLOW_PLAINTEXT": "false",
+          "MQTT_TLS_ENABLED": "true",
+          "MQTT_TLS_REQUIRE_CLIENT_CERTIFICATE": "false"
+        },
+        "ports": [{"container": 1883}],
+        "restart_policy": {"name": "unless-stopped"}
+      }
+    },
     "linux": {
       "type": "container",
       "health": {
         "type": "container"
       },
       "container": {
-        "image": "ghcr.io/piphi-io/mqtt-broker:0.4.2",
+        "image": "ghcr.io/piphi-io/mqtt-broker:0.5.0",
         "environment": {
           "MQTT_ALLOW_PLAINTEXT": "false",
           "MQTT_TLS_ENABLED": "true",

@@ -119,3 +119,23 @@ test("uncertain process ownership does not roll back beneath a possibly live bro
   }), error => error instanceof NativeStateRecoveryRequired);
   assert.deepEqual(events, ["prepare", "activate", "start"]);
 });
+
+test("managed health repeats authenticated probes and stops after a failed fresh probe", async () => {
+  const events: string[] = [];
+  const host = runtime(events, "ready");
+  let probes = 0;
+  const original = host.adapter.probe;
+  host.adapter.probe = async (...args) => {
+    await original(...args);
+    if (++probes === 3) throw new Error("Broker stopped answering");
+  };
+  try {
+    await assert.rejects(superviseNativeBroker(transaction(events), host.adapter, credentials, {
+      signal: new AbortController().signal, startupTimeoutMs: 3000,
+      healthIntervalMs: 100, onHealthy: () => events.push("healthy"),
+    }), /Native worker/);
+    assert.equal(probes, 3);
+    assert.equal(events.filter(event => event === "healthy").length, 1);
+    assert.equal(events.at(-1), "stop");
+  } finally { await host.cleanup(); }
+});

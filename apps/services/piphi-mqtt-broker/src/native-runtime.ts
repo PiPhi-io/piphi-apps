@@ -84,6 +84,7 @@ async function probeOnce(
         protocolVersion: 5, username: credentials.username, password: credentials.password,
         clientId: credentials.username, clean: true, reconnectPeriod: 0, connectTimeout: 3000,
         rejectUnauthorized: true, ca, cert, key,
+        servername: generation.connection.serverName,
       });
       const finish = (error?: Error) => {
         if (finished) return;

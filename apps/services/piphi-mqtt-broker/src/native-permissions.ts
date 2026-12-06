@@ -4,6 +4,7 @@ import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 
 import { nativePathWithin, type NativeBrokerPlan } from "./native-config.js";
+import { scopedWindowsOperation } from "./native-windows-helper.js";
 
 const execute = promisify(execFile);
 const MAX_ENTRIES = 4096;
@@ -82,6 +83,11 @@ export function windowsPermissionEnvironment(source: NodeJS.ProcessEnv = process
 }
 
 async function windowsAcl(path: string, isRoot: boolean): Promise<void> {
+  const scoped = scopedWindowsOperation("inspect", path);
+  if (scoped) {
+    assertPrivateWindowsAcl(await scoped as WindowsAclReceipt, isRoot);
+    return;
+  }
   // Anchor the OS utility, don't resolve "powershell" from a caller's PATH.
   const windows = process.env.SystemRoot;
   if (!windows || !/^[A-Za-z]:\\Windows$/i.test(windows)) throw new Error("Windows system utility location unavailable");

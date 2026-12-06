@@ -1,6 +1,6 @@
 {
   "name": "piphi-mqtt-broker",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "description": "Managed MQTT broker platform service for PiPhi.",
   "type": "module",
@@ -14,7 +14,7 @@
     "test": "node --test --import tsx tests/*.test.ts"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "devDependencies": {
     "@types/node": "^22.14.1",

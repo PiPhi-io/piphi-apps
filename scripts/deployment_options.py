@@ -66,7 +66,7 @@ def validate_deployment_review(value):
     if not isinstance(revision, str) or len(revision) != 40 or any(char not in "0123456789abcdef" for char in revision):
         raise ValueError("deployment_review must pin a source commit")
     categories = {"native-preferred", "docker-preferred", "either", "hardware-dependent", "implementation-blocked"}
-    actions = {"candidate-options", "hardware-selection-required", "legacy-declarations-preserved", "implementation-blocked"}
+    actions = {"candidate-options", "hardware-selection-required", "legacy-declarations-preserved", "implementation-blocked", "reviewed-options"}
     if not isinstance(value["recommendation"], str) or value["recommendation"] not in categories:
         raise ValueError("deployment_review has unknown recommendation")
     if not isinstance(value["activation"], str) or value["activation"] not in actions:

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { nativeAbsolutePath, nativePathWithin, type NativeBrokerPlan } from "./native-config.js";
 import { inspectNativeState, windowsPermissionEnvironment } from "./native-permissions.js";
+import { scopedWindowsOperation, withWindowsPrivateHelper } from "./native-windows-helper.js";
 
 export interface NativeState {
   createPrivate(relativePath: string, bytes: Uint8Array): Promise<void>;
@@ -58,6 +59,8 @@ if ($env:PIPHI_STATE_OPERATION -eq 'create') {
 `;
 
 async function windowsOperation(operation: "create" | "move" | "replace", path: string, bytes?: Buffer, destination = ""): Promise<void> {
+  const scoped = scopedWindowsOperation(operation, path, destination, bytes);
+  if (scoped) { await scoped; return; }
   const environment = windowsPermissionEnvironment();
   const task = execute(join(environment.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
     "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
@@ -111,6 +114,10 @@ async function syncDirectory(path: string): Promise<void> {
  * until a launcher/admission path has been independently reviewed.
  */
 export async function withNativeState<T>(plan: NativeBrokerPlan, action: (state: NativeState) => Promise<T>): Promise<T> {
+  return withWindowsPrivateHelper(plan.stateRoot, () => withNativeStateScope(plan, action));
+}
+
+async function withNativeStateScope<T>(plan: NativeBrokerPlan, action: (state: NativeState) => Promise<T>): Promise<T> {
   let lease: { path: string; bytes: Buffer; identity: Stamp; root: Stamp } | undefined;
   let accepting = true;
   let queue: Promise<void> = Promise.resolve();
@@ -122,7 +129,8 @@ export async function withNativeState<T>(plan: NativeBrokerPlan, action: (state:
     await inspectNativeState(plan);
     const rootIdentity = await lstat(root, { bigint: true });
     const path = join(root, ".piphi-owner.lock");
-    const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, token: randomUUID() }) + "\n");
+    if (plan.ownershipToken !== undefined && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(plan.ownershipToken)) throw failure();
+    const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, token: plan.ownershipToken ?? randomUUID() }) + "\n");
     const identity = await createPrivateFile(path, bytes);
     lease = { path, bytes, identity, root: rootIdentity };
     await syncDirectory(root);

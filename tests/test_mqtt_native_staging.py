@@ -219,12 +219,12 @@ class CompleteStagingTests(NpmFixture):
         self.assertFalse(any("dev-tool" in name for name in files))
         self.assertFalse(any(".env" in name or "private-state" in name for name in files))
 
-    def test_missing_notice_and_piphi_terms_report_blockers_without_creating_output(self):
+    def test_upstream_notice_remains_required_but_piphi_terms_are_informational(self):
         spec = self.spec()
         spec["app_license"] = None
         (self.root / "node_modules/mqtt/LICENSE").unlink()
         report = staging.audit_inputs(spec)
-        self.assertTrue(any("PiPhi" in item for item in report["blockers"]))
+        self.assertTrue(any("PiPhi" in item for item in report["warnings"]))
         self.assertTrue(any("node_modules/mqtt" in item for item in report["blockers"]))
         output = self.root / "must-not-exist"
         with self.assertRaisesRegex(ValueError, "blockers"):
@@ -234,6 +234,7 @@ class CompleteStagingTests(NpmFixture):
     def test_audit_cli_reports_blockers_with_exit_one_and_no_staging_writes(self):
         spec = self.spec()
         spec["app_license"] = None
+        (self.root / "node_modules/mqtt/LICENSE").unlink()
         path = self.root / "inputs.json"
         path.write_text(json.dumps(spec))
         before = {item.relative_to(self.root).as_posix() for item in self.root.rglob("*")}
@@ -242,7 +243,8 @@ class CompleteStagingTests(NpmFixture):
         ], capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         report = json.loads(result.stdout)
-        self.assertTrue(any("PiPhi" in blocker for blocker in report["blockers"]))
+        self.assertTrue(any("PiPhi" in warning for warning in report["warnings"]))
+        self.assertTrue(any("node_modules/mqtt" in blocker for blocker in report["blockers"]))
         self.assertEqual(before, {item.relative_to(self.root).as_posix() for item in self.root.rglob("*")})
 
     def test_missing_dll_and_wrong_native_hash_block_staging(self):

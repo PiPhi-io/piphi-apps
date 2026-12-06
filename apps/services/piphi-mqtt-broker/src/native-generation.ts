@@ -11,7 +11,7 @@ import { renderMosquittoConfig } from "./mosquitto.js";
 
 const roles = ["passwordfile", "aclfile", "broker.conf", "ca.pem", "server-cert.pem", "server-key.pem", "health-cert.pem", "health-key.pem"] as const;
 type Role = typeof roles[number];
-interface Connection { host: string; port: number; tls: boolean; mtls: boolean }
+interface Connection { host: string; port: number; tls: boolean; mtls: boolean; serverName?: string }
 interface Descriptor {
   schemaVersion: 1;
   id: string;
@@ -72,7 +72,10 @@ export function buildNativeGeneration(
 ): NativeGenerationDraft {
   try {
     if (!validId(id)) throw invalid();
-    const connection: Connection = { host: plan.config.host, port: plan.config.port, tls: plan.config.tlsEnabled, mtls: plan.config.tlsRequireClientCertificate };
+    const connection: Connection = {
+      host: plan.config.host, port: plan.config.port, tls: plan.config.tlsEnabled, mtls: plan.config.tlsRequireClientCertificate,
+      ...(plan.config.tlsServerName ? { serverName: plan.config.tlsServerName } : {}),
+    };
     const files: Record<string, Buffer> = {
       passwordfile: Buffer.from(identity.passwordFile), aclfile: Buffer.from(identity.aclFile),
     };
@@ -147,6 +150,9 @@ async function resolveGeneration(plan: NativeBrokerPlan, id: string): Promise<Na
     || object.connection.port < 1 || object.connection.port > 65535
     || typeof object.connection.tls !== "boolean" || typeof object.connection.mtls !== "boolean") throw invalid();
   if (object.files.some(entry => !entry || typeof entry !== "object")) throw invalid();
+  if (object.connection.serverName !== undefined && (
+    typeof object.connection.serverName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(object.connection.serverName)
+  )) throw invalid();
   checkRoles(object.files.map(entry => entry.role), object.connection);
   const files: Record<string, string> = {};
   for (const entry of object.files) {

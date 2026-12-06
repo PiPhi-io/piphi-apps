@@ -1,6 +1,33 @@
 {
   "event": {
     "$defs": {
+      "MqttWorkerHealthy": {
+        "additionalProperties": false,
+        "properties": {
+          "contract": {
+            "const": "piphi.mqtt-worker-control.v1",
+            "title": "Contract",
+            "type": "string"
+          },
+          "generation": {
+            "format": "uuid",
+            "title": "Generation",
+            "type": "string"
+          },
+          "status": {
+            "const": "healthy",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract",
+          "status",
+          "generation"
+        ],
+        "title": "MqttWorkerHealthy",
+        "type": "object"
+      },
       "MqttWorkerReady": {
         "additionalProperties": false,
         "properties": {
@@ -112,6 +139,7 @@
     },
     "discriminator": {
       "mapping": {
+        "healthy": "#/$defs/MqttWorkerHealthy",
         "manual-recovery-required": "#/$defs/MqttWorkerRecovery",
         "ready": "#/$defs/MqttWorkerReady",
         "stopped": "#/$defs/MqttWorkerStopped"
@@ -127,6 +155,9 @@
       },
       {
         "$ref": "#/$defs/MqttWorkerRecovery"
+      },
+      {
+        "$ref": "#/$defs/MqttWorkerHealthy"
       }
     ]
   },

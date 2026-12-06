@@ -98,6 +98,45 @@ class MqttNativeBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             bundle.assemble(self.staging)
 
+    def test_managed_bundle_requires_owned_launcher_and_emits_mqtt_descriptor(self):
+        with self.assertRaisesRegex(ValueError, "signable launcher"):
+            bundle.assemble(self.staging, managed=True)
+        data = binary("windows", "x64")
+        (self.staging / "bin/piphi-mqtt.exe").write_bytes(data)
+        self.lock["files"].append({
+            "path": "bin/piphi-mqtt.exe", "sha256": hashlib.sha256(data).hexdigest(),
+            "source_url": "https://example.org/fixture/launcher", "license": "licenses/NOTICE.txt",
+        })
+        self.save(self.lock)
+        with self.assertRaisesRegex(ValueError, "payload binding"):
+            bundle.assemble(self.staging, managed=True)
+        binding, _ = bundle.assemble(self.staging, managed=True, prepare_binding=True)
+        digest = hashlib.sha256(binding).hexdigest()
+        data = bytearray(1024)
+        data[:128] = binary("windows", "x64")
+        struct.pack_into("<H", data, 70, 1)
+        struct.pack_into("<H", data, 84, 240)
+        struct.pack_into("<H", data, 88, 0x20B)
+        data[328:336] = b".text\0\0\0"
+        struct.pack_into("<II", data, 344, 512, 512)
+        marker = ("PIPHI_MQTT_PAYLOAD_SHA256=" + digest).encode()
+        data[512:512 + len(marker)] = marker
+        (self.staging / "bin/piphi-mqtt.exe").write_bytes(data)
+        self.lock["files"][-1]["sha256"] = hashlib.sha256(data).hexdigest()
+        self.save(self.lock)
+        archive_bytes, manifest = bundle.assemble(self.staging, managed=True)
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            descriptor = json.loads(archive.read("piphi-runtime.json"))
+            self.assertEqual(archive.read("payload-integrity.json"), binding)
+            inventory = json.loads(binding)["files"]
+            self.assertIn("piphi-runtime.json", inventory)
+            self.assertNotIn("bin/piphi-mqtt.exe", inventory)
+            self.assertEqual(descriptor["source_revision"], self.lock["source_revision"])
+        self.assertEqual(descriptor["runtime_contract"], "piphi.runtime-mqtt.v1")
+        self.assertEqual(descriptor["entrypoint"], "bin/piphi-mqtt.exe")
+        self.assertNotIn("endpoint", descriptor)
+        self.assertEqual(manifest["version"], descriptor["package_version"])
+        self.assertTrue(manifest["admission_required"])
     def test_wrong_os_and_architecture_rejected_even_with_valid_hash(self):
         for platform, arch in (("macos", "x64"), ("windows", "arm64")):
             with self.subTest(platform=platform, arch=arch):

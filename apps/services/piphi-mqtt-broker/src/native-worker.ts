@@ -3,6 +3,7 @@ import { withNativeIdentityTransaction } from "./native-generation.js";
 import { loadNativeHealthCredentials } from "./native-identity.js";
 import type { NativeBrokerPlan } from "./native-config.js";
 import { NativeStateRecoveryRequired } from "./native-state.js";
+import { setTimeout as pause } from "node:timers/promises";
 
 export interface NativeBrokerExit { code: number | null; signal: NodeJS.Signals | null }
 export interface NativeBrokerProcess {
@@ -19,6 +20,8 @@ export interface NativeWorkerOptions {
   signal: AbortSignal;
   startupTimeoutMs?: number;
   onReady?: (generation: NativeGeneration, pid: number) => void;
+  healthIntervalMs?: number;
+  onHealthy?: (generation: NativeGeneration) => void;
 }
 export async function superviseNativeBroker(
   tx: NativeIdentityTransaction, runtime: NativeBrokerRuntime,
@@ -27,6 +30,8 @@ export async function superviseNativeBroker(
   const failure = () => new Error("Native worker failed");
   const timeout = options.startupTimeoutMs ?? 10_000;
   if (!Number.isSafeInteger(timeout) || timeout < 100 || timeout > 60_000) throw failure();
+  if (options.healthIntervalMs !== undefined && (!Number.isSafeInteger(options.healthIntervalMs)
+    || options.healthIntervalMs < 100 || options.healthIntervalMs > 60_000)) throw failure();
   let child: NativeBrokerProcess | undefined;
   let stopTask: Promise<boolean> | undefined;
   let committed = false;
@@ -83,7 +88,29 @@ export async function superviseNativeBroker(
     committed = true;
     if (exit) throw failure();
     options.onReady?.(generation, child.pid);
-    await Promise.race([cancellation.promise, unexpectedExit]);
+    const healthStop = new AbortController();
+    const healthSignal = AbortSignal.any([options.signal, healthStop.signal]);
+    const monitor = async () => {
+      if (options.healthIntervalMs === undefined) return await cancellation.promise;
+      while (!healthSignal.aborted) {
+        try {
+          await pause(options.healthIntervalMs, undefined, { signal: healthSignal });
+          await runtime.probe(generation, credentials, AbortSignal.any([
+            healthSignal, AbortSignal.timeout(timeout),
+          ]));
+          if (!healthSignal.aborted) options.onHealthy?.(generation);
+        } catch {
+          if (!healthSignal.aborted) throw failure();
+        }
+      }
+    };
+    const monitoring = monitor();
+    try {
+      await Promise.race([cancellation.promise, unexpectedExit, monitoring]);
+    } finally {
+      healthStop.abort();
+      await monitoring.catch(() => {});
+    }
     if (!await stopOwned()) throw failure();
   } catch (error) {
     await stopOwned();

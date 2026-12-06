@@ -19,7 +19,7 @@ WINDOWS_SYSTEM_DLLS = {
     "iphlpapi.dll", "kernel32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll",
     "oleaut32.dll", "psapi.dll", "rpcrt4.dll", "secur32.dll", "shell32.dll",
     "shlwapi.dll", "user32.dll", "userenv.dll", "version.dll", "winhttp.dll",
-    "winmm.dll", "ws2_32.dll",
+    "winmm.dll", "ws2_32.dll", "mscoree.dll",
 }
 
 
@@ -322,7 +322,8 @@ def collect_inputs(spec: dict):
     npm = inventory_npm(app, lock)
     app_metadata = json.loads(regular(app, "package.json"))
     require(isinstance(app_metadata, dict) and app_metadata.get("name") == "piphi-mqtt-broker"
-            and app_metadata.get("version") == "0.4.2", "Unexpected application identity")
+            and isinstance(app_metadata.get("version"), str)
+            and re.fullmatch(r"\d+\.\d+\.\d+", app_metadata["version"]), "Unexpected application identity")
     require(app_metadata.get("dependencies", {}) == lock["packages"].get("", {}).get("dependencies", {}),
             "Application dependencies differ from lockfile")
 
@@ -369,9 +370,16 @@ def collect_inputs(spec: dict):
         add_notices(key, entries)
 
     app_license = license_paths.get(spec["app_license"]) if isinstance(spec["app_license"], str) else None
-    if not app_license:
-        blockers.append("PiPhi application redistribution terms have not been supplied")
+    warnings = []
     revision_url = "https://github.com/PiPhi-io/piphi-apps/tree/" + spec["source_revision"]
+    if not app_license:
+        warnings.append("PiPhi redistribution terms are not asserted by this operator bundle")
+        app_license = add_notices("piphi-source", [(
+            "SOURCE-NOTICE.txt",
+            ("PiPhi MQTT application source: " + revision_url +
+             "\nThis is a source provenance notice, not a redistribution grant.\n").encode(),
+            revision_url,
+        )])
     for name in ("package.json", *(f"dist/src/{module}.js" for module in APP_MODULES)):
         add("app/" + name, regular(app, name), revision_url, app_license)
     add("app/start-native.cmd", regular(app, "scripts/start-native.cmd"), revision_url, app_license)
@@ -407,7 +415,7 @@ def collect_inputs(spec: dict):
                 "Invalid native file entry")
         name = entry["name"]
         require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_+.-]+\.(exe|dll)", name)
-                and (name.endswith(".dll") or name in ("node.exe", "mosquitto.exe", "mosquitto_passwd.exe")),
+                and (name.endswith(".dll") or name in ("node.exe", "mosquitto.exe", "mosquitto_passwd.exe", "piphi-mqtt.exe")),
                 "Only broker/runtime executables and DLLs are accepted, not installers")
         require(name.lower() not in native, "Case-aliased native file")
         data = absolute_file(entry["input"])
@@ -426,6 +434,7 @@ def collect_inputs(spec: dict):
         "source_revision_declared": spec["source_revision"], "versions_declared": versions,
         "lockfile_sha256": hashlib.sha256(lock_bytes).hexdigest(),
         "npm": npm, "native": native_report, "blockers": sorted(blockers),
+        "warnings": warnings,
         "signed": False, "installable": False, "runtime_qualified": False,
         "license_review": "Notice presence/mapping only; not a legal determination or redistribution grant.",
     }
