@@ -1,0 +1,18 @@
+name: MQTT Docker acceptance
+
+on:
+  push:
+    branches: ["acceptance/mqtt-docker-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mqtt:
+    uses: ./.github/workflows/reusable-app-ci.yml
+    with:
+      app_path: apps/services/piphi-mqtt-broker
+      node: true
+      node_version: "24"
+      build_container: false
