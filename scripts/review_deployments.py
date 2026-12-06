@@ -452,8 +452,8 @@ def write_reports(policy, baseline, rows):
     (ROOT / "docs/deployment-review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Integration and service deployment review", "",
-        "**Source review, not Windows/device certification.** Candidate paths cannot execute.",
-        "Existing platforms, runtimes, versions, artifacts and dependency edges are preserved.", "",
+        "**Source review, not Windows/device certification.** Unreviewed candidate paths cannot execute.",
+        "The original catalog baseline is preserved; explicit package transitions pin separate immutable source commits.", "",
         f"Source baseline: `{policy['source_revision']}`. All {len(rows)} integration/service packages are covered.",
         f"Per-OS preference review: `{report['preference_source_revision']}`; packaging and entrypoint SHA-256 inputs are in the JSON report.",
         "Widgets are outside this runtime review. See [rollout notes](deployment-catalog-review.md).", "",
@@ -493,9 +493,10 @@ def write_reports(policy, baseline, rows):
             lines.append(f"- `{path}`: {update['reason']} [CI evidence]({update['evidence']}).")
             lines.append(f"  SHA-256 `{update['baseline_sha256']}` → `{update['reviewed_sha256']}`. Original baseline is retained.")
     lines += ["", "## Pinned source references", ""]
-    for folder, record in sorted(baseline["packages"].items()):
+    for folder, record in sorted(evidence_baseline["packages"].items()):
+        reference_revision = record.get("reviewed_source_revision", policy["source_revision"])
         links = [
-            f"[{path}](https://github.com/PiPhi-io/piphi-apps/blob/{policy['source_revision']}/{path})"
+            f"[{path}](https://github.com/PiPhi-io/piphi-apps/blob/{reference_revision}/{path})"
             for path in record["source_inputs"]
         ]
         lines.append(f"- **{record['id']}**: " + ", ".join(links))

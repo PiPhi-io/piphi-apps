@@ -11,12 +11,13 @@
     "native-preferred": 4
   },
   "activations": {
-    "candidate-options": 41,
+    "candidate-options": 40,
     "hardware-selection-required": 4,
     "implementation-blocked": 4,
-    "legacy-declarations-preserved": 9
+    "legacy-declarations-preserved": 9,
+    "reviewed-options": 1
   },
-  "policy_sha256": "8a137a1c49ff20b609948aa7e3b689129f3d2fbab8b3674084a0420b77249f65",
+  "policy_sha256": "6832c2626af9f36e0f4515f86ca31869de1dfef5b6e13b111597133cdb87c41c",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -26,7 +27,14 @@
       "evidence": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46954522420/job/143729591634"
     }
   },
-  "preference_policy_sha256": "25adbd33196f3de5bdd024e29eb9b6111152aaf313972beed2c6b7d0fa0a2138",
+  "reviewed_package_updates": {
+    "piphi-mqtt-broker": {
+      "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
+      "source_revision": "341ac0d3ccf7833cb1f6dbf46bad53b0abdc054d",
+      "reason": "Review MQTT 0.5.0 source: Node 24, explicit Windows Docker/default and managed-native prerequisites, private fresh-health/recovery worker, publisher-bound packaging and matching package metadata. This is not signing, publication or Docker Desktop execution evidence. All other package baselines remain unchanged."
+    }
+  },
+  "preference_policy_sha256": "122b6d0785b6dc3c4a8657fdf80f613697e0a7c81571baec58b3a15e039b9ad4",
   "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894",
   "preference_source_evidence": {
     "official-piphi-network-gps-integration": {
@@ -79,10 +87,10 @@
       "apps/services/piphi-modbus-rtu-sidecar/src/piphi_modbus_rtu_sidecar/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
     },
     "piphi-mqtt-broker": {
-      "apps/services/piphi-mqtt-broker/Dockerfile": "1129cd986ee9e96fd09c3c2b7bb91cda38f379d666b16963ec117c7e8a632add",
+      "apps/services/piphi-mqtt-broker/Dockerfile": "e6b7497c2f5698b7851c0d5befece7c49c343a358615d009404cdf0ac909ec0f",
       "apps/services/piphi-mqtt-broker/README.md": "bd30d420302d61534b74cace16fd3661853eeefde8220859ddfbf3dc82ceb5f0",
-      "apps/services/piphi-mqtt-broker/package.json": "5f37e73d7551f09a74f8c047ec222ba51eb5a262122e28413cae032893e09d88",
-      "apps/services/piphi-mqtt-broker/piphi-app.json": "81e34773cf6197b397a8f90a0fd96ceee6dcb4343bc3cb1167006dd3231eeb44"
+      "apps/services/piphi-mqtt-broker/package.json": "76545c0dc2b36fecaad9b00267e19c63e87397233c37f1305d9ac89c0026b7a0",
+      "apps/services/piphi-mqtt-broker/piphi-app.json": "b6b47a6f0cd34b4b2958e962ec21043ef91fa684017b82d176b364ad84abe7f7"
     },
     "piphi-network-433mhz": {
       "apps/integrations/piphi-network-433mhz/Dockerfile": "7097b9882de4d15365989261752d6c9ed8184dd3bd36d1275a79fae4a3cd1263",
@@ -871,12 +879,12 @@
       "folder": "piphi-mqtt-broker",
       "id": "piphi.service.mqtt-broker",
       "kind": "platform_service",
-      "version": "0.4.2",
+      "version": "0.5.0",
       "manifest": "apps/services/piphi-mqtt-broker/src/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "341ac0d3ccf7833cb1f6dbf46bad53b0abdc054d",
       "recommendation": "docker-preferred",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -891,10 +899,10 @@
       "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894",
       "platform_preferences": {
         "linux": "docker",
-        "windows": "native",
+        "windows": "docker",
         "macos": "native"
       },
-      "preference_reason": "Mosquitto publishes supported Windows binary installers, macOS Homebrew and Linux package paths. TLS/ACL requirements do not inherently require Docker. Evidence: https://mosquitto.org/download/. Inference/limits: docs/backend-research.json#piphi-mqtt-broker; not OS qualification.",
+      "preference_reason": "Docker remains the default MQTT deployment; Windows x64 native is an explicit Docker-free option. Managed native source implements private state, TLS/principal ACLs, fresh health and owned crash recovery. Source evidence does not qualify signing, release admission or Docker Desktop execution; macOS remains unqualified.",
       "platform_plans": {
         "linux": {
           "implementation_status": "source-present",
@@ -905,11 +913,11 @@
           ]
         },
         "windows": {
-          "implementation_status": "not-implemented",
-          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "implementation_status": "source-present",
+          "approach": "Default to an approved Linux-container engine; offer Windows x64 managed native only when explicitly selected and admitted by a compatible local Chief.",
           "remaining_work": [
-            "Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.",
-            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+            "Publish a publisher-bound signed native artifact with real SBOM/provenance and verify normal Core artifact discovery/admission.",
+            "Run focused Docker Desktop private-mount and host/container-routing checks on an approved Linux-container engine; Core enforces live engine/provider/artifact prerequisites, not manual qualification flags."
           ]
         },
         "macos": {
@@ -923,12 +931,13 @@
       },
       "has_execution_options": true,
       "existing_runtime_types": {
+        "windows": "container",
         "linux": "container"
       },
       "declared_services": [],
       "execution_preferences": {
         "linux": "docker",
-        "windows": "native"
+        "windows": "docker"
       }
     },
     {

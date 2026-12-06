@@ -10,6 +10,13 @@
       "evidence": "https://github.com/PiPhi-io/piphi-apps/actions/runs/46954522420/job/143729591634"
     }
   },
+  "reviewed_package_updates": {
+    "piphi-mqtt-broker": {
+      "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
+      "source_revision": "341ac0d3ccf7833cb1f6dbf46bad53b0abdc054d",
+      "reason": "Review MQTT 0.5.0 source: Node 24, explicit Windows Docker/default and managed-native prerequisites, private fresh-health/recovery worker, publisher-bound packaging and matching package metadata. This is not signing, publication or Docker Desktop execution evidence. All other package baselines remain unchanged."
+    }
+  },
   "decisions": {
     "official-piphi-network-gps-integration": ["hardware-dependent", "USB/NMEA serial requires a selected adapter and supported COM or forwarding path; preserve location privacy.", ["selected-serial-adapter", "serial-driver-ownership"]],
     "piphi-camera-stream": ["either", "Parent uses a shared media service; its backend choice does not choose the media service backend.", ["qualified-media-service", "authenticated-media-bindings"]],
