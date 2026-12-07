@@ -18,6 +18,7 @@ def test_windows_default_state_uses_user_local_app_data(
     assert persistence.state_path() == tmp_path / "PiPhi" / "openepaperlink-state.json"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows directory I/O behavior")
 def test_save_round_trips_without_opening_a_directory_on_windows(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -32,8 +33,8 @@ def test_save_round_trips_without_opening_a_directory_on_windows(
 
     monkeypatch.setattr(persistence.os, "open", windows_open)
     monkeypatch.setattr(sys, "platform", "win32")
-    destination = tmp_path / "state.json"
+    destination = tmp_path / "private" / "state.json"
     persistence.save_state({}, destination)
     assert persistence.load_state(destination) == {}
     assert directory_opens == []
-    assert list(tmp_path.iterdir()) == [destination]
+    assert list(destination.parent.iterdir()) == [destination]

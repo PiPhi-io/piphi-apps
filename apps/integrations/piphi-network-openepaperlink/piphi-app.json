@@ -15,7 +15,7 @@
     "enforcement": "full",
     "commands": [
       "pdm install --check",
-      "pdm run pytest --cov=piphi_network_openepaperlink --cov-branch --cov-fail-under=80",
+      "pdm run pytest --cov-config=coverage-posix.ini --cov=piphi_network_openepaperlink --cov-branch --cov-fail-under=80",
       "pdm run ruff check src tests",
       "pdm run ruff format --check src tests",
       "pdm run mypy src/piphi_network_openepaperlink",

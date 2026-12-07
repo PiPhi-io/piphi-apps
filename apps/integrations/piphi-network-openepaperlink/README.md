@@ -31,10 +31,29 @@ The read-only container requires its declared writable `/var/lib/piphi` state vo
 
 On native Windows, state defaults to `%LOCALAPPDATA%\PiPhi\openepaperlink-state.json`
 (falling back to the user's `AppData\Local` directory). `PIPHI_STATE_SNAPSHOT_PATH`
-overrides the state file on both platforms. Writes flush the temporary file before
-atomic replacement; POSIX additionally fsyncs the parent directory. Windows does
-not provide that directory-fsync guarantee through Python's `os.open`. Windows
-state privacy relies on the chosen directory's user ACLs, not POSIX mode bits.
+overrides the state file on both platforms. Windows creates the state directory
+and temporary file with a protected DACL granting only the current process user
+full control, before writing any state. Every read/write verifies the existing
+directory and file owner and exact DACL. Inherited/additional access rules,
+foreign ownership, reparse points (including ancestors), hardlinks, alternate
+streams and UNC paths are rejected, not adopted or repaired. Ancestor handles
+remain pinned against rename during I/O. The existing base directory must exist;
+the app creates only the final private state directory.
+
+Windows upgrades with legacy or unknown ACLs require explicit operator migration:
+stop the app, preserve any old state outside the active path according to your
+privacy/retention policy, and select a **new, absent state directory** under an
+existing local base using `PIPHI_STATE_SNAPSHOT_PATH`. Do not point the app at an
+existing ordinary directory or copy legacy files into the new directory. Restart
+to create fresh private state and let Core rehydrate configuration; offline
+last-good counts/tag baselines are unavailable until the next successful AP read.
+Unsafe state causes startup to fail rather than silently resetting it. The app
+never changes ownership or ACLs on existing state. Administrator/backup privileges
+and other code running as the same user remain outside this isolation boundary.
+
+Writes flush the temporary file before atomic replacement; POSIX additionally
+fsyncs the parent directory. Windows does not provide that directory-fsync
+guarantee through Python's `os.open`.
 
 ```bash
 pdm install --check
@@ -45,6 +64,11 @@ pdm run mypy src/piphi_network_openepaperlink
 pdm run bandit -q -r src
 pdm run python scripts/validate.py
 ```
+
+Native Windows uses the coverage command above, including the Windows adapter in
+the unchanged 80% branch-coverage gate. POSIX/catalog CI adds
+`--cov-config=coverage-posix.ini`: only the Windows-only adapter is omitted from
+that platform's denominator, following the MET app's existing accounting.
 
 ## Container
 

@@ -24,9 +24,21 @@ def state_path() -> Path:
 def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
     source = path or state_path()
     try:
-        payload = json.loads(source.read_text())
+        if sys.platform == "win32":
+            from .windows_private import read_private
+
+            text = read_private(source)
+            if text is None:
+                return {}
+        else:
+            text = source.read_text()
+        payload = json.loads(text)
     except FileNotFoundError:
         return {}
+    except PermissionError as exc:
+        if sys.platform == "win32":
+            raise
+        raise ValueError("Persisted OpenEPaperLink state is unreadable") from exc
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError("Persisted OpenEPaperLink state is unreadable") from exc
     if not isinstance(payload, dict) or payload.get("schema_version") != STATE_SCHEMA_VERSION:
@@ -57,11 +69,16 @@ def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
 
 def save_state(entries: dict[str, dict[str, Any]], path: Path | None = None) -> None:
     destination = path or state_path()
-    destination.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": STATE_SCHEMA_VERSION,
         "entries": entries,
     }
+    if sys.platform == "win32":
+        from .windows_private import write_private
+
+        write_private(destination, json.dumps(payload, sort_keys=True, separators=(",", ":")))
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_name = ""
     try:
         with tempfile.NamedTemporaryFile(
@@ -77,14 +94,11 @@ def save_state(entries: dict[str, dict[str, Any]], path: Path | None = None) -> 
             os.fsync(temporary.fileno())
         os.chmod(temporary_name, 0o600)
         os.replace(temporary_name, destination)
-        # Windows cannot open directories through os.open. The file itself is
-        # flushed above; retain the stronger directory durability on POSIX.
-        if sys.platform != "win32":
-            directory_fd = os.open(destination.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+        directory_fd = os.open(destination.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     finally:
         if temporary_name:
             try:

@@ -10,7 +10,9 @@ from piphi_network_openepaperlink import state
 
 @pytest.fixture(autouse=True)
 def isolate_runtime_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
-    monkeypatch.setenv("PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "openepaperlink-state.json"))
+    monkeypatch.setenv(
+        "PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "private" / "openepaperlink-state.json")
+    )
     state.registry.entries.clear()
     state.registry.state_snapshots.clear()
     state.registry.recent_events.clear()
