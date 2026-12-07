@@ -18,7 +18,7 @@ from com_piphi_await_element.contract.config.routes import (
 )
 from com_piphi_await_element.lib.logging import log_event
 from com_piphi_await_element.lib.schemas import AwairElement, RuntimeConfigSnapshot
-from com_piphi_await_element.lib.store import get_runtime_context
+from com_piphi_await_element.lib.store import get_runtime_context, registry
 
 DISCOVERY_SERVICE_TYPES = ["_http._tcp.local.", "_awair._tcp.local.", "_hap._tcp.local."]
 CORE_BASE_URL = resolve_core_base_url("http://127.0.0.1:31419")
@@ -193,37 +193,36 @@ async def startup_sync(runtime, client) -> None:
         log_event("awair_startup_rehydrate_using_snapshot", reason="core_unavailable")
 
 
+async def _shutdown_devices() -> None:
+    for config_id in list(registry.ids()):
+        await remove_device_config(config_id)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
-    if os.getenv("PIPHI_AWAIR_NATIVE_PULL_ONLY") == "true":
-        # No mDNS browser, Core sync, token bootstrap or outbound SDK client.
-        # Core explicitly delivers its saved config after each native launch.
-        try:
+    async with contextlib.AsyncExitStack() as cleanup:
+        if os.getenv("PIPHI_AWAIR_NATIVE_PULL_ONLY") == "true":
+            # No mDNS browser, Core sync, token bootstrap or outbound SDK client.
+            # Core explicitly delivers its saved config after each native launch.
+            cleanup.push_async_callback(_shutdown_devices)
             yield
-        finally:
-            from com_piphi_await_element.lib.store import registry
-            for config_id in list(registry.ids()):
-                await remove_device_config(config_id)
-        return
-    aiozc = AsyncZeroconf()
-    listener = ZeroConfGlobalListener(aiozc)
+            return
 
-    browsers = [
-        AsyncServiceBrowser(aiozc.zeroconf, service_type, listener)
-        for service_type in DISCOVERY_SERVICE_TYPES
-    ]
+        aiozc = AsyncZeroconf()
+        cleanup.push_async_callback(aiozc.async_close)
+        listener = ZeroConfGlobalListener(aiozc)
+        for service_type in DISCOVERY_SERVICE_TYPES:
+            browser = AsyncServiceBrowser(aiozc.zeroconf, service_type, listener)
+            cleanup.push_async_callback(browser.async_cancel)
+        # App pollers are not SDK background tasks. Also clean up configs restored
+        # before a startup failure, when the SDK context never reaches its yield.
+        cleanup.push_async_callback(_shutdown_devices)
 
-    log_event("awair_lifespan_start")
-
-    async with runtime_lifespan(
-        runtime_context,
-        on_startup=startup_sync,
-        core_client_timeout_seconds=CORE_REQUEST_TIMEOUT_SECONDS,
-    ):
-        try:
+        log_event("awair_lifespan_start")
+        async with runtime_lifespan(
+            runtime_context,
+            on_startup=startup_sync,
+            core_client_timeout_seconds=CORE_REQUEST_TIMEOUT_SECONDS,
+        ):
             yield
-        finally:
-            for browser in browsers:
-                await browser.async_cancel()
-            await aiozc.async_close()
-            log_event("awair_lifespan_shutdown")
+    log_event("awair_lifespan_shutdown")
