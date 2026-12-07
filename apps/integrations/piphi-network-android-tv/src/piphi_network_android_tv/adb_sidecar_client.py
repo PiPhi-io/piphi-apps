@@ -5,7 +5,6 @@ import os
 import secrets
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
 
 import httpx
 from pydantic import (
@@ -17,7 +16,7 @@ from pydantic import (
     ValidationError,
 )
 
-from .network_policy import require_local_endpoint
+from .network_policy import require_companion_endpoint
 from .schemas import DeviceConfig
 
 MAX_SIDECAR_RESPONSE_BYTES = 16_384
@@ -151,8 +150,8 @@ class _AdbMdnsResponse(BaseModel):
     candidates: list[_AdbMdnsCandidate] = Field(max_length=32)
 
 
-_PROPERTY_RESPONSE: TypeAdapter[_CompletedPropertyResponse | _ErrorResponse] = TypeAdapter(
-    _CompletedPropertyResponse | _ErrorResponse
+_PROPERTY_RESPONSE: TypeAdapter[_CompletedPropertyResponse | _ErrorResponse] = (
+    TypeAdapter(_CompletedPropertyResponse | _ErrorResponse)
 )
 _KEY_RESPONSE: TypeAdapter[_CompletedKeyResponse | _ErrorResponse] = TypeAdapter(
     _CompletedKeyResponse | _ErrorResponse
@@ -190,11 +189,33 @@ class AdbSidecarClient:
         token: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.base_url = (
-            base_url
-            or os.getenv("PIPHI_ANDROID_ADB_SIDECAR_URL")
-            or "http://piphi-android-adb-sidecar:4213"
-        ).rstrip("/")
+        configured_url = base_url or os.getenv("PIPHI_ANDROID_ADB_SIDECAR_URL")
+        raw_url = configured_url or "http://piphi-android-adb-sidecar:4213"
+        # Use the HTTP client's parser for both validation and requests. Disallow
+        # authority escapes, userinfo and non-root bases before normalization.
+        if any(character in raw_url for character in "\\@%?#") or any(
+            character.isspace() or ord(character) < 32 or ord(character) == 127
+            for character in raw_url
+        ):
+            raise ValueError("ADB sidecar URL must be a root local HTTP endpoint")
+        try:
+            parsed = httpx.URL(raw_url)
+        except httpx.InvalidURL as exc:
+            raise ValueError("ADB sidecar URL is invalid") from exc
+        if (
+            parsed.scheme != "http"
+            or not parsed.host
+            or parsed.raw_path != b"/"
+            or parsed.userinfo
+            or not 1 <= (parsed.port if parsed.port is not None else 80) <= 65535
+        ):
+            raise ValueError(
+                "ADB sidecar URL must be an unauthenticated root local HTTP endpoint"
+            )
+        self.base_url = str(parsed).rstrip("/")
+        self._allow_loopback = bool(configured_url)
+        self._sidecar_host = parsed.host
+        self._sidecar_port = parsed.port or 80
         self.token = str(
             token
             or os.getenv("PIPHI_ANDROID_ADB_SIDECAR_TOKEN")
@@ -204,16 +225,11 @@ class AdbSidecarClient:
         self._client = client or httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(15.0),
+            trust_env=False,
         )
         self._owns_client = client is None
         self._enforce_network_policy = client is None
         self._targets: dict[str, _TargetLease] = {}
-
-        parsed = urlsplit(self.base_url)
-        if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError("ADB sidecar URL must be an unauthenticated local HTTP endpoint")
-        self._sidecar_host = parsed.hostname
-        self._sidecar_port = parsed.port or 80
 
     async def configure(self, config: DeviceConfig) -> AdbDeviceSnapshot:
         if not self.token:
@@ -248,7 +264,11 @@ class AdbSidecarClient:
                     "invalid_snapshot",
                     "ADB sidecar returned an invalid snapshot",
                 ) from exc
-            if not snapshot.connected or not snapshot.authorized or snapshot.target_id is None:
+            if (
+                not snapshot.connected
+                or not snapshot.authorized
+                or snapshot.target_id is None
+            ):
                 raise AdbSidecarConfigurationError(
                     "target_not_ready",
                     "ADB target is not connected and authorized",
@@ -373,7 +393,11 @@ class AdbSidecarClient:
                 "config_id_mismatch",
                 "ADB sidecar snapshot did not match the configuration",
             )
-        if not response.connected or not response.authorized or response.target_id is None:
+        if (
+            not response.connected
+            or not response.authorized
+            or response.target_id is None
+        ):
             raise AdbSidecarError(
                 "unauthorized" if not response.authorized else "offline",
                 "ADB target authorization is required"
@@ -439,7 +463,9 @@ class AdbSidecarClient:
                 "ADB sidecar response did not match the request",
             )
         if isinstance(response, _ErrorResponse):
-            raise AdbSidecarError(response.error, self._public_error_message(response.error))
+            raise AdbSidecarError(
+                response.error, self._public_error_message(response.error)
+            )
         return response
 
     async def _request_json(
@@ -456,8 +482,13 @@ class AdbSidecarClient:
                 "authentication_not_configured",
                 "ADB sidecar authentication is not configured",
             )
+        addresses: tuple[str, ...] = ()
         if self._enforce_network_policy:
-            await require_local_endpoint(self._sidecar_host, self._sidecar_port)
+            addresses = await require_companion_endpoint(
+                self._sidecar_host,
+                self._sidecar_port,
+                allow_loopback=self._allow_loopback,
+            )
         request = self._client.build_request(
             method,
             path,
@@ -466,11 +497,21 @@ class AdbSidecarClient:
             headers={"Authorization": f"Bearer {self.token}"},
             timeout=timeout_seconds,
         )
+        if addresses:
+            # This companion contract is HTTP-only. Keep the original Host
+            # header but connect to a validated literal, not a second DNS result.
+            request.url = request.url.copy_with(host=addresses[0])
         try:
-            response = await self._client.send(request, stream=True)
+            response = await self._client.send(
+                request, stream=True, follow_redirects=False
+            )
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             raise AdbSidecarError("offline", "ADB sidecar is unavailable") from exc
         try:
+            if 300 <= response.status_code < 400:
+                raise AdbSidecarProtocolError(
+                    "redirect_not_allowed", "ADB sidecar redirects are not allowed"
+                )
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
@@ -482,10 +523,16 @@ class AdbSidecarClient:
         finally:
             await response.aclose()
         if response.status_code >= 400:
-            code = "unauthorized" if response.status_code == 401 else "sidecar_request_failed"
+            code = (
+                "unauthorized"
+                if response.status_code == 401
+                else "sidecar_request_failed"
+            )
             raise AdbSidecarError(code, "ADB sidecar request failed")
         try:
-            return json.loads(body.decode("utf-8"), object_pairs_hook=self._unique_object)
+            return json.loads(
+                body.decode("utf-8"), object_pairs_hook=self._unique_object
+            )
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise AdbSidecarProtocolError(
                 "invalid_json",

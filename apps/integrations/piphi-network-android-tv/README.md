@@ -58,6 +58,14 @@ the existing entry first. ADB refresh reports manufacturer, model, Android
 release, API level, and bounded sidecar counters; power, app, volume, and mute
 remain unknown because this contract does not query them.
 
+An explicitly configured `PIPHI_ANDROID_ADB_SIDECAR_URL` may point to an
+authenticated loopback companion, for example `http://127.0.0.1:4213`. It must
+be a root HTTP URL without userinfo, query, fragment, or encoded authority.
+Public addresses and redirects are rejected; owned companion clients ignore
+environment proxies and connect to a validated address rather than resolving
+the hostname again. Television endpoints still reject loopback. This does
+not provision or qualify a native sidecar or change the required dependency.
+
 Mutating key controls are disabled by default. `enable_controls=true` enables
 only the documented short-key allow-list for that one configured television;
 it does not enable text, app launch, shell, fanout, or retries after an
