@@ -104,7 +104,15 @@ class AsyncNUTClient:
             return NUTServerSnapshot(upses=upses, variables=variables, tls_active=tls_active)
         finally:
             writer.close()
-            await writer.wait_closed()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), timeout=self.timeout)
+            except (TimeoutError, OSError):
+                # A peer that stalls TLS shutdown or resets must not block the
+                # next poll or replace the original read/authentication error.
+                writer.transport.abort()
+            except asyncio.CancelledError:
+                writer.transport.abort()
+                raise
 
     async def close(self) -> None:
         return None

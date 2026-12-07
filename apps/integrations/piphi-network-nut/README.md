@@ -40,8 +40,11 @@ marketplace quality tier remains `unrated` and qualification remains
 ## Failure and recovery
 
 The last good reading remains available until `stale_after_seconds` expires.
-During an outage the server is disconnected, then becomes stale/unavailable at
-that threshold. Polling uses bounded exponential backoff and automatically
+During an outage the server and each UPS are disconnected, then become stale/unavailable at
+that threshold. Retained UPS values keep their original freshness timestamp.
+Socket cleanup is timeout-bounded, including a stalled TLS shutdown, and a peer
+reset during close does not replace the read outcome.
+Polling uses bounded exponential backoff and automatically
 returns to the configured cadence after recovery. Removed UPS names are purged
 from last-good state and establish a fresh transition baseline if they later
 return. Reconfiguration tests the replacement connection before swapping out the

@@ -110,17 +110,32 @@ async def test_stale_threshold_disconnect_storm_and_recovery(monkeypatch, tmp_pa
     config = DeviceConfig(id="server", config_id="server", device_id="server", host="upsd.lan", stale_after_seconds=30)
     entry = {"config_id": "server", "device_id": "server"}
     await service.configure(config, entry)
+    last_good = service._active["server"].last_good["ups1"].copy()
     clock.advance(10)
     with pytest.raises(OSError): await service.refresh("server")
     assert registry.states["server"]["state"]["available"] is True
     assert registry.states["server"]["state"]["stale"] is False
+    disconnected = registry.states["server"]["state"]["upses"]["ups1"]
+    assert disconnected["connected"] is False
+    assert disconnected["available"] is True and disconnected["stale"] is False
     clock.advance(21)
     for _ in range(2):
         with pytest.raises(OSError): await service.refresh("server")
     assert registry.states["server"]["state"]["available"] is False
     assert registry.states["server"]["state"]["stale"] is True
+    stale_ups = registry.states["server"]["state"]["upses"]["ups1"]
+    assert stale_ups["connected"] is False
+    assert stale_ups["available"] is False and stale_ups["stale"] is True
+    assert stale_ups["freshness_timestamp"] == last_good["freshness_timestamp"]
+    assert stale_ups["battery_charge_percent"] == last_good["battery_charge_percent"]
+    assert entry["devices"][0]["state"] == stale_ups
+    assert service._active["server"].last_good["ups1"] == last_good
     recovered = await service.refresh("server")
     assert recovered["connected"] is True and recovered["stale"] is False
+    assert recovered["upses"]["ups1"]["connected"] is True
+    assert recovered["upses"]["ups1"]["available"] is True
+    assert recovered["upses"]["ups1"]["stale"] is False
+    assert entry["devices"][0]["state"] == recovered["upses"]["ups1"]
     assert service.poll_status["server"]["failure_count"] == 0
     await service.close()
 

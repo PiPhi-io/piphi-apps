@@ -190,9 +190,15 @@ class NUTRuntimeService:
         error = "authentication" if isinstance(exc, NUTAuthenticationError) else "connection"
         age = max(0.0, self.monotonic() - active.last_success_monotonic)
         stale = age >= active.config.stale_after_seconds
+        upses = {
+            name: {**last_good, "connected": False, "available": not stale, "stale": stale}
+            for name, last_good in active.last_good.items()
+        }
+        for device in active.entry.get("devices", []):
+            device["state"] = upses[device["ups_name"]]
         state = {
             "connected": False, "available": not stale, "stale": stale, "last_poll_failed_at": now,
-            "last_error": error, "reauth_required": error == "authentication", "upses": active.last_good,
+            "last_error": error, "reauth_required": error == "authentication", "upses": upses,
         }
         self.registry.update_state(config_id, state, device_id=active.entry.get("server_id") or active.entry["device_id"])
         self.poll_status[config_id] = {"connected": False, "stale": stale, "last_failure_at": now, "failure_count": active.failure_count, "last_error": error}

@@ -187,3 +187,62 @@ async def test_real_tcp_fake_upsd_old_variant() -> None:
         result = await AsyncNUTClient(DeviceConfig(id="nut", host="127.0.0.1", port=port, tls_policy="preferred"), timeout=1).read()
     assert result.variables["ups1"]["battery.charge"] == "100"
     assert server.commands == ["STARTTLS", "LIST UPS", "LIST VAR ups1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup", ["stall", "reset"])
+@pytest.mark.parametrize("valid", [True, False])
+async def test_socket_cleanup_is_bounded_and_preserves_read_outcome(monkeypatch, cleanup: str, valid: bool) -> None:
+    class ClosingWriter(Writer):
+        def __init__(self) -> None:
+            super().__init__()
+            self.transport = self
+            self.aborted = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+        async def wait_closed(self) -> None:
+            if cleanup == "reset":
+                raise ConnectionResetError("fixture peer reset during close")
+            await asyncio.Event().wait()
+
+    writer = ClosingWriter()
+    lines = ("BEGIN LIST UPS", "END LIST UPS") if valid else ("malformed",)
+    reader = reader_for(*lines)
+    monkeypatch.setattr(asyncio, "open_connection", lambda *_args, **_kwargs: asyncio.sleep(0, result=(reader, writer)))
+    client = AsyncNUTClient(DeviceConfig(id="nut", host="upsd.lan", tls_policy="disabled"), resolver=local_resolver, timeout=0.01)
+    if valid:
+        assert (await asyncio.wait_for(client.read(), timeout=0.5)).upses == {}
+    else:
+        with pytest.raises(NUTProtocolError, match="unexpected LIST response"):
+            await asyncio.wait_for(client.read(), timeout=0.5)
+    assert writer.aborted is True
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_socket_cleanup_aborts_transport(monkeypatch) -> None:
+    closing = asyncio.Event()
+
+    class ClosingWriter(Writer):
+        def __init__(self) -> None:
+            super().__init__()
+            self.transport = self
+            self.aborted = False
+
+        def abort(self) -> None:
+            self.aborted = True
+
+        async def wait_closed(self) -> None:
+            closing.set()
+            await asyncio.Event().wait()
+
+    reader, writer = reader_for("BEGIN LIST UPS", "END LIST UPS"), ClosingWriter()
+    monkeypatch.setattr(asyncio, "open_connection", lambda *_args, **_kwargs: asyncio.sleep(0, result=(reader, writer)))
+    client = AsyncNUTClient(DeviceConfig(id="nut", host="upsd.lan", tls_policy="disabled"), resolver=local_resolver)
+    task = asyncio.create_task(client.read())
+    await asyncio.wait_for(closing.wait(), timeout=1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert writer.aborted is True
