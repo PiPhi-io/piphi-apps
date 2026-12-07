@@ -22,6 +22,19 @@ test("identity policy renders distinct least-privilege principals", () => {
   assert.doesNotMatch(renderIdentityAcl(parsed), /topic read \$SYS\/#/);
 });
 
+test("read-only and write-only workloads do not gain an opposite-direction grant", () => {
+  const parsed = parseIdentityPolicy(policy([
+    { username: "reader", namespace: "reader", password_secret_file: "/run/secrets/reader", read: ["piphi/reader/#"], write: [], health: false },
+    { username: "writer", namespace: "writer", password_secret_file: "/run/secrets/writer", read: [], write: ["piphi/writer/state"], health: false },
+    { username: "health", namespace: "_health", password_secret_file: "/run/secrets/health", read: ["piphi/_health/#"], write: ["piphi/_health/#"], health: true },
+  ]), config);
+  const acl = renderIdentityAcl(parsed);
+  assert.match(acl, /topic read piphi\/reader\/#/);
+  assert.match(acl, /topic write piphi\/writer\/state/);
+  assert.doesNotMatch(acl, /topic write piphi\/reader/);
+  assert.doesNotMatch(acl, /topic read piphi\/writer/);
+});
+
 test("identity policy bounds the number of stable client identities", () => {
   const bounded = loadBrokerConfig({ MQTT_ALLOW_PLAINTEXT: "true", MQTT_AUTH_POLICY_FILE: "/run/secrets/policy.json", MQTT_MAX_CONNECTIONS: "1" });
   assert.throws(() => parseIdentityPolicy(policy([

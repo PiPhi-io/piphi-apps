@@ -10,7 +10,7 @@
     "schema_version": {"type": "integer", "const": 1},
     "source_revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "recommendation": {"enum": ["native-preferred", "docker-preferred", "either", "hardware-dependent", "implementation-blocked"]},
-    "activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved", "implementation-blocked"]},
+    "activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved", "implementation-blocked", "reviewed-options"]},
     "windows_backends": {"type": "array", "uniqueItems": true, "maxItems": 2, "items": {"enum": ["native", "docker"]}},
     "requirements": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S"}},
     "notes": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S"},
@@ -75,7 +75,7 @@
           {"required": ["platform_plans"]}
         ]
       },
-      "else": {"properties": {"activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved"]}, "windows_backends": {"minItems": 1}}}
+      "else": {"properties": {"activation": {"enum": ["candidate-options", "hardware-selection-required", "legacy-declarations-preserved", "reviewed-options"]}, "windows_backends": {"minItems": 1}}}
     }
   ]
 }

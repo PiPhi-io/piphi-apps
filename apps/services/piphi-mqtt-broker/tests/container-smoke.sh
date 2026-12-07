@@ -27,9 +27,11 @@ printf '%s' 'smoke-secret' > "$secrets/password"
 chmod 0600 "$secrets/password"
 
 if [ -z "${PIPHI_MQTT_IMAGE:-}" ]; then
+  EXPECTED_VERSION="${EXPECTED_VERSION:-$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")}"
+  EXPECTED_REVISION="${EXPECTED_REVISION:-$(git rev-parse HEAD)}"
   docker build \
-    --build-arg "RELEASE_VERSION=${EXPECTED_VERSION:-0.4.2}" \
-    --build-arg "SOURCE_REVISION=${EXPECTED_REVISION:-local}" \
+    --build-arg "RELEASE_VERSION=$EXPECTED_VERSION" \
+    --build-arg "SOURCE_REVISION=$EXPECTED_REVISION" \
     -t "$image" .
 else
   docker pull "$image" >/dev/null

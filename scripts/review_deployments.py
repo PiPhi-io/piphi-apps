@@ -6,6 +6,7 @@ Baseline and reports are generated artifacts; all other fields are protected.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import re
@@ -122,7 +123,9 @@ def capture_baseline(policy):
 def proposed_fields(folder, record, policy, *, preferences=None):
     recommendation, notes, requirements = policy["decisions"][folder]
     legacy = any(platform in record["runtime_types"] for platform in ("windows", "macos"))
-    if recommendation == "implementation-blocked":
+    if record.get("reviewed_source_revision"):
+        activation = "reviewed-options"
+    elif recommendation == "implementation-blocked":
         activation = "implementation-blocked"
     elif legacy:
         activation = "legacy-declarations-preserved"
@@ -132,7 +135,7 @@ def proposed_fields(folder, record, policy, *, preferences=None):
         activation = "candidate-options"
     review = {
         "schema_version": 1,
-        "source_revision": policy["source_revision"],
+        "source_revision": record.get("reviewed_source_revision", policy["source_revision"]),
         "recommendation": recommendation,
         "activation": activation,
         "windows_backends": [] if recommendation == "implementation-blocked" else ["native", "docker"],
@@ -233,6 +236,7 @@ def preference_source_evidence(baseline):
         "piphi-zwave-js-sidecar": ["src/index.ts"],
     }
     for folder, record in sorted(baseline["packages"].items()):
+        package_revision = record.get("reviewed_source_revision", revision)
         base = PurePosixPath(record["manifest"]).parent
         if base.name == "src":
             base = base.parent
@@ -244,7 +248,7 @@ def preference_source_evidence(baseline):
         } & tracked
         profile_path = (base / "native-build.json").as_posix()
         if profile_path in tokens:
-            profile = json.loads(git("show", f"{revision}:{profile_path}"))
+            profile = json.loads(git("show", f"{package_revision}:{profile_path}"))
             module = profile["entrypoint"].split(":")[0].replace(".", "/")
             entrypoint = (base / profile["source_directory"] / f"{module}.py").as_posix()
             if entrypoint not in tracked:
@@ -252,7 +256,7 @@ def preference_source_evidence(baseline):
             tokens.add(entrypoint)
         hashes = {}
         for token in sorted(tokens):
-            data = git("show", f"{revision}:{token}").decode("utf-8").replace("\r\n", "\n")
+            data = git("show", f"{package_revision}:{token}").decode("utf-8").replace("\r\n", "\n")
             if confined(token).read_text(encoding="utf-8") != data:
                 raise ValueError(f"Preference evidence changed; re-review source: {token}")
             hashes[token] = sha(data.encode())
@@ -307,6 +311,47 @@ def reviewed_source_digests(policy, baseline):
     return accepted
 
 
+def reviewed_package_records(policy, baseline):
+    """Explicit immutable package review; retain the original catalog baseline."""
+    records = copy.deepcopy(baseline["packages"])
+    updates = policy.get("reviewed_package_updates", {})
+    if not isinstance(updates, dict):
+        raise ValueError("Invalid package source reviews")
+    for folder, update in updates.items():
+        if folder not in records or not isinstance(update, dict) or set(update) != {
+            "baseline_manifest_sha256", "source_revision", "reason",
+        }:
+            raise ValueError("Package review needs an existing package and exact review fields")
+        original = records[folder]
+        revision = update["source_revision"]
+        if (
+            update["baseline_manifest_sha256"] != original["preserved_manifest_sha256"]
+            or not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{40}", revision)
+            or not isinstance(update["reason"], str) or not update["reason"].strip()
+        ):
+            raise ValueError("Package review needs its exact baseline, immutable revision and rationale")
+        source = {
+            path: git("show", f"{revision}:{path}").decode("utf-8").replace("\r\n", "\n")
+            for path in original["source_inputs"]
+        }
+        manifest = json.loads(source[original["manifest"]])
+        if manifest.get("id") != original["id"]:
+            raise ValueError("Package review cannot replace a package identity")
+        preserved = dict(manifest)
+        preserved.pop("deployment_review", None)
+        records[folder] = {
+            **original, "version": manifest["version"],
+            "platforms": manifest.get("platforms", []),
+            "runtime_types": {key: value.get("type") for key, value in manifest.get("runtime", {}).items()},
+            "services": (manifest.get("requires") or {}).get("services", []),
+            "existing_options": manifest.get("deployment_options"),
+            "preserved_manifest_sha256": semantic_sha(preserved),
+            "source_inputs": {path: sha(text.encode()) for path, text in source.items()},
+            "reviewed_source_revision": revision,
+        }
+    return records
+
+
 def check(policy, baseline):
     if baseline["source_revision"] != policy["source_revision"]:
         raise ValueError("Stale review baseline")
@@ -322,7 +367,7 @@ def check(policy, baseline):
     reviewed = reviewed_source_digests(policy, baseline)
     preferences = backend_preferences.load_policy(baseline["packages"].keys())
     rows = []
-    for folder, record in sorted(baseline["packages"].items()):
+    for folder, record in sorted(reviewed_package_records(policy, baseline).items()):
         fields = proposed_fields(folder, record, policy, preferences=preferences)
         validate_deployment_review(fields["deployment_review"])
         if "deployment_options" in fields:
@@ -333,7 +378,7 @@ def check(policy, baseline):
             if manifest.get(key) != fields.get(key):
                 raise ValueError(f"Stale or missing {key}: {folder}")
         for path, digest in record["source_inputs"].items():
-            expected = reviewed.get(path, digest)
+            expected = digest if record.get("reviewed_source_revision") else reviewed.get(path, digest)
             if path != record["manifest"] and sha(confined(path).read_text(encoding="utf-8").encode()) != expected:
                 raise ValueError(f"Review input changed: {path}")
         rows.append({
@@ -388,6 +433,7 @@ def emit_patch(policy, baseline, batch, size):
 
 
 def write_reports(policy, baseline, rows):
+    evidence_baseline = {**baseline, "packages": reviewed_package_records(policy, baseline)}
     report = {
         "schema_version": 1, "source_revision": policy["source_revision"],
         "scope": policy["scope"], "packages_reviewed": len(rows),
@@ -396,17 +442,18 @@ def write_reports(policy, baseline, rows):
         "policy_sha256": sha(POLICY.read_text(encoding="utf-8").encode()),
         "baseline_sha256": sha(BASELINE.read_text(encoding="utf-8").encode()),
         "reviewed_source_updates": policy.get("reviewed_source_updates", {}),
+        "reviewed_package_updates": policy.get("reviewed_package_updates", {}),
         "preference_policy_sha256": sha(backend_preferences.POLICY.read_bytes()),
         "preference_source_revision": backend_preferences.load_policy()["source_revision"],
-        "preference_source_evidence": preference_source_evidence(baseline),
+        "preference_source_evidence": preference_source_evidence(evidence_baseline),
         "upstream_research_sha256": sha((ROOT / "docs/backend-research.json").read_bytes()),
         "packages": rows,
     }
     (ROOT / "docs/deployment-review.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     lines = [
         "# Integration and service deployment review", "",
-        "**Source review, not Windows/device certification.** Candidate paths cannot execute.",
-        "Existing platforms, runtimes, versions, artifacts and dependency edges are preserved.", "",
+        "**Source review, not Windows/device certification.** Unreviewed candidate paths cannot execute.",
+        "The original catalog baseline is preserved; explicit package transitions pin separate immutable source commits.", "",
         f"Source baseline: `{policy['source_revision']}`. All {len(rows)} integration/service packages are covered.",
         f"Per-OS preference review: `{report['preference_source_revision']}`; packaging and entrypoint SHA-256 inputs are in the JSON report.",
         "Widgets are outside this runtime review. See [rollout notes](deployment-catalog-review.md).", "",
@@ -446,9 +493,10 @@ def write_reports(policy, baseline, rows):
             lines.append(f"- `{path}`: {update['reason']} [CI evidence]({update['evidence']}).")
             lines.append(f"  SHA-256 `{update['baseline_sha256']}` → `{update['reviewed_sha256']}`. Original baseline is retained.")
     lines += ["", "## Pinned source references", ""]
-    for folder, record in sorted(baseline["packages"].items()):
+    for folder, record in sorted(evidence_baseline["packages"].items()):
+        reference_revision = record.get("reviewed_source_revision", policy["source_revision"])
         links = [
-            f"[{path}](https://github.com/PiPhi-io/piphi-apps/blob/{policy['source_revision']}/{path})"
+            f"[{path}](https://github.com/PiPhi-io/piphi-apps/blob/{reference_revision}/{path})"
             for path in record["source_inputs"]
         ]
         lines.append(f"- **{record['id']}**: " + ", ".join(links))

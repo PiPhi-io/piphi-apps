@@ -1,4 +1,5 @@
 export interface BrokerConfig {
+  tlsServerName: string | null;
   host: string;
   port: number;
   allowAnonymous: boolean;
@@ -128,6 +129,7 @@ export function loadBrokerConfig(env: NodeJS.ProcessEnv = process.env): BrokerCo
   const identityRoot = absolutePath(env.MQTT_IDENTITY_ROOT?.trim() || DEFAULTS.identityRoot, "MQTT_IDENTITY_ROOT", ["/mosquitto/config/"]);
   const persistenceLocation = absolutePath(env.MQTT_PERSISTENCE_LOCATION?.trim() || DEFAULTS.persistenceLocation, "MQTT_PERSISTENCE_LOCATION", ["/mosquitto/data/"]);
   const config: BrokerConfig = {
+    tlsServerName: optional(env.MQTT_TLS_SERVER_NAME),
     host: safeToken(env.MQTT_HOST?.trim() || DEFAULTS.host, "MQTT_HOST", /^[A-Za-z0-9:._-]+$/),
     port: readManagedPort(env),
     allowAnonymous: readBoolean(env.MQTT_ALLOW_ANONYMOUS, DEFAULTS.allowAnonymous),
@@ -172,6 +174,7 @@ export function loadBrokerConfig(env: NodeJS.ProcessEnv = process.env): BrokerCo
   };
 
   if (config.username) safeToken(config.username, "MQTT_USERNAME", /^[A-Za-z0-9._-]{1,128}$/);
+  if (config.tlsServerName) safeToken(config.tlsServerName, "MQTT_TLS_SERVER_NAME", /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/);
   if (config.password && /[\r\n\0]/.test(config.password)) throw new Error("Invalid MQTT_PASSWORD");
   if (config.authPolicyFile && (config.username || config.password || config.passwordSecretFile)) throw new Error("MQTT_AUTH_POLICY_FILE cannot be combined with legacy MQTT credentials");
   if (config.username && !config.password && !config.passwordSecretFile) throw new Error("MQTT_USERNAME requires MQTT_PASSWORD or MQTT_PASSWORD_SECRET_FILE");

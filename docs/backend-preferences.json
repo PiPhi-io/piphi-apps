@@ -1696,9 +1696,9 @@
     },
     "piphi-mqtt-broker": {
       "linux": "docker",
-      "windows": "native",
+      "windows": "docker",
       "macos": "native",
-      "reason": "Mosquitto publishes supported Windows binary installers, macOS Homebrew and Linux package paths. TLS/ACL requirements do not inherently require Docker. Evidence: https://mosquitto.org/download/. Inference/limits: docs/backend-research.json#piphi-mqtt-broker; not OS qualification.",
+      "reason": "Docker remains the default MQTT deployment; Windows x64 native is an explicit Docker-free option. Managed native source implements private state, TLS/principal ACLs, fresh health and owned crash recovery. Source evidence does not qualify signing, release admission or Docker Desktop execution; macOS remains unqualified.",
       "platform_plans": {
         "linux": {
           "implementation_status": "source-present",
@@ -1709,11 +1709,11 @@
           ]
         },
         "windows": {
-          "implementation_status": "not-implemented",
-          "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.",
+          "implementation_status": "source-present",
+          "approach": "Default to an approved Linux-container engine; offer Windows x64 managed native only when explicitly selected and admitted by a compatible local Chief.",
           "remaining_work": [
-            "Bundle a pinned broker/OpenSSL and PiPhi config-generator process; private ACL/TLS/state and service lifecycle remain unimplemented for native desktops. Keep Linux container isolation for the network daemon.",
-            "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."
+            "Publish a publisher-bound signed native artifact with real SBOM/provenance and verify normal Core artifact discovery/admission.",
+            "Run focused Docker Desktop private-mount and host/container-routing checks on an approved Linux-container engine; Core enforces live engine/provider/artifact prerequisites, not manual qualification flags."
           ]
         },
         "macos": {

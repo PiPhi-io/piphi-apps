@@ -18,6 +18,7 @@ class DeploymentReviewTests(unittest.TestCase):
     def setUp(self):
         self.policy = review_deployments.load_policy()
         self.baseline = json.loads((ROOT / "docs/deployment-baseline.json").read_text(encoding="utf-8"))
+        self.reviewed_records = review_deployments.reviewed_package_records(self.policy, self.baseline)
 
     def test_all_integration_service_identities_are_reviewed(self):
         records = self.baseline["packages"]
@@ -30,7 +31,7 @@ class DeploymentReviewTests(unittest.TestCase):
     def test_each_manifest_contains_the_reviewed_fields(self):
         activations = Counter()
         option_count = 0
-        for folder, record in self.baseline["packages"].items():
+        for folder, record in self.reviewed_records.items():
             manifest = json.loads((ROOT / record["manifest"]).read_text(encoding="utf-8"))
             expected = review_deployments.proposed_fields(folder, record, self.policy)
             for key in ("deployment_review", "deployment_options"):
@@ -42,7 +43,7 @@ class DeploymentReviewTests(unittest.TestCase):
                 option_count += 1
         self.assertEqual(option_count, 45)
         self.assertEqual(activations, {
-            "candidate-options": 41, "hardware-selection-required": 4,
+            "candidate-options": 40, "reviewed-options": 1, "hardware-selection-required": 4,
             "legacy-declarations-preserved": 9, "implementation-blocked": 4,
         })
 
@@ -119,7 +120,7 @@ class DeploymentReviewTests(unittest.TestCase):
             "hardware-dependent": 5, "implementation-blocked": 4,
         })
         for row in report["packages"]:
-            expected = review_deployments.proposed_fields(row["folder"], self.baseline["packages"][row["folder"]], self.policy)
+            expected = review_deployments.proposed_fields(row["folder"], self.reviewed_records[row["folder"]], self.policy)
             for key, value in expected["deployment_review"].items():
                 self.assertEqual(row[key], value)
 
@@ -128,7 +129,11 @@ class DeploymentReviewTests(unittest.TestCase):
         path = "apps/services/piphi-mqtt-broker/Dockerfile"
         self.assertEqual(set(accepted), {path})
         self.assertEqual(
-            accepted[path], review_deployments.sha((ROOT / path).read_text(encoding="utf-8").encode()),
+            accepted[path], self.policy["reviewed_source_updates"][path]["reviewed_sha256"],
+        )
+        self.assertEqual(
+            self.reviewed_records["piphi-mqtt-broker"]["source_inputs"][path],
+            review_deployments.sha((ROOT / path).read_text(encoding="utf-8").encode()),
         )
         for change in (
             {"baseline_sha256": "0" * 64}, {"reviewed_sha256": "main"},

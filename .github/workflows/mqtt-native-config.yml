@@ -1,0 +1,55 @@
+name: MQTT native configuration
+
+on:
+  pull_request:
+    paths:
+      - apps/services/piphi-mqtt-broker/**
+      - .github/workflows/mqtt-native-config.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/services/piphi-mqtt-broker/**
+      - .github/workflows/mqtt-native-config.yml
+
+permissions:
+  contents: read
+
+jobs:
+  host-configuration:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+            arch: x64
+          - os: macos-15
+            platform: darwin
+            arch: arm64
+          - os: macos-15-intel
+            platform: darwin
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/services/piphi-mqtt-broker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify actual host target, not just runner label
+        env:
+          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: node -e "if(process.platform !== process.env.EXPECTED_PLATFORM || process.arch !== process.env.EXPECTED_ARCH) process.exit(1); console.log(process.platform, process.arch, process.version)"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Diagnose Windows helper startup boundaries
+        if: runner.os == 'Windows'
+        run: node dist/tests/windows-helper.probe.js
+      - name: Test candidate config and disposable host permission fixtures only
+        run: node --test dist/tests/native-config.test.js dist/tests/native-permissions.test.js dist/tests/native-state.test.js dist/tests/native-identity.test.js dist/tests/native-generation.test.js dist/tests/native-worker.test.js dist/tests/native-guardian.test.js dist/tests/native-bundle.test.js dist/tests/native-control.test.js

@@ -24,6 +24,11 @@ test("release metadata and GHCR image stay aligned", () => {
   assert.equal(catalog.release, version);
   assert.equal(manifest.runtime.linux.container.image, image);
   assert.equal(manifest.runtime.linux.health.type, "container");
+  assert.equal(app.toolchains.node, "24");
+  assert.equal(manifest.runtime.windows.container.image, image);
+  assert.equal(manifest.deployment_options.platforms.windows.preferred_backend, "docker");
+  assert.deepEqual(manifest.deployment_options.platforms.windows.backends.native.requirements,
+    ["mqtt.local-chief", "mqtt.native-artifact"]);
   assert.deepEqual(manifest.runtime.linux.container.environment, {
     MQTT_ALLOW_PLAINTEXT: "false",
     MQTT_TLS_ENABLED: "true",
@@ -60,7 +65,7 @@ test("image labels provenance and drops broker privileges", () => {
   assert.match(dockerfile, /ARG MOSQUITTO_VERSION=2\.0\.22-r0/);
   assert.match(dockerfile, /ARG OPENSSL_VERSION=3\.5\.10-r0/);
   assert.match(dockerfile, /FROM alpine:3\.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2/);
-  assert.match(dockerfile, /FROM node:20-alpine@sha256:[0-9a-f]{64} AS node-runtime/);
+  assert.match(dockerfile, /FROM node:24\.23\.0-alpine3\.23@sha256:5628fc5dfc8988bba1d56977ef27a39c4d42e3f33f6cf59c207e19e1379c8b35 AS node-runtime/);
   assert.match(dockerfile, /ARG TARGETARCH/);
   assert.match(dockerfile, /COPY --from=node-runtime \/usr\/local\/bin\/node \/usr\/local\/bin\/node/);
   assert.match(dockerfile, /&& node --version/);
@@ -75,4 +80,10 @@ test("release contract keeps exact-artifact qualification separate and immutable
   assert.match(qualifier, /EXPECTED_VERSION/);
   assert.match(qualifier, /EXPECTED_REVISION/);
   assert.match(dockerfile, /HEALTHCHECK/);
+});
+
+test("Windows checkouts cannot leave a CRLF Linux entrypoint in the image", () => {
+  assert.ok(dockerfile.includes("sed -i 's/\\r$//' /app/docker/*.sh"));
+  const attributes = readFileSync(new URL("../.gitattributes", import.meta.url), "utf8");
+  assert.match(attributes, /docker\/\*\.sh text eol=lf/);
 });
