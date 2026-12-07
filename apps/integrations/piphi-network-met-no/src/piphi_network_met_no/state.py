@@ -143,8 +143,21 @@ async def apply_config(config: DeviceConfig) -> None:
             raise HTTPException(status_code=409, detail="Maximum configured location count reached")
         old = registry.get(config_id)
         cached = old.get("cache") if old and old.get("location_id") == stable_id else None
+        now = UTC_NOW()
+        # Core may replay configs or edit only local presentation settings.
+        # Neither permits bypassing a location's expiry/quota deadline.
+        if old and cached and now < datetime.fromisoformat(old.get("next_fetch_at") or now.isoformat()):
+            state = _state_for(config_id)
+            if config.timezone != old["config"]["timezone"]:
+                state = {**state, **normalize(cached["payload"], config.timezone, now)}
+            entry = {**old, **make_entry(config), "failures": old.get("failures", 0)}
+            registry.set(config_id, entry)
+            registry.update_state(config_id, state, device_id=entry["device_id"])
+            _persist(); _schedule_telemetry(entry, state)
+            append_runtime_event("runtime.config.applied", entry, {"reconfigured": True, "location_id": stable_id})
+            return
         try:
-            state, cache, next_fetch_at = await _fetch_state(config, cached, UTC_NOW())
+            state, cache, next_fetch_at = await _fetch_state(config, cached, now)
         except (ProviderError, ValueError) as exc:
             raise HTTPException(status_code=502, detail=f"MET Norway validation failed: {getattr(exc, 'kind', 'invalid_forecast')}") from exc
         entry = make_entry(config)
