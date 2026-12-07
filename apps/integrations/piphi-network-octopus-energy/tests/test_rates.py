@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -7,7 +8,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from hypothesis import given, strategies as st
+from hypothesis import given
+from hypothesis import strategies as st
 
 from piphi_network_octopus_energy import state
 from piphi_network_octopus_energy.persistence import RuntimeStore
@@ -239,3 +241,87 @@ def test_canonical_units_are_measurements_not_cumulative_statistics() -> None:
         assert definition["unit"] == "p/kWh"
         assert definition["state_class"] == "measurement"
         assert definition.get("last_reset") is None
+
+
+@pytest.mark.anyio
+async def test_failed_refresh_respects_poll_interval_and_recovers(monkeypatch) -> None:
+    monkeypatch.setattr(state, "_persist", lambda: None)
+
+    async def successful(*_args, **_kwargs):
+        return rates()
+
+    monkeypatch.setattr(state, "fetch_rates", successful)
+    await state.apply_config(config(poll_interval_seconds=300))
+    entry = state.registry.get("tariff-a")
+    entry["next_poll_at"] = 0
+    monkeypatch.setattr(state.time, "monotonic", lambda: 1000)
+
+    async def failed(*_args, **_kwargs):
+        raise httpx.ConnectError("fixture outage")
+
+    monkeypatch.setattr(state, "fetch_rates", failed)
+    stale = await state.refresh_entry(entry)
+    assert stale["current_rate"] == 12.5
+    assert stale["data_stale"] is True
+    assert entry["next_poll_at"] == 1300
+
+    monkeypatch.setattr(state, "fetch_rates", successful)
+    recovered = await state.refresh_entry(entry)
+    assert recovered["connected"] is True
+    assert recovered["data_stale"] is False
+    assert "reason" not in recovered
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("removed", [False, True])
+@pytest.mark.parametrize("failed", [False, True])
+async def test_obsolete_refresh_cannot_publish_after_config_change(
+    monkeypatch, removed, failed
+) -> None:
+    persisted = []
+    delivered = []
+    monkeypatch.setattr(state, "_persist", lambda: persisted.append(True))
+    monkeypatch.setattr(
+        state, "_schedule_telemetry", lambda *args: delivered.append(args)
+    )
+
+    async def successful(*_args, **_kwargs):
+        return rates()
+
+    monkeypatch.setattr(state, "fetch_rates", successful)
+    await state.apply_config(config())
+    original = state.registry.get("tariff-a")
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def delayed(*_args, **_kwargs):
+        started.set()
+        await finish.wait()
+        if failed:
+            raise httpx.ConnectError("fixture outage")
+        return rates(current=99)
+
+    monkeypatch.setattr(state, "fetch_rates", delayed)
+    refresh = asyncio.create_task(state.refresh_entry(original))
+    await started.wait()
+    if removed:
+        await state.remove_config("tariff-a")
+    else:
+        monkeypatch.setattr(state, "fetch_rates", successful)
+        await state.apply_config(
+            DeviceConfig(
+                id="tariff-a",
+                product_code=PRODUCT,
+                tariff_code="E-1R-AGILE-FLEX-22-11-25-B",
+            )
+        )
+    before = len(persisted), len(delivered)
+    finish.set()
+    outcome = await refresh
+    assert outcome["connected"] is False
+    assert (len(persisted), len(delivered)) == before
+    if removed:
+        assert "tariff-a" not in state.registry.state_snapshots
+    else:
+        assert state._state_for("tariff-a")["current_rate"] == 12.5
+        assert state._state_for("tariff-a")["connected"] is True
