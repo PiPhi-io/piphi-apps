@@ -203,7 +203,13 @@ def validate_app(path: Path, package_ids: set[str] | None = None) -> int:
                 primary = publishing["primary"]
                 expected_image = f"{primary['registry']}/{primary['repository']}:{version}"
                 manifest_image = _manifest_image(manifest)
-                if manifest_image != expected_image:
+                # An immutable attachment must retain the exact release
+                # registry/repository/version, not merely a matching digest.
+                pinned_target = re.fullmatch(
+                    re.escape(expected_image) + r"@sha256:[a-f0-9]{64}",
+                    manifest_image or "",
+                )
+                if manifest_image != expected_image and not pinned_target:
                     raise AppMetadataError(
                         f"{relative}: manifest image {manifest_image!r} must match "
                         f"the release target {expected_image!r}"
