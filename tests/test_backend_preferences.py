@@ -23,6 +23,7 @@ class BackendPreferenceTests(unittest.TestCase):
     def setUp(self):
         self.baseline = json.loads((ROOT / "docs/deployment-baseline.json").read_text(encoding="utf-8"))
         self.policy = review_deployments.load_policy()
+        self.reviewed_records = review_deployments.reviewed_package_records(self.policy, self.baseline)
         self.preferences = backend_preferences.load_policy(self.baseline["packages"].keys())
 
     def test_all_58_packages_have_explicit_choices_for_every_os(self):
@@ -37,14 +38,14 @@ class BackendPreferenceTests(unittest.TestCase):
             self.assertEqual(review["preference_reason"], decision["reason"])
         for platform, expected in (
             ("linux", {"docker": 50, "native": 8}),
-            ("windows", {"native": 55, "docker": 3}),
+            ("windows", {"native": 54, "docker": 4}),
             ("macos", {"native": 56, "docker": 2}),
         ):
             self.assertEqual(Counter(d[platform] for d in self.preferences["decisions"].values()), expected)
 
     def test_all_execution_changes_are_preferences_not_new_eligibility(self):
         changed = []
-        for folder, record in self.baseline["packages"].items():
+        for folder, record in self.reviewed_records.items():
             before = review_deployments.proposed_fields(folder, record, self.policy, preferences=False)
             after = review_deployments.proposed_fields(folder, record, self.policy, preferences=self.preferences)
             old, new = before.get("deployment_options"), after.get("deployment_options")
@@ -58,7 +59,7 @@ class BackendPreferenceTests(unittest.TestCase):
                 for platform, options in new["platforms"].items():
                     if self.preferences["decisions"][folder][platform] in options["backends"]:
                         self.assertEqual(options["preferred_backend"], self.preferences["decisions"][folder][platform])
-        self.assertEqual(len(changed), 34)
+        self.assertEqual(len(changed), 33)
 
     def test_legacy_paths_stay_explicitly_unmigrated(self):
         legacy = []
@@ -211,7 +212,9 @@ class BackendPreferenceTests(unittest.TestCase):
             review_deployments.render_root_field(text, "missing", value)
 
     def test_pinned_packaging_and_entrypoint_evidence_covers_every_package(self):
-        evidence = review_deployments.preference_source_evidence(self.baseline)
+        evidence = review_deployments.preference_source_evidence({
+            **self.baseline, "packages": self.reviewed_records,
+        })
         self.assertEqual(evidence.keys(), self.baseline["packages"].keys())
         for folder, inputs in evidence.items():
             self.assertTrue(any(path.endswith("/piphi-app.json") for path in inputs), folder)
@@ -279,6 +282,21 @@ class BackendPreferenceTests(unittest.TestCase):
         assessments = json.loads((ROOT / "docs/backend-research-assessments.json").read_text(encoding="utf-8"))
         provisional = json.loads((ROOT / "docs/backend-preferences-provisional.json").read_text(encoding="utf-8"))
         policy, expected = build_backend_research.build(provisional, assessments, self.baseline, research["sources"])
+        # The citation ledger describes the original research. A later source
+        # review may supersede one package's recommendation, but only with the
+        # exact metadata from its independently pinned commit.
+        for folder, record in self.reviewed_records.items():
+            revision = record.get("reviewed_source_revision")
+            if revision is None:
+                continue
+            pinned = json.loads(review_deployments.git(
+                "show", f"{revision}:{record['manifest']}",
+            ))["deployment_review"]
+            policy["decisions"][folder].update({
+                **pinned["platform_preferences"],
+                "reason": pinned["preference_reason"],
+                "platform_plans": pinned["platform_plans"],
+            })
         self.assertEqual(policy, self.preferences)
         self.assertEqual(expected, research)
         self.assertEqual(research["packages"].keys(), self.baseline["packages"].keys())
@@ -292,7 +310,10 @@ class BackendPreferenceTests(unittest.TestCase):
                 self.assertEqual(len(source["sha256"]), 64)
                 self.assertTrue(source["url"].startswith("https://"))
             for platform, value in record["platforms"].items():
-                self.assertEqual(value["backend"], self.preferences["decisions"][folder][platform])
+                # Research remains historical where a pinned package review
+                # subsequently changed the recommendation.
+                historical = assessments[folder].get(platform, provisional["decisions"][folder][platform])
+                self.assertEqual(value["backend"], historical)
                 self.assertTrue(value["rationale"])
                 self.assertTrue(value["alternative"])
         unavailable = copy.deepcopy(research["sources"])
