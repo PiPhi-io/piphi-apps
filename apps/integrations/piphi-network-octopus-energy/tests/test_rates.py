@@ -231,7 +231,7 @@ async def test_last_good_stale_age_removal_and_restart_restoration(monkeypatch, 
     assert restored["current_rate"] == 12.5
     assert restored["reason"] == "restored_last_good"
     assert await state.remove_config("persisted") is True
-    assert RuntimeStore(tmp_path / "runtime.json").load()["entries"] == {}
+    assert RuntimeStore(tmp_path / "private" / "runtime.json").load()["entries"] == {}
 
 
 def test_canonical_units_are_measurements_not_cumulative_statistics() -> None:
