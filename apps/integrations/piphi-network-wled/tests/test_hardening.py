@@ -195,7 +195,9 @@ async def test_ambiguous_timeout_is_confirmed_only_by_readback(fake_client, monk
 
 
 @pytest.mark.anyio
-async def test_refresh_publishes_consecutive_observations_in_same_clock_tick(fake_client, monkeypatch) -> None:
+async def test_refresh_publishes_consecutive_observations_in_same_clock_tick(
+    fake_client, monkeypatch
+) -> None:
     monkeypatch.setattr(state.time, "monotonic", lambda: 100.0)
     host = "192.168.1.49"
     FakeClient.devices[host] = load_device("rgb")
@@ -243,9 +245,7 @@ async def test_cached_matching_state_cannot_confirm_offline_write(fake_client, a
     entry["client"].master = write
     try:
         with pytest.raises(RuntimeError, match="ambiguous" if ambiguous_write else "postcondition"):
-            await state.execute_command(
-                entry, "wled-aabbccddeeff", "set_power", {"on": cached_power}
-            )
+            await state.execute_command(entry, "wled-aabbccddeeff", "set_power", {"on": cached_power})
         assert reads == state.POSTCONDITION_ATTEMPTS
         assert writes == 1
         assert entry["status"] == "unavailable"
