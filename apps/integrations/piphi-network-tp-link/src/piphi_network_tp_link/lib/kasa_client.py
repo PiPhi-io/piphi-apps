@@ -337,6 +337,16 @@ async def _resolve_device(
     host, resolved_addresses = resolve_local_host(host)
     credentials = _build_credentials(username=username, password=password)
     cached_config = _DEVICE_CONFIG_CACHE.get(host)
+    if cached_config is not None:
+        # Connection configs can retain credentials (or their hash). Never let a
+        # host-only cache override the credentials supplied by the current config.
+        cached_credentials = getattr(cached_config, "credentials", None)
+        if cached_credentials != credentials or (
+            cached_credentials is None
+            and getattr(cached_config, "credentials_hash", None)
+        ):
+            _DEVICE_CONFIG_CACHE.pop(host, None)
+            cached_config = None
 
     async def ensure_resolution_stable(device: Any) -> Any:
         _, current_addresses = resolve_local_host(host)

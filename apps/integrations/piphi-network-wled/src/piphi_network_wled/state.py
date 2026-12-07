@@ -247,7 +247,8 @@ def _deliver(entry: dict[str, Any], metrics: dict[str, Any]) -> None:
 
 
 def _publish(entry: dict[str, Any], device: Device, *, observed_at: float, source: str) -> bool:
-    if observed_at <= float(entry.get("observed_at", 0)):
+    # Consecutive receipts may share a coarse Windows monotonic clock tick.
+    if observed_at < float(entry.get("observed_at", 0)):
         return False
     mac = normalize_mac(device.info.mac_address)
     if mac != entry["mac"]:
@@ -533,7 +534,8 @@ async def _reconcile_postcondition(
     result: dict[str, Any] = {}
     for _attempt in range(POSTCONDITION_ATTEMPTS):
         result = await refresh_entry(entry, source=source)
-        if _postcondition_matches(entry, segment_id, expected):
+        # A failed refresh retains the last device snapshot; it is not readback evidence.
+        if entry.get("status") == "available" and _postcondition_matches(entry, segment_id, expected):
             return result, True
         await asyncio.sleep(0)
     return result, False

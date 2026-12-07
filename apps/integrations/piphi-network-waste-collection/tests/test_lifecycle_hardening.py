@@ -37,6 +37,26 @@ async def test_transactional_reconfigure_keeps_old_entry_when_persistence_fails(
 
 
 @pytest.mark.anyio
+async def test_deconfigure_is_idempotent_and_keeps_live_entry_when_delete_fails(monkeypatch) -> None:
+    assert await state.remove_config("missing") is False
+    await state.apply_config(config())
+    store = state.schedule_store()
+    original = store.delete
+
+    def failed_delete(_config_id):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "delete", failed_delete)
+    with pytest.raises(OSError):
+        await state.remove_config("home")
+    assert state.registry.get("home") is not None
+    assert len(store.load_all()) == 1
+    monkeypatch.setattr(store, "delete", original)
+    assert await state.remove_config("home") is True
+    assert await state.remove_config("home") is False
+
+
+@pytest.mark.anyio
 async def test_restart_restore_stable_entity_identity_and_removal(tmp_path) -> None:
     store = ScheduleStore(tmp_path / "persist.sqlite3")
     state.set_store(store)

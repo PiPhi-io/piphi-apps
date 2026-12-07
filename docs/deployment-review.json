@@ -11,13 +11,13 @@
     "native-preferred": 4
   },
   "activations": {
-    "candidate-options": 40,
+    "candidate-options": 37,
     "hardware-selection-required": 4,
     "implementation-blocked": 4,
     "legacy-declarations-preserved": 9,
-    "reviewed-options": 1
+    "reviewed-options": 4
   },
-  "policy_sha256": "96de53095e4e781dd3960f9e566a42bdfbe9636f6418bda332c1ffe852732134",
+  "policy_sha256": "f30d53abc6122599fd0deb3a87ceff21d7f905778ef2bc21e64022cf803d2ef9",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -28,13 +28,28 @@
     }
   },
   "reviewed_package_updates": {
+    "piphi-network-awair-element": {
+      "baseline_manifest_sha256": "4f504830ae086e2fff1dd3d83d1a81b8573476f07e1273a59b8021e1d4ced576",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "reason": "Review bounded device cleanup and matching operational documentation. Preserve all deployment options, package versions and native admission requirements; unsigned executable smoke is not distribution or physical-device qualification."
+    },
+    "piphi-network-met-no": {
+      "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "reason": "Review provider-deadline replay, owner-private Windows persistence, documentation and POSIX-only coverage accounting with the unchanged 85 percent threshold. Preserve deployment choices and admission gates; the unsigned executable was built but host App Control blocked its smoke."
+    },
+    "piphi-network-waste-collection": {
+      "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "reason": "Review deletion of inactive persisted schedules and corrected configuration/persistence documentation. Preserve all deployment options, package versions and signed native admission; focused unsigned smoke does not establish full Core onboarding or installer ownership."
+    },
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
       "source_revision": "48b0319ad4cf1f4db583c74659744576ec0e29c1",
       "reason": "Review MQTT 0.5.0 source: Node 24, explicit Windows Docker/default and managed-native prerequisites, private fresh-health/recovery worker, publisher-bound packaging and matching package metadata. This is not signing, publication or Docker Desktop execution evidence. All other package baselines remain unchanged."
     }
   },
-  "preference_policy_sha256": "122b6d0785b6dc3c4a8657fdf80f613697e0a7c81571baec58b3a15e039b9ad4",
+  "preference_policy_sha256": "863865f4616b988317288449d94bd574722cdf2697a46c5319be14c0362662fc",
   "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894",
   "preference_source_evidence": {
     "official-piphi-network-gps-integration": {
@@ -134,7 +149,7 @@
     },
     "piphi-network-awair-element": {
       "apps/integrations/piphi-network-awair-element/Dockerfile": "e2e45c6c5c68445f133888b40dc80662883c810d2f049b2958cd78f635aca0e5",
-      "apps/integrations/piphi-network-awair-element/README.md": "32a3f2a45fee27293384b06f1b6d12eb0fdabe1bfbbecc9ea0941ca207baac38",
+      "apps/integrations/piphi-network-awair-element/README.md": "3fff5f253bee87f0153c7be34692a0244312c396352ea5d1a192a28f3efc5c17",
       "apps/integrations/piphi-network-awair-element/native-build.json": "8ae2d4d36e96b9e554d9fa832c05212f2728e5a4b2293b5dc65225da0f6a5b01",
       "apps/integrations/piphi-network-awair-element/piphi-app.json": "0add1d4e439b6f899e1a6698907dcd81c469fd932ca3a16741c3a4c209ec2174",
       "apps/integrations/piphi-network-awair-element/pyproject.toml": "17d6b682e77aa5770617ef737203375dbfae27e1d5eaa95a76c46c6964182cfd",
@@ -231,9 +246,9 @@
     },
     "piphi-network-met-no": {
       "apps/integrations/piphi-network-met-no/Dockerfile": "c69929eaba46308980136c0e0dbe47b927f0456b72adccaf515f69f16259e16f",
-      "apps/integrations/piphi-network-met-no/README.md": "8649f895dfff0ab3b6e8e1823f692ae6f150800a9f3d1b45484c9c298105f939",
+      "apps/integrations/piphi-network-met-no/README.md": "e1dfd7fda189a4518f82e47ede0f9959d1ca35a69fa28d62b2496d194a743fbc",
       "apps/integrations/piphi-network-met-no/native-build.json": "09243c195309273a38ba2db35a06523b6923715854189bb0b111b056be7b21c8",
-      "apps/integrations/piphi-network-met-no/piphi-app.json": "91c9d7c3eb5f383e9dcf5a24ffc074859509ac53cb7c88e7cababe19963f21c0",
+      "apps/integrations/piphi-network-met-no/piphi-app.json": "dc2b00b53faeda6f74a49e8b84d495750010d18dd39146059c0c90841fd3d004",
       "apps/integrations/piphi-network-met-no/pyproject.toml": "c88e0dfd0b286ed327461514bbe2b4168ba0ce1204be0e363bbca13d378b6ef7",
       "apps/integrations/piphi-network-met-no/src/piphi_network_met_no/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
     },
@@ -414,7 +429,7 @@
     },
     "piphi-network-waste-collection": {
       "apps/integrations/piphi-network-waste-collection/Dockerfile": "7141f68712d8bdad25112dffe53bf2dfb08c971556458c91bce2cb4d6c5e0379",
-      "apps/integrations/piphi-network-waste-collection/README.md": "67ed42aab6645c94478f31a1b963c087350b9246a407c713db8c46118f4c77a7",
+      "apps/integrations/piphi-network-waste-collection/README.md": "862cdf587ae0bb3300d45722aa1becc9897fe7e4b16af26741a748e0885d92e1",
       "apps/integrations/piphi-network-waste-collection/native-build.json": "82e94009d5bb354b80b4b1504ac6af89156a2edb51f859bdb0af67715abf8c89",
       "apps/integrations/piphi-network-waste-collection/piphi-app.json": "1816982440512b9ef7736ed1984fc13917b681ef85edc7621d8141e9e1130ada",
       "apps/integrations/piphi-network-waste-collection/pyproject.toml": "647135a8d19dedd3a128eb1b82954df259751ce1a70c724beded80d73f588e64",
@@ -484,7 +499,7 @@
       "apps/services/piphi-zwave-js-sidecar/src/index.ts": "1b9f43c2604538b1866334c42d8158dc79cdd1e9295904394a6503f520be623a"
     }
   },
-  "upstream_research_sha256": "dc086bbf4c8694f8032264157c5b50267c0b46480b6f29abcec7210df5329f30",
+  "upstream_research_sha256": "92ca41861cd4c4cd72cfc15b811f3fb4e728dc8145ea147e1eecf05cc8ea956e",
   "packages": [
     {
       "folder": "official-piphi-network-gps-integration",
@@ -1289,9 +1304,9 @@
       "version": "0.1.17",
       "manifest": "apps/integrations/piphi-network-awair-element/src/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
       "recommendation": "native-preferred",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2125,9 +2140,9 @@
       "version": "0.1.2",
       "manifest": "apps/integrations/piphi-network-met-no/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
       "recommendation": "native-preferred",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -3598,9 +3613,9 @@
       "version": "0.2.0",
       "manifest": "apps/integrations/piphi-network-waste-collection/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
       "recommendation": "native-preferred",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"

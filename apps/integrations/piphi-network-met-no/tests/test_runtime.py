@@ -34,7 +34,7 @@ def clear_registry() -> None:
 @pytest.fixture(autouse=True)
 def isolated_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     clear_registry()
-    monkeypatch.setenv("PIPHI_MET_NO_STATE_PATH", str(tmp_path / "runtime.json"))
+    monkeypatch.setenv("PIPHI_MET_NO_STATE_PATH", str(tmp_path / "private" / "runtime.json"))
     yield
     clear_registry()
 
@@ -63,6 +63,69 @@ async def test_transactional_reconfigure_keeps_old_entry_on_validation_failure(m
 
 async def _async_result(value):
     return value
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows private default cache directory")
+def test_windows_default_store_does_not_adopt_legacy_state(tmp_path, monkeypatch):
+    monkeypatch.delenv("PIPHI_MET_NO_STATE_PATH")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    store = state._store()
+    store.save({"private": True})
+    assert store.load()["entries"] == {"private": True}
+    legacy = tmp_path / "data" / "met-no-runtime.json"
+    legacy.write_text('{"entries":{"legacy":true}}')
+    with pytest.raises(PermissionError, match="legacy"):
+        state._store()
+    assert legacy.read_text() == '{"entries":{"legacy":true}}'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stale", [False, True])
+@pytest.mark.parametrize("timezone", ["Europe/Oslo", "America/New_York"])
+async def test_config_replay_reuses_location_until_fetch_deadline(
+    monkeypatch: pytest.MonkeyPatch, stale: bool, timezone: str,
+) -> None:
+    monkeypatch.setattr(state, "UTC_NOW", lambda: NOW)
+    calls = []
+
+    async def fetch(**kwargs):
+        calls.append(kwargs)
+        return successful_result()
+
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    original = DeviceConfig(id="home", latitude=59.9139, longitude=10.7522, elevation_m=23, timezone="Europe/Oslo")
+    await state.apply_config(original)
+    entry = state.registry.get("home")
+    previous = state._state_for("home")
+    if stale:
+        previous.update(connected=False, data_stale=True, stale_reason="rate_limited")
+        state.registry.update_state("home", previous, device_id=entry["device_id"])
+        entry["failures"] = 2
+        entry["next_fetch_at"] = (NOW + timedelta(hours=6)).isoformat()
+    deadline = entry["next_fetch_at"]
+    replacement = original.model_copy(update={"alias": "Updated label", "timezone": timezone})
+
+    await state.apply_config(original)
+    await state.apply_config(replacement)
+
+    assert len(calls) == 1
+    updated = state.registry.get("home")
+    assert updated["config"]["alias"] == "Updated label"
+    assert updated["next_fetch_at"] == deadline
+    assert updated["failures"] == (2 if stale else 0)
+    snapshot = state._state_for("home")
+    assert snapshot["fetched_at"] == previous["fetched_at"]
+    assert snapshot["data_stale"] is stale
+    assert snapshot["connected"] is not stale
+    if stale:
+        assert snapshot["stale_reason"] == "rate_limited"
+    normalized = state.normalize(PAYLOAD, timezone, NOW)
+    assert snapshot["daily_forecast"] == normalized["daily_forecast"]
+    monkeypatch.setattr(state, "UTC_NOW", lambda: datetime.fromisoformat(deadline))
+    await state.apply_config(replacement)
+    assert len(calls) == 2
+    assert state._state_for("home")["data_stale"] is False
 
 
 @pytest.mark.anyio

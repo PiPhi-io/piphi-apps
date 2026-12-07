@@ -11,6 +11,21 @@
     }
   },
   "reviewed_package_updates": {
+    "piphi-network-awair-element": {
+      "baseline_manifest_sha256": "4f504830ae086e2fff1dd3d83d1a81b8573476f07e1273a59b8021e1d4ced576",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "reason": "Review bounded device cleanup and matching operational documentation. Preserve all deployment options, package versions and native admission requirements; unsigned executable smoke is not distribution or physical-device qualification."
+    },
+    "piphi-network-met-no": {
+      "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "reason": "Review provider-deadline replay, owner-private Windows persistence, documentation and POSIX-only coverage accounting with the unchanged 85 percent threshold. Preserve deployment choices and admission gates; the unsigned executable was built but host App Control blocked its smoke."
+    },
+    "piphi-network-waste-collection": {
+      "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
+      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "reason": "Review deletion of inactive persisted schedules and corrected configuration/persistence documentation. Preserve all deployment options, package versions and signed native admission; focused unsigned smoke does not establish full Core onboarding or installer ownership."
+    },
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
       "source_revision": "48b0319ad4cf1f4db583c74659744576ec0e29c1",

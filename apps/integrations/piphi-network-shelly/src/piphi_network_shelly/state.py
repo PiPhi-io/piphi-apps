@@ -283,9 +283,13 @@ class DeviceSession:
         )
 
     async def reconcile(self) -> ShellySnapshot:
-        snapshot = await self.client.snapshot()
-        if str(snapshot.device_info.get("mac", "")).replace(":", "").upper() != self.entry["mac"]:
-            raise ShellyClientError("resolved host now identifies a different Shelly device")
+        try:
+            snapshot = await self.client.snapshot()
+            if str(snapshot.device_info.get("mac", "")).replace(":", "").upper() != self.entry["mac"]:
+                raise ShellyClientError("resolved host now identifies a different Shelly device")
+        except (RuntimeError, TimeoutError):
+            self._mark_unavailable("reconciliation_failed")
+            raise
         self.snapshot_data = snapshot
         self._publish(snapshot)
         return snapshot
@@ -506,6 +510,8 @@ async def _refresh(request: AutomationActionRequest) -> AutomationActionResult:
         try:
             snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
         except (ShellyClientError, RuntimeError, TimeoutError):
+            # wait_for cancels the read on deadline, before reconcile can handle it.
+            session._mark_unavailable("reconciliation_failed")
             return AutomationActionResult.failure("Shelly snapshot refresh failed.", retryable=True)
         return AutomationActionResult.success({"component_count": len(snapshot.status)})
 
@@ -525,13 +531,24 @@ async def _set_switch(request: AutomationActionRequest) -> AutomationActionResul
         key = f"switch:{channel}"
         if key not in session.snapshot_data.status or "Switch.Set" not in session.snapshot_data.methods:
             return AutomationActionResult.failure("Switch channel is not supported by this device.", retryable=False)
+        write_failed = False
         try:
             await asyncio.wait_for(session.client.set_switch(channel, on), timeout=5)
-            # Read-after-write is mandatory; a timeout is an unknown outcome and is never retried here.
+        except (ShellyClientError, RuntimeError, TimeoutError):
+            write_failed = True
+        try:
+            # Read even after an unknown write outcome, but never resend the command.
             snapshot = await asyncio.wait_for(session.reconcile(), timeout=10)
         except (ShellyClientError, RuntimeError, TimeoutError):
+            session._mark_unavailable("reconciliation_failed")
             return AutomationActionResult.failure(
                 "Switch outcome is unknown; state reconciliation failed.",
+                retryable=False,
+                metadata={"delivery_status": "ambiguous"},
+            )
+        if write_failed:
+            return AutomationActionResult.failure(
+                "Switch outcome is unknown; state was reconciled without retrying the write.",
                 retryable=False,
                 metadata={"delivery_status": "ambiguous"},
             )

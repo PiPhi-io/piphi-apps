@@ -151,6 +151,75 @@ async def test_native_lifespan_has_no_discovery_or_core_sync(monkeypatch):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["native", "docker", "docker-startup-failure"])
+async def test_lifespan_closes_device_clients_and_pollers(monkeypatch, mode):
+    from unittest.mock import Mock
+
+    device = FakeClient()
+    monkeypatch.setattr(routes, "schedule_telemetry_delivery", Mock())
+
+    async def connector(_host):
+        return device
+
+    routes.runtime_data.connector = connector
+    closed = []
+
+    class FakeZeroconf:
+        zeroconf = None
+
+        async def async_close(self):
+            closed.append("zeroconf")
+
+    class FakeBrowser:
+        def __init__(self, _zc, service_type, _listener):
+            self.service_type = service_type
+
+        async def async_cancel(self):
+            closed.append(self.service_type)
+
+    monkeypatch.setattr(lifespan, "AsyncZeroconf", FakeZeroconf)
+    monkeypatch.setattr(lifespan, "AsyncServiceBrowser", FakeBrowser)
+
+    async def startup_sync(_runtime, _client):
+        # Simulate a partially restored startup without opening a Core connection.
+        if mode == "docker-startup-failure":
+            await configure()
+            raise RuntimeError("startup interrupted")
+
+    monkeypatch.setattr(lifespan, "startup_sync", startup_sync)
+    if mode == "native":
+        monkeypatch.setenv("PIPHI_AWAIR_NATIVE_PULL_ONLY", "true")
+    pollers = []
+
+    async def configure():
+        await routes.apply_device_config(AwairElement(
+            id="shutdown-test", device_ip="192.168.1.20",
+            device_identity="awair-element_12345",
+        ))
+        pollers.append(routes.runtime_data.tasks["shutdown-test"])
+
+    if mode == "docker-startup-failure":
+        with pytest.raises(RuntimeError, match="startup interrupted"):
+            async with lifespan.lifespan(app):
+                pytest.fail("failed startup must not serve requests")
+    else:
+        async with lifespan.lifespan(app):
+            await configure()
+            assert not device.closed
+
+    assert device.closed
+    assert pollers and all(task.done() for task in pollers)
+    assert not routes.runtime_data.tasks
+    assert not routes.runtime_data.clients
+    assert not routes.runtime_data.configs
+    assert not registry.ids()
+    if mode == "native":
+        assert closed == []
+    else:
+        assert set(closed) == {*lifespan.DISCOVERY_SERVICE_TYPES, "zeroconf"}
+
+
+@pytest.mark.anyio
 async def test_pinned_device_info_filters_private_settings_and_detects_replacement():
     info = {"device_uuid": "awair-element_12345", "fw_version": "1.4.1", "ssid": "private-wifi"}
     def handler(request):

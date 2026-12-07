@@ -218,12 +218,11 @@ async def restore_configs() -> None:
 
 
 async def remove_config(config_id: str) -> bool:
-    entry = registry.get(config_id)
-    if entry is None:
-        return False
+    # A native restart leaves saved schedules inactive until explicit reapply.
+    # Deconfiguration must still erase that selected durable configuration.
     store = schedule_store()
     store.migrate()
-    store.delete(config_id)
+    deleted = store.delete(config_id)
     removed = registry.remove(config_id)
     if removed is not None:
         append_runtime_event(
@@ -231,7 +230,7 @@ async def remove_config(config_id: str) -> bool:
             removed,
             {"source_status": "manual"},
         )
-    return removed is not None
+    return deleted or removed is not None
 
 
 def _register_automation_actions() -> None:

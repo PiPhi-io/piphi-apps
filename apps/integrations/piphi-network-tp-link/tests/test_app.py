@@ -1131,9 +1131,22 @@ def test_tp_link_resolve_device_prefers_direct_connect_for_targeted_host(
     assert observed_password == "secret-pass"
 
 
-def test_tp_link_resolve_device_uses_cached_config_after_success(monkeypatch) -> None:
+@pytest.mark.parametrize("authenticated", [False, True])
+def test_tp_link_resolve_device_uses_cached_config_after_success(
+    monkeypatch, authenticated
+) -> None:
+    from kasa import Credentials, DeviceConfig
+
     reset_runtime_state()
     first_device = _FakeKasaDevice(_FakeFeature())
+    username = "user@example.com" if authenticated else None
+    password = "unchanged-password" if authenticated else None
+    first_device.config = DeviceConfig(
+        host="10.0.0.227",
+        credentials=(
+            Credentials(username=username, password=password) if authenticated else None
+        ),
+    )
     cached_config = first_device.config
     second_device = _FakeKasaDevice(_FakeFeature())
     try_connect_all_calls = 0
@@ -1162,13 +1175,68 @@ def test_tp_link_resolve_device_uses_cached_config_after_success(monkeypatch) ->
         kasa_client_module.Discover, "discover_single", failing_discover_single
     )
 
-    first_resolved = asyncio.run(kasa_client_module._resolve_device(host="10.0.0.227"))
-    second_resolved = asyncio.run(kasa_client_module._resolve_device(host="10.0.0.227"))
+    first_resolved = asyncio.run(
+        kasa_client_module._resolve_device(
+            host="10.0.0.227", username=username, password=password
+        )
+    )
+    second_resolved = asyncio.run(
+        kasa_client_module._resolve_device(
+            host="10.0.0.227", username=username, password=password
+        )
+    )
 
     assert first_resolved is first_device
     assert second_resolved is second_device
     assert try_connect_all_calls == 1
     assert seen_cached_config is cached_config
+
+
+@pytest.mark.parametrize("password", ["new-password", None])
+@pytest.mark.parametrize("hashed", [False, True])
+def test_tp_link_resolve_device_does_not_reuse_previous_credentials(
+    monkeypatch, password, hashed
+) -> None:
+    from kasa import Credentials, DeviceConfig
+
+    reset_runtime_state()
+    host = "192.168.1.25"
+    old_config = DeviceConfig(
+        host=host,
+        credentials=(
+            None
+            if hashed
+            else Credentials(username="user@example.com", password="old-password")
+        ),
+        credentials_hash="previous-credentials-hash" if hashed else None,
+    )
+    kasa_client_module._DEVICE_CONFIG_CACHE[host] = old_config
+    stale_device = _FakeKasaDevice(_FakeFeature())
+    fresh_device = _FakeKasaDevice(_FakeFeature())
+    direct_credentials = []
+
+    async def cached_connect(*, config):
+        return stale_device
+
+    async def direct_connect(host, *, timeout, credentials):
+        direct_credentials.append(credentials)
+        return fresh_device
+
+    monkeypatch.setattr(kasa_client_module.Device, "connect", cached_connect)
+    monkeypatch.setattr(kasa_client_module.Discover, "try_connect_all", direct_connect)
+
+    device = asyncio.run(
+        kasa_client_module._resolve_device(
+            host=host,
+            username="user@example.com" if password else None,
+            password=password,
+        )
+    )
+
+    assert device is fresh_device
+    assert direct_credentials == [
+        Credentials(username="user@example.com", password=password) if password else None
+    ]
 
 
 def test_tp_link_resolve_device_disconnects_when_initial_update_fails(

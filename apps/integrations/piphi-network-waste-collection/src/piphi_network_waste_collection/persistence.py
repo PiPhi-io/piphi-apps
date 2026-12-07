@@ -55,10 +55,11 @@ class ScheduleStore:
                 (config_id, encoded, updated_at, SCHEMA_VERSION),
             )
 
-    def delete(self, config_id: str) -> None:
+    def delete(self, config_id: str) -> bool:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            connection.execute("DELETE FROM schedules WHERE config_id = ?", (config_id,))
+            cursor = connection.execute("DELETE FROM schedules WHERE config_id = ?", (config_id,))
+            return cursor.rowcount > 0
 
     def load_all(self) -> list[dict[str, Any]]:
         if not self.path.exists():

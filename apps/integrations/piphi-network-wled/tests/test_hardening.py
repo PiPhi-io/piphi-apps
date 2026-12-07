@@ -195,6 +195,66 @@ async def test_ambiguous_timeout_is_confirmed_only_by_readback(fake_client, monk
 
 
 @pytest.mark.anyio
+async def test_refresh_publishes_consecutive_observations_in_same_clock_tick(
+    fake_client, monkeypatch
+) -> None:
+    monkeypatch.setattr(state.time, "monotonic", lambda: 100.0)
+    host = "192.168.1.49"
+    FakeClient.devices[host] = load_device("rgb")
+    await state.apply_config(DeviceConfig(id="clock-tick", host=host, poll_interval_seconds=900))
+    entry = state.registry.get("clock-tick")
+    await state._stop_tasks(entry)
+    updated = deepcopy(entry["device"])
+    updated.state.brightness = 42
+    FakeClient.devices[host] = updated
+    try:
+        result = await state.refresh_entry(entry, source="read_after_write")
+        assert result["master"]["brightness"] == 42
+        assert entry["device"] is updated
+        assert entry["source"] == "read_after_write"
+    finally:
+        await state.remove_config("clock-tick")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ambiguous_write", [False, True])
+async def test_cached_matching_state_cannot_confirm_offline_write(fake_client, ambiguous_write) -> None:
+    host = "192.168.1.48"
+    FakeClient.devices[host] = load_device("rgb")
+    await state.apply_config(DeviceConfig(id="cached-readback", host=host, poll_interval_seconds=900))
+    entry = state.registry.get("cached-readback")
+    await state._stop_tasks(entry)
+    cached_power = bool(entry["device"].state.on)
+    reads = 0
+    writes = 0
+    original_update = entry["client"].update
+
+    async def update():
+        nonlocal reads
+        reads += 1
+        return await original_update()
+
+    async def write(**_kwargs: Any) -> None:
+        nonlocal writes
+        writes += 1
+        FakeClient.errors[host] = OSError("device went offline")
+        if ambiguous_write:
+            raise TimeoutError("write acknowledgement lost")
+
+    entry["client"].update = update
+    entry["client"].master = write
+    try:
+        with pytest.raises(RuntimeError, match="ambiguous" if ambiguous_write else "postcondition"):
+            await state.execute_command(entry, "wled-aabbccddeeff", "set_power", {"on": cached_power})
+        assert reads == state.POSTCONDITION_ATTEMPTS
+        assert writes == 1
+        assert entry["status"] == "unavailable"
+        assert "last_command" not in entry
+    finally:
+        await state.remove_config("cached-readback")
+
+
+@pytest.mark.anyio
 async def test_missing_read_after_write_postcondition_fails(fake_client) -> None:
     host = "192.168.1.45"
     FakeClient.devices[host] = load_device("rgb")

@@ -11,17 +11,30 @@ class RuntimeStore:
         self.path = Path(path)
 
     def load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"entries": {}}
-        if self.path.stat().st_mode & 0o077:
-            raise PermissionError("runtime state must not be group/world accessible")
         try:
-            data = json.loads(self.path.read_text())
+            if os.name == "nt":
+                from .windows_private import read_private
+
+                text = read_private(self.path)
+                if text is None:
+                    return {"entries": {}}
+            else:
+                if not self.path.exists():
+                    return {"entries": {}}
+                if self.path.stat().st_mode & 0o077:
+                    raise PermissionError("runtime state must not be group/world accessible")
+                text = self.path.read_text()
+            data = json.loads(text)
         except (json.JSONDecodeError, UnicodeDecodeError):
             return {"entries": {}}
         return data if isinstance(data, dict) and isinstance(data.get("entries"), dict) else {"entries": {}}
 
     def save(self, entries: dict[str, Any]) -> None:
+        if os.name == "nt":
+            from .windows_private import write_private
+
+            write_private(self.path, json.dumps({"schema_version": 1, "entries": entries}, separators=(",", ":"), sort_keys=True))
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         temporary = self.path.with_suffix(".tmp")
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
