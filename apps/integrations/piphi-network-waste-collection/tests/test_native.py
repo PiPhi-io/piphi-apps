@@ -133,3 +133,21 @@ def test_native_read_reevaluates_manual_calendar_after_day_change(native_mode, m
         assert after["source_status"] == "manual"
         assert after["schedule_stale"] is True
         assert after.get("next_collection_date") is None
+
+
+def test_native_deconfigure_after_restart_removes_only_selected_saved_schedule(native_mode):
+    with TestClient(create_app(), headers=HEADERS) as client:
+        assert client.post("/config", json=schedule()).status_code == 200
+        other = {**schedule(), "id": "other-home"}
+        assert client.post("/config", json=other).status_code == 200
+    for config_id in list(state.registry.ids()):
+        state.registry.remove(config_id)  # fresh process: saved but inactive
+
+    with TestClient(create_app()) as restarted:
+        assert restarted.get("/entities", headers=HEADERS).json()["entities"] == []
+        assert restarted.post("/deconfigure", json={"config_id": "native-home"}).status_code == 401
+        assert len(state.schedule_store().load_all()) == 2
+        response = restarted.post("/deconfigure", headers=HEADERS, json={"config_id": "native-home"})
+        assert response.status_code == 200
+        assert [item["id"] for item in state.schedule_store().load_all()] == ["other-home"]
+        assert restarted.get("/entities", headers=HEADERS).json()["entities"] == []

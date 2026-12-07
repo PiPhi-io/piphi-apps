@@ -43,7 +43,9 @@ host must supply distinct protected paths:
 
 User-entered schedules remain persisted, but this restricted launch does not
 automatically activate them on restart. Core/host must explicitly reapply the
-desired configuration. Deconfiguration removes the selected stored schedule.
+desired configuration. Authenticated deconfiguration removes the selected stored
+schedule even when it has not been reapplied after restart; other saved schedules
+remain untouched.
 Do not put writable state inside an immutable artifact payload.
 
 Stream identity is configuration ID plus stable stream ID; renaming the display
