@@ -17,7 +17,7 @@
     "legacy-declarations-preserved": 9,
     "reviewed-options": 1
   },
-  "policy_sha256": "69da202c51f6b93e8b9115bb17961b03e004ab50237ba3d46fbbcb243b192309",
+  "policy_sha256": "96de53095e4e781dd3960f9e566a42bdfbe9636f6418bda332c1ffe852732134",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -30,7 +30,7 @@
   "reviewed_package_updates": {
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
-      "source_revision": "6ae12b4585ab391ab918240a0aea0db55602d979",
+      "source_revision": "48b0319ad4cf1f4db583c74659744576ec0e29c1",
       "reason": "Review MQTT 0.5.0 source: Node 24, explicit Windows Docker/default and managed-native prerequisites, private fresh-health/recovery worker, publisher-bound packaging and matching package metadata. This is not signing, publication or Docker Desktop execution evidence. All other package baselines remain unchanged."
     }
   },
@@ -882,7 +882,7 @@
       "version": "0.5.0",
       "manifest": "apps/services/piphi-mqtt-broker/src/manifest.json",
       "schema_version": 1,
-      "source_revision": "6ae12b4585ab391ab918240a0aea0db55602d979",
+      "source_revision": "48b0319ad4cf1f4db583c74659744576ec0e29c1",
       "recommendation": "docker-preferred",
       "activation": "reviewed-options",
       "windows_backends": [

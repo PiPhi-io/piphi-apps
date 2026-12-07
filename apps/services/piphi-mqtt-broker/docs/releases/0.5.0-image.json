@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "package_id": "piphi.service.mqtt-broker",
+  "version": "0.5.0",
+  "image": "ghcr.io/piphi-io/mqtt-broker",
+  "digest": "sha256:4efb2d9d57ed9e15e192ee1783e5db76a509607f1d3f60e35d1077cf3797a019",
+  "source": "https://github.com/PiPhi-io/piphi-apps",
+  "revision": "bb18a6c6939fa8cb421f64834bd42e9563a22d14"
+}

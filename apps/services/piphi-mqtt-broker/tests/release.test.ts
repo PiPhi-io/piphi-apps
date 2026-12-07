@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const app = JSON.parse(readFileSync(new URL("../piphi-app.json", import.meta.url), "utf8"));
@@ -13,7 +13,19 @@ const entrypoint = readFileSync(new URL("../docker/entrypoint.sh", import.meta.u
 test("release metadata and GHCR image stay aligned", () => {
   const releasePackage = app.packages[0];
   const version = releasePackage.version;
-  const image = `ghcr.io/piphi-io/mqtt-broker:${version}`;
+  const receiptPath = new URL("../docs/releases/0.5.0-image.json", import.meta.url);
+  const receipt = existsSync(receiptPath)
+    ? JSON.parse(readFileSync(receiptPath, "utf8")) : null;
+  let image = `ghcr.io/piphi-io/mqtt-broker:${version}`;
+  if (receipt) {
+    assert.equal(receipt.package_id, releasePackage.id);
+    assert.equal(receipt.version, version);
+    assert.equal(receipt.image, "ghcr.io/piphi-io/mqtt-broker");
+    assert.equal(receipt.source, "https://github.com/PiPhi-io/piphi-apps");
+    assert.match(receipt.revision, /^[a-f0-9]{40}$/);
+    assert.match(receipt.digest, /^sha256:[a-f0-9]{64}$/);
+    image += `@${receipt.digest}`;
+  }
 
   assert.equal(app.ci.enforcement, "full");
   assert.equal(app.ci.build_container, true);

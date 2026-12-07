@@ -149,6 +149,30 @@ class AppToolingTests(unittest.TestCase):
             self.assertEqual(plan["tag"], "apps/example/v1.2.3")
             self.assertEqual(plan["image"], "ghcr.io/piphi-io/example")
 
+    def test_release_target_allows_only_matching_tag_with_valid_digest_pin(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = self.app_fixture(root)
+            manifest_path = path / "manifest.json"
+            manifest = json.loads(manifest_path.read_text())
+            for image, accepted in (
+                ("ghcr.io/piphi-io/example:1.2.3@sha256:" + "a" * 64, True),
+                ("ghcr.io/piphi-io/example:1.2.4@sha256:" + "a" * 64, False),
+                ("ghcr.io/other/example:1.2.3@sha256:" + "a" * 64, False),
+                ("ghcr.io/piphi-io/example:1.2.3@sha256:short", False),
+                ("ghcr.io/piphi-io/example:1.2.3@sha256:" + "a" * 65, False),
+                ("ghcr.io/piphi-io/example:1.2.3@sha512:" + "a" * 64, False),
+                ("ghcr.io/piphi-io/example@sha256:" + "a" * 64, False),
+            ):
+                with self.subTest(image=image), patch.object(app_tooling, "ROOT", root):
+                    manifest["image"] = image
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                    if accepted:
+                        self.assertEqual(app_tooling.validate_app(path), 1)
+                    else:
+                        with self.assertRaisesRegex(app_tooling.AppMetadataError, "release target"):
+                            app_tooling.validate_app(path)
+
     def test_windows_python_ci_requires_commands_and_wheel_is_planned(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
