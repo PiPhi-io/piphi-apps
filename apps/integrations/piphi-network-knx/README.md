@@ -75,6 +75,12 @@ Use a dedicated tunnel endpoint. Verify every group address, DPT, and read/write
 - Queue saturation or expiry before transmission is reported as `not_sent`. A timeout after transmission starts is reported as an unknown outcome. Neither case is retried automatically.
 - `allow_writes` and each datapoint's `writable` field must both be true.
 - A physical `host:port` endpoint can belong to only one active configuration.
+- Replaying an identical configuration retains its existing tunnel and feedback.
+  Non-identical reconfiguration still opens the replacement before closing the old
+  tunnel, including application-only changes: the client has no in-place update
+  contract. A same-endpoint change therefore requires a spare gateway tunnel slot.
+  Without one, the change is rejected and the original session remains active;
+  serialized same-endpoint handover/rollback is not implemented.
 
 ## Operations
 
