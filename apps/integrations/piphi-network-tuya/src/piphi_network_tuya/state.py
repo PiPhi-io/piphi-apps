@@ -651,7 +651,12 @@ def start_poll_task(entry: dict[str, Any]) -> asyncio.Task[Any]:
         process_state=runtime.process_state,
     )
     poll_tasks[config_id] = task
-    task.add_done_callback(lambda _task, cid=config_id: poll_tasks.pop(cid, None))
+
+    def remove_finished_task(completed: asyncio.Task[Any]) -> None:
+        if poll_tasks.get(config_id) is completed:
+            poll_tasks.pop(config_id, None)
+
+    task.add_done_callback(remove_finished_task)
     return task
 
 

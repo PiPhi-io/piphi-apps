@@ -1163,14 +1163,22 @@ def _normalize_raw_payload(raw: Any) -> dict[str, Any]:
     return {"result": raw}
 
 
-def _extract_dps(raw: Mapping[str, Any]) -> dict[str, Any]:
-    dps = raw.get("dps")
-    if isinstance(dps, dict):
-        return dps
+def _extract_dps(
+    raw: Mapping[str, Any], *, allow_empty: bool = False
+) -> dict[str, Any]:
     result = raw.get("result")
-    if isinstance(result, dict) and isinstance(result.get("dps"), dict):
-        return result["dps"]
-    return {}
+    envelopes = [raw]
+    if isinstance(result, dict):
+        envelopes.append(result)
+    for envelope in envelopes:
+        if "Error" in envelope or "Err" in envelope or envelope.get("success") is False:
+            # Never include vendor error text or payloads in public errors.
+            raise TuyaClientError("TinyTuya status returned an error response.")
+    payload = raw if "dps" in raw else result
+    dps = payload.get("dps") if isinstance(payload, Mapping) else None
+    if not isinstance(dps, dict) or (not dps and not allow_empty):
+        raise TuyaClientError("TinyTuya status did not contain usable DPS.")
+    return dps
 
 
 def _extract_power_state(
@@ -1751,7 +1759,7 @@ async def read_device_status(
             operation="TinyTuya status refresh",
         )
         latency_ms = round((time.perf_counter() - started) * 1000, 2)
-        dps = _extract_dps(raw)
+        dps = _extract_dps(raw, allow_empty=config.sleepy_device)
         device_type = normalize_device_type(config.device_type, alias=config.alias)
         power = _extract_power_state(dps, config.switch, device_type)
 
