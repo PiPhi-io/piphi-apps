@@ -43,6 +43,24 @@ npx --yes @piphi-network/cli@0.6.1 publish-check -C .
 
 Non-health endpoints fail closed unless Core provides `PIPHI_INTEGRATION_INTERNAL_TOKEN`. For local non-production tests only, set `PIPHI_ALLOW_UNAUTHENTICATED=true`.
 
+## Native Windows state
+
+Without `PIPHI_MET_NO_STATE_PATH`, Windows uses `./data/met-no/runtime.json`
+in a dedicated owner-private directory (the SDK creates the surrounding `data`
+directory). A configured path must name a file in an existing private directory,
+or one new cache directory beneath an existing local base directory. The app
+creates protected owner-only DACLs before writing and verifies directory/file
+ownership and DACLs on every read and replacement. Reparse points, hard links,
+alternate streams, network paths, and inherited/broader ACLs are rejected.
+
+Existing unsafe state is never repaired, deleted, or adopted automatically.
+The old default `./data/met-no-runtime.json`, if present, blocks use of the new
+default until the operator explicitly migrates or archives it. For an existing
+managed install, stop the app and have the owning account/operator preserve the
+old cache and configure an appropriate private cache path before restarting.
+Do not discard cached rate-limit deadlines simply to force an immediate refresh.
+POSIX state paths and `0600` file checks remain unchanged.
+
 ## Container
 
 The manifest requires a read-only, all-capabilities-dropped container and persistent `/var/lib/piphi/met-no` state:

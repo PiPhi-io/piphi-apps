@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import random
+from pathlib import Path
 from datetime import UTC, datetime
 from typing import Any
 
@@ -38,7 +39,16 @@ _background_tasks: set[asyncio.Task[Any]] = set()
 
 
 def _store() -> RuntimeStore:
-    return RuntimeStore(os.getenv("PIPHI_MET_NO_STATE_PATH", "./data/met-no-runtime.json"))
+    configured = os.getenv("PIPHI_MET_NO_STATE_PATH")
+    if configured:
+        return RuntimeStore(configured)
+    if os.name == "nt":
+        # The SDK's shared data directory may have inherited permissions. Never
+        # change its ACL or silently abandon a previous, potentially sensitive file.
+        if Path("./data/met-no-runtime.json").exists():
+            raise PermissionError("legacy Windows cache requires explicit private-path migration")
+        return RuntimeStore("./data/met-no/runtime.json")
+    return RuntimeStore("./data/met-no-runtime.json")
 
 
 def _state_for(config_id: str) -> dict[str, Any]:

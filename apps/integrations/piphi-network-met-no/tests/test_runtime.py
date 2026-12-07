@@ -34,7 +34,7 @@ def clear_registry() -> None:
 @pytest.fixture(autouse=True)
 def isolated_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     clear_registry()
-    monkeypatch.setenv("PIPHI_MET_NO_STATE_PATH", str(tmp_path / "runtime.json"))
+    monkeypatch.setenv("PIPHI_MET_NO_STATE_PATH", str(tmp_path / "private" / "runtime.json"))
     yield
     clear_registry()
 
@@ -63,6 +63,21 @@ async def test_transactional_reconfigure_keeps_old_entry_on_validation_failure(m
 
 async def _async_result(value):
     return value
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows private default cache directory")
+def test_windows_default_store_does_not_adopt_legacy_state(tmp_path, monkeypatch):
+    monkeypatch.delenv("PIPHI_MET_NO_STATE_PATH")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    store = state._store()
+    store.save({"private": True})
+    assert store.load()["entries"] == {"private": True}
+    legacy = tmp_path / "data" / "met-no-runtime.json"
+    legacy.write_text('{"entries":{"legacy":true}}')
+    with pytest.raises(PermissionError, match="legacy"):
+        state._store()
+    assert legacy.read_text() == '{"entries":{"legacy":true}}'
 
 
 @pytest.mark.anyio
