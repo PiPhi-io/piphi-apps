@@ -233,13 +233,10 @@ async def apply_config(config: DeviceConfig) -> None:
             on_offline=on_offline,
             on_failure=on_failure,
         )
-    try:
-        session.start()
-        await session.wait_ready()
-    except Exception:
-        session.stop()
-        raise
     old_session = None
+    # Reserve configuration and printer identity through readiness and commit.
+    # Starting outside this transaction lets a rejected duplicate connect with
+    # the working printer's MQTT client ID before we can reject it.
     async with runtime_data.config_lock:
         lock = runtime_data.locks.setdefault(config_id, asyncio.Lock())
         async with lock:
@@ -253,11 +250,17 @@ async def apply_config(config: DeviceConfig) -> None:
             )
             previous_entry = registry.get(config_id)
             if duplicate is not None:
-                session.stop()
                 raise HTTPException(status_code=409, detail={"error": "device_already_configured"})
             if previous_entry is not None and previous_entry.get("device_id") != entry["device_id"]:
-                session.stop()
                 raise HTTPException(status_code=409, detail={"error": "device_identity_mismatch"})
+            try:
+                session.start()
+                await session.wait_ready()
+            except BaseException:
+                # CancelledError is not an Exception. Release the transport as
+                # well as the transaction lock without touching the old entry.
+                session.stop()
+                raise
             previous_config = runtime_data.configs.get(config_id)
             previous_state = registry.state_snapshots.get(config_id)
             old_session = _sessions.get(config_id)
