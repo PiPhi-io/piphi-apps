@@ -258,7 +258,7 @@ async def apply_config(config: DeviceConfig) -> None:
                     "rtu_sidecar", "ascii_sidecar"
                 }:
                     await client.configure(sidecar_config_payload(previous_config))
-                elif previous_entry is None:
+                else:
                     await client.deconfigure(config_id)
             except SidecarError:
                 logger.error("modbus_sidecar_rollback_failed config_id=%s", config_id)
