@@ -32,6 +32,11 @@ Only `/health` is public. All other routes require the token from
 Set `MIDEA_SIMULATION_MODE=true` only for deterministic testing without a
 physical appliance.
 
+Setup probes only the selected LAN host. It never obtains credentials from the
+Midea cloud: V3 appliances require an existing local token/key pair. Supplying a
+known `midea_device_id` skips the selected-host discovery step. Appliance support
+is checked after the initial capability/state probe, not before it.
+
 ## Capability coverage
 
 `capability-catalog.json` inventories the reviewed climate state, optional

@@ -172,8 +172,9 @@ async def test_connect_discovers_authenticates_and_hashes_identity(monkeypatch) 
 
     class Discover:
         @staticmethod
-        async def discover_single(host: str):
+        async def discover_single(host: str, *, auto_connect: bool):
             assert host == "192.168.1.40"
+            assert auto_connect is False
             return device
 
     monkeypatch.setattr(
@@ -197,7 +198,7 @@ async def test_connect_rejects_incomplete_credentials_and_missing_device(monkeyp
 
     class Discover:
         @staticmethod
-        async def discover_single(_host: str):
+        async def discover_single(_host: str, **_kwargs):
             return None
 
     monkeypatch.setattr(
@@ -214,7 +215,7 @@ async def test_connect_rejects_unsupported_device_and_maps_auth_errors(monkeypat
 
     class DiscoverUnsupported:
         @staticmethod
-        async def discover_single(_host: str):
+        async def discover_single(_host: str, **_kwargs):
             return unsupported
 
     monkeypatch.setattr(
@@ -230,7 +231,7 @@ async def test_connect_rejects_unsupported_device_and_maps_auth_errors(monkeypat
 
     class DiscoverAuth:
         @staticmethod
-        async def discover_single(_host: str):
+        async def discover_single(_host: str, **_kwargs):
             raise AuthenticationError
 
     monkeypatch.setattr(
@@ -254,3 +255,122 @@ async def test_close_supports_async_vendor_cleanup() -> None:
     device.disconnect = disconnect
     await MideaLanClient(device).close()
     assert closed is True
+
+
+@pytest.mark.anyio
+async def test_direct_vendor_device_is_probed_before_support_check(monkeypatch) -> None:
+    from msmart.device import AirConditioner
+
+    calls = []
+
+    async def capabilities(self):
+        calls.append("capabilities")
+
+    async def refresh(self):
+        calls.append("refresh")
+        self._online = True
+        self._supported = True
+
+    monkeypatch.setattr(AirConditioner, "get_capabilities", capabilities)
+    monkeypatch.setattr(AirConditioner, "refresh", refresh)
+    client = await MideaLanClient.connect(host="192.168.1.40", device_id=123)
+    assert client.snapshot()["connected"] is True
+    assert calls == ["capabilities", "refresh"]
+    await client.close()
+
+
+@pytest.mark.anyio
+async def test_close_disconnects_real_vendor_lan_without_network() -> None:
+    from msmart.device import AirConditioner
+
+    device = AirConditioner(ip="192.168.1.40", port=6444, device_id=123)
+
+    class Protocol:
+        disconnected = False
+
+        def disconnect(self):
+            self.disconnected = True
+
+    protocol = Protocol()
+    device._lan._protocol = protocol
+    client = MideaLanClient(device)
+    await client.close()
+    await client.close()
+    assert protocol.disconnected is True
+    assert device._lan._protocol is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", ["offline", "unsupported", "timeout", "cancelled"])
+async def test_failed_setup_closes_candidate(monkeypatch, failure) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    device = FakeDevice()
+    closed = False
+
+    async def disconnect():
+        nonlocal closed
+        closed = True
+
+    async def refresh():
+        if failure == "timeout":
+            raise TimeoutError
+        if failure == "cancelled":
+            raise asyncio.CancelledError
+        device.online = failure != "offline"
+        device.supported = failure != "unsupported"
+
+    device.disconnect = disconnect
+    device.refresh = refresh
+    monkeypatch.setattr(
+        midea_client,
+        "import_module",
+        lambda _name: SimpleNamespace(AirConditioner=lambda **_: device),
+    )
+    error = asyncio.CancelledError if failure == "cancelled" else MideaSetupError
+    with pytest.raises(error):
+        await MideaLanClient.connect(host="192.168.1.40", device_id=123)
+    assert closed is True
+
+
+@pytest.mark.anyio
+async def test_discovered_v3_requires_local_credentials_without_cloud(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    device = FakeDevice()
+    device.version = 3
+
+    async def discover_single(_host, *, auto_connect):
+        assert auto_connect is False
+        return device
+
+    monkeypatch.setattr(
+        midea_client,
+        "import_module",
+        lambda _name: SimpleNamespace(Discover=SimpleNamespace(discover_single=discover_single)),
+    )
+    with pytest.raises(MideaSetupError, match="credentials_required"):
+        await MideaLanClient.connect(host="192.168.1.40")
+    assert device.refresh_calls == 0
+
+
+@pytest.mark.anyio
+async def test_discovery_cannot_redirect_setup_to_another_host(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    device = FakeDevice()
+    device.ip = "192.168.1.41"
+
+    async def discover_single(_host, **_kwargs):
+        return device
+
+    monkeypatch.setattr(
+        midea_client,
+        "import_module",
+        lambda _name: SimpleNamespace(Discover=SimpleNamespace(discover_single=discover_single)),
+    )
+    with pytest.raises(MideaSetupError, match="device_identity_mismatch"):
+        await MideaLanClient.connect(host="192.168.1.40", token="token", key="key")
+    assert device.auth is None
+    assert device.capability_calls == 0
