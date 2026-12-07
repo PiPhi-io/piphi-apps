@@ -95,8 +95,9 @@ class PresenceEngine:
         if observation.device_handle not in self.selected:
             return False
         now = now or datetime.now(UTC)
-        # Replayed data may rebuild histories but cannot make stale data present.
-        if observation.replayed and (now - observation.ingested_at).total_seconds() > self.consider_home_seconds:
+        # Delayed live pages are just as stale as replay; reject before any transition.
+        # The coordinator still advances the page cursor independently of ingestion.
+        if (now - observation.ingested_at).total_seconds() > self.consider_home_seconds:
             return False
         receiver = self.receivers.get(observation.receiver_id)
         if receiver is None:
