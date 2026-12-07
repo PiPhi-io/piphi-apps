@@ -66,6 +66,46 @@
       "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
       "reason": "Review deletion of inactive persisted schedules and corrected configuration/persistence documentation. Preserve all deployment options, package versions and signed native admission; focused unsigned smoke does not establish full Core onboarding or installer ownership."
     },
+    "piphi-network-android-tv": {
+      "baseline_manifest_sha256": "8752315ed052c0c429e1c10ad456d65336d686ad775f9f31392f5a70150c10e5",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of selected-host companion validation, redirect refusal and bounded ADB response handling. Conditional ADB provisioning remains deferred; preserve all runtime declarations, deployment options, versions and admission gates. No Docker Desktop or native qualification."
+    },
+    "piphi-network-bermuda-presence": {
+      "baseline_manifest_sha256": "a640908f2b70f2ba6c7d9ac452b6c2df00dd831e2f57765d6189832f91385ac5",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of strict gateway URL validation and configured presence timing. Preserve explicit gateway ownership, unresolved dependency contracts, all runtime declarations, deployment options, versions and admission gates. No gateway hardware, Docker Desktop or native qualification."
+    },
+    "piphi-network-knx": {
+      "baseline_manifest_sha256": "5837e14d98882b02ab00e322be464aaf7b24e2fa664c7634f9704ec7d6f51cc1",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of identical-configuration reuse and cleanup of failed replacement tunnels. Nonidentical reconfiguration still requires a spare tunnel slot; do not imply single-slot cutover support. Preserve all runtime declarations, deployment options, versions and admission gates. No physical KNX, Docker Desktop or native qualification."
+    },
+    "piphi-network-modbus": {
+      "baseline_manifest_sha256": "2d204b8b29c12ea1ed694e08e5aa17e14f63bf14ac87e1157b542f2613630888",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of configuration rollback after candidate transport failure. Conditional serial provisioning and signed-profile contracts remain deferred and unchanged; preserve all runtime declarations, deployment options, versions and admission gates. No physical adapter, Docker Desktop or native qualification."
+    },
+    "piphi-network-reolink": {
+      "baseline_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of stale inventory persistence on refresh identity mismatch and explicit push configuration validation. DNS pinning and insecure SDK TLS remain unresolved; this is not TLS, media or camera certification. Preserve all runtime declarations, deployment options, versions and admission gates. No Docker Desktop or native qualification."
+    },
+    "piphi-network-sonoff-lan": {
+      "baseline_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of bounded DIY HTTP response reads and deterministic cleanup. Retain read-only single-channel plaintext DIY Mode and trusted-local-network limits; preserve all runtime declarations, deployment options, versions and admission gates. No physical device, Docker Desktop or native qualification."
+    },
+    "piphi-network-zigbee": {
+      "baseline_manifest_sha256": "1365e73a21ea3a53b1189222c7ca3fad8b04e170a93607d05f14c9313d89ecea",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of writable container persistence ownership and matching operational documentation. Retain independently owned Zigbee2MQTT/MQTT companions and existing legacy runtime declarations; preserve all deployment options, versions and admission gates. No coordinator hardware, Docker Desktop or native qualification."
+    },
+    "piphi-network-zwave": {
+      "baseline_manifest_sha256": "b8c7898c2627fe9c04e81878ff22f5d7aa8239f0ee9154a0358cdb9d0b916f60",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of persisted controller identity binding, replacement-controller quarantine before replay or commands, and degraded restart recovery while identity is temporarily unavailable. Preserve separately owned controller/serial contracts, durable keys/NVM requirements, all runtime declarations, deployment options, versions and admission gates. No controller hardware, Docker Desktop or native qualification."
+    },
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
       "source_revision": "48b0319ad4cf1f4db583c74659744576ec0e29c1",

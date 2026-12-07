@@ -52,6 +52,7 @@ class Session:
     config: DeviceConfig
     entry: dict[str, Any]
     client: KnxClient
+    generation: object = field(default_factory=object)
     values: dict[str, Any] = field(default_factory=dict)
     updated_at: dict[str, str] = field(default_factory=dict)
     stale_datapoints: set[str] = field(default_factory=set)
@@ -82,6 +83,19 @@ class KnxSessionManager:
                     status_code=409,
                     detail="this configuration already has a lifecycle operation in progress",
                 )
+            current = self.sessions.get(config.id)
+            if current is not None and current.config == config:
+                # Snapshot replay must not require a spare tunnel slot or reset
+                # feedback. Persist even when the original came from local restore.
+                if persist:
+                    try:
+                        self._persist_configs(item.config for item in self.sessions.values())
+                    except OSError as exc:
+                        raise HTTPException(
+                            status_code=500,
+                            detail={"error": "config_persistence_failed"},
+                        ) from exc
+                return
             duplicate = next(
                 (
                     session
@@ -99,10 +113,13 @@ class KnxSessionManager:
             self._pending_endpoints.add(endpoint)
             self._pending_config_ids.add(config.id)
         entry = make_entry(config)
+        generation = object()
         client = self.client_factory(
             config,
-            lambda datapoint_id, value: self._value_received(config.id, datapoint_id, value),
-            lambda connected: self._connection_changed(config.id, connected),
+            lambda datapoint_id, value: self._value_received(
+                config.id, generation, datapoint_id, value
+            ),
+            lambda connected: self._connection_changed(config.id, generation, connected),
         )
         try:
             await client.start()
@@ -126,6 +143,7 @@ class KnxSessionManager:
             config=config,
             entry=entry,
             client=client,
+            generation=generation,
             last_connected=client.connected,
         )
         old_session: Session | None
@@ -391,9 +409,11 @@ class KnxSessionManager:
             raise HTTPException(status_code=404, detail=f"unknown datapoint_id={datapoint_id}")
         return datapoint
 
-    def _value_received(self, config_id: str, datapoint_id: str, value: Any) -> None:
+    def _value_received(
+        self, config_id: str, generation: object, datapoint_id: str, value: Any
+    ) -> None:
         session = self.sessions.get(config_id)
-        if session is None:
+        if session is None or session.generation is not generation:
             return
         previous = session.values.get(datapoint_id)
         recovered = datapoint_id in session.stale_datapoints
@@ -414,9 +434,9 @@ class KnxSessionManager:
                 {"datapoint_id": datapoint_id},
             )
 
-    def _connection_changed(self, config_id: str, connected: bool) -> None:
+    def _connection_changed(self, config_id: str, generation: object, connected: bool) -> None:
         session = self.sessions.get(config_id)
-        if session is None:
+        if session is None or session.generation is not generation:
             return
         if session.last_connected == connected:
             return

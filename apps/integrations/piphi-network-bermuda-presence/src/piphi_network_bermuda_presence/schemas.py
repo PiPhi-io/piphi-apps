@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import re
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from piphi_runtime_kit_python import RuntimeConfig
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, HttpUrl, SecretStr, field_validator, model_validator
 
 
 class ReceiverConfig(BaseModel):
@@ -36,7 +38,25 @@ class DeviceConfig(RuntimeConfig):
     @field_validator("gateway_url")
     @classmethod
     def valid_gateway_url(cls, value: str) -> str:
-        if not value.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        try:
+            if any(character.isspace() or ord(character) < 32 for character in value) or "\\" in value:
+                raise ValueError
+            parsed = urlsplit(value)
+            # Validate syntax without adopting a parser's repair of a missing authority.
+            HttpUrl(value)
+            if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+                raise ValueError
+            if parsed.netloc.endswith(":") or parsed.port == 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError("gateway_url must be a valid HTTP(S) URL without userinfo") from None
+        loopback = parsed.hostname.lower() == "localhost"
+        if not loopback:
+            try:
+                loopback = ip_address(parsed.hostname).is_loopback
+            except ValueError:
+                pass
+        if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
             raise ValueError("gateway_url must use HTTPS (HTTP is allowed only for loopback)")
         return value.rstrip("/")
 

@@ -49,10 +49,21 @@ during an outage. An authentication failure reports that reauthentication is req
 Marketplace `offline_support` is therefore `partial`: cached inventory remains useful offline,
 while fresh camera state still requires local device reachability.
 
-HTTPS uses the platform trust store and certificate verification remains enabled. Mount a trusted
-CA through the platform trust-store mechanism for a private CA. Selecting HTTP is an explicit local
-transport choice; the integration does not add an insecure TLS bypass and does not follow a
-configured URL or redirect to choose a different host.
+**Transport qualification blockers:** setup validates hostname answers, but the pinned
+`reolink-aio==0.23.1` SDK independently resolves the hostname for Baichuan TCP/UDP.
+An aiohttp resolver alone cannot bind all SDK connections to the validated addresses.
+Hostname configuration remains available, but DNS rebinding protection is not complete.
+The strict expected-failure regression
+`test_dns_answer_change_cannot_escape_validated_camera_target` records this unresolved boundary.
+Resolving it requires supported SDK hooks that preserve the original hostname and TLS semantics,
+not global resolver patches or silently replacing hostname configuration with IP-only input.
+
+The pinned SDK also creates its default HTTPS connector with certificate verification disabled;
+the integration's `tls_policy` helper records intent, not enforcement. Consequently the previous
+platform-trust-store claim was not established. HTTPS certificate/hostname verification needs
+separate correction and fixture evidence before secure transport qualification. This slice does
+not change TLS settings, host policy, or the dependency pin. Selecting HTTP remains an explicit
+local transport choice.
 
 The container must receive `PIPHI_INTEGRATION_INTERNAL_TOKEN`; every route except `/health`
 fails closed without it. `PIPHI_ALLOW_UNAUTHENTICATED=true` is for isolated development only.

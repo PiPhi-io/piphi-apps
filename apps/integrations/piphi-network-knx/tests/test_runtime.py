@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from piphi_network_knx.main import app
 from piphi_network_knx.protocol import KnxNotSentError
@@ -272,6 +273,117 @@ async def test_reconfigure_is_atomic_and_duplicate_endpoint_is_rejected(fake_knx
 
 
 @pytest.mark.anyio
+async def test_retired_session_feedback_cannot_refresh_replacement(fake_knx) -> None:
+    from piphi_network_knx.schemas import DeviceConfig
+    from piphi_network_knx.state import registry
+
+    await manager.apply(DeviceConfig.model_validate(CONFIG))
+    retired = fake_knx.instances[0]
+    replacement_config = {
+        **CONFIG,
+        "host": "192.0.2.11",
+        "datapoints": [
+            {**CONFIG["datapoints"][0], "state_address": "2/2/3"},
+            CONFIG["datapoints"][1],
+        ],
+    }
+    await manager.apply(DeviceConfig.model_validate(replacement_config))
+    replacement = fake_knx.instances[1]
+    replacement.receive("light", False)
+    session = manager.sessions["office"]
+    session.updated_at["light"] = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    manager.check_staleness()
+    updated_at = session.updated_at.copy()
+    events_before = list(registry.recent_events)
+
+    retired.receive("light", True)
+    retired.disconnect()
+    retired.on_connection(True)
+
+    assert session.values["light"] is False
+    assert session.updated_at == updated_at
+    assert session.stale_datapoints == {"light"}
+    assert session.last_connected is True
+    assert list(registry.recent_events) == events_before
+
+    # The current generation still owns feedback and connection transitions.
+    replacement.receive("light", True)
+    assert session.values["light"] is True
+    assert not session.stale_datapoints
+    replacement.disconnect()
+    assert session.last_connected is False
+
+
+@pytest.mark.anyio
+async def test_same_endpoint_reconfigure_with_single_tunnel_slot(fake_knx) -> None:
+    from piphi_network_knx.schemas import DeviceConfig
+    from piphi_network_knx.state import registry
+
+    class SingleSlotClient(fake_knx):
+        async def start(self) -> None:
+            if any(
+                client is not self
+                and client.connected
+                and (client.config.host, client.config.port) == (self.config.host, self.config.port)
+                for client in self.instances
+            ):
+                raise ConnectionError("no spare tunnel slot")
+            await super().start()
+
+    manager.client_factory = SingleSlotClient
+    config = DeviceConfig.model_validate(CONFIG)
+    # Model standalone restore followed by the authoritative identical Core replay.
+    await manager.apply(config, persist=False)
+    original = manager.sessions["office"]
+    original.client.receive("light", True)
+    events_before = list(registry.recent_events)
+    reads_before = list(original.client.reads)
+
+    await manager.apply(DeviceConfig.model_validate(CONFIG))
+    await manager.apply(DeviceConfig.model_validate(CONFIG), persist=False)
+
+    assert manager.sessions["office"] is original
+    assert len(fake_knx.instances) == 1
+    assert original.client.connected
+    assert original.values["light"] is True
+    assert original.client.reads == reads_before
+    assert list(registry.recent_events) == events_before
+    assert manager.persistence_path.exists()
+
+    # Changed mappings/options cannot safely reuse the existing client contract.
+    # Without a spare slot, rejection must leave the original session intact.
+    with pytest.raises(HTTPException) as exc_info:
+        await manager.apply(DeviceConfig.model_validate({**CONFIG, "alias": "Renamed"}))
+    assert exc_info.value.status_code == 422
+    assert manager.sessions["office"] is original
+    assert original.client.connected
+    assert not manager._pending_endpoints
+    assert not manager._pending_config_ids
+
+
+@pytest.mark.anyio
+async def test_identical_replay_persistence_failure_preserves_session(
+    fake_knx, monkeypatch
+) -> None:
+    from piphi_network_knx.schemas import DeviceConfig
+
+    config = DeviceConfig.model_validate(CONFIG)
+    await manager.apply(config, persist=False)
+    original = manager.sessions["office"]
+
+    def fail_persistence(_configs) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(manager, "_persist_configs", fail_persistence)
+    with pytest.raises(HTTPException) as exc_info:
+        await manager.apply(DeviceConfig.model_validate(CONFIG))
+    assert exc_info.value.status_code == 500
+    assert manager.sessions["office"] is original
+    assert len(fake_knx.instances) == 1
+    assert original.client.connected
+
+
+@pytest.mark.anyio
 async def test_config_snapshot_sync_removes_stale_configs(fake_knx) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -307,9 +419,7 @@ async def test_config_lifecycle_serializes_same_identity(fake_knx) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         applying = asyncio.create_task(client.post("/config", json=CONFIG))
         await fake_knx.start_entered.wait()
-        conflicting = await client.post(
-            "/config", json={**CONFIG, "host": "192.168.1.11"}
-        )
+        conflicting = await client.post("/config", json={**CONFIG, "host": "192.168.1.11"})
         assert conflicting.status_code == 409
         assert (await client.post("/deconfigure/office")).status_code == 409
         fake_knx.start_gate.set()

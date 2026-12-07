@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import re
 import socket
 from urllib.parse import urlsplit
@@ -12,6 +13,8 @@ import httpx
 
 LOCAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,251}\Z")
 DEVICE_ID = re.compile(r"[A-Za-z0-9]{4,64}\Z")
+INFO_RESPONSE_MAX_BYTES = 16 * 1024
+INFO_READ_DEADLINE_SECONDS = 10.0
 
 
 def local_endpoint(host: str) -> tuple[str, int]:
@@ -55,14 +58,30 @@ async def read_switch_state(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> bool:
     """Return a single DIY relay's actual state; reject encrypted/variant replies."""
+    # One budget across DNS, connection, headers and all body chunks. HTTPX's
+    # per-operation timeout alone allows an indefinitely trickling response.
+    async with asyncio.timeout(INFO_READ_DEADLINE_SECONDS):
+        return await _read_switch_state(host, diy_device_id, transport=transport)
+
+
+async def _read_switch_state(
+    host: str,
+    diy_device_id: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None,
+) -> bool:
     if not DEVICE_ID.fullmatch(diy_device_id):
         raise ValueError("Invalid Sonoff DIY device ID")
     name, port = local_endpoint(host)
     loop = asyncio.get_running_loop()
-    resolved = await asyncio.wait_for(
-        loop.getaddrinfo(name, port, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM),
-        5,
-    )
+    try:
+        resolved = await asyncio.wait_for(
+            loop.getaddrinfo(name, port, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM),
+            5,
+        )
+    except socket.gaierror as exc:
+        # Use the existing unavailable/backoff path without swallowing cancellation.
+        raise ValueError("Sonoff DIY hostname could not be resolved") from exc
     addresses = {str(item[4][0]) for item in resolved}
     if not addresses or any(not _is_local_address(value) for value in addresses):
         raise ValueError("Sonoff DIY hostname resolved outside the local network")
@@ -70,16 +89,26 @@ async def read_switch_state(
     authority = f"[{address}]" if ":" in address else address
     origin = f"http://{authority}:{port}"
     host_header = f"[{name}]:{port}" if ":" in name else f"{name}:{port}"
-    async with httpx.AsyncClient(
-        timeout=5.0, transport=transport, follow_redirects=False, trust_env=False
-    ) as client:
-        response = await client.post(
+    async with (
+        httpx.AsyncClient(
+            timeout=5.0, transport=transport, follow_redirects=False, trust_env=False
+        ) as client,
+        client.stream(
+            "POST",
             f"{origin}/zeroconf/info",
             json={"deviceid": diy_device_id, "data": {}},
             headers={"Host": host_header},
-        )
+        ) as response,
+    ):
         response.raise_for_status()
-        payload = response.json()
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            # aiter_bytes decodes Content-Encoding; Content-Length alone
+            # cannot bound chunked or compressed device responses.
+            if len(body) + len(chunk) > INFO_RESPONSE_MAX_BYTES:
+                raise ValueError("Sonoff DIY info response is too large")
+            body.extend(chunk)
+        payload = json.loads(body)
     if not isinstance(payload, dict) or payload.get("error") != 0:
         raise ValueError("Sonoff DIY info request was rejected")
     data = payload.get("data")

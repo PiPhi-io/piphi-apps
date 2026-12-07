@@ -41,6 +41,50 @@ def test_runtime_entry_never_contains_gateway_token() -> None:
     assert "api_token" not in entry["config"]
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost.attacker.example",
+        "http://127.0.0.1.attacker.example",
+        "http://localhost@attacker.example",
+        "http://127.0.0.1@attacker.example",
+        "https://user:password@gateway.example",
+        "https://@gateway.example",
+        "http://gateway.example",
+        "http://192.168.1.2",
+        "http://[2001:db8::1]",
+        "https://",
+        "https:///gateway.example",
+        "https://gateway.example:invalid",
+        "https://gateway.example:65536",
+        "https://[::1",
+        "https://gateway.example\n",
+        "https://gate way.example",
+        "https://gateway.example\\@localhost",
+    ],
+)
+def test_gateway_url_rejects_loopback_prefix_spoofing(url: str) -> None:
+    with pytest.raises(ValidationError):
+        DeviceConfig.model_validate(valid_config() | {"gateway_url": url})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:4210",
+        "http://127.0.0.1:4210",
+        "http://127.0.0.2:4210",
+        "http://[::1]:4210",
+        "https://gateway.example:443",
+        "https://192.168.1.2:4210",
+        "https://[2001:db8::1]:4210",
+    ],
+)
+def test_gateway_url_accepts_exact_loopback_http_and_remote_https(url: str) -> None:
+    config = DeviceConfig.model_validate(valid_config() | {"gateway_url": url + "/"})
+    assert config.gateway_url == url
+
+
 @pytest.mark.anyio
 async def test_configuration_is_transactional_when_gateway_validation_fails(monkeypatch) -> None:
     config = DeviceConfig.model_validate(valid_config())

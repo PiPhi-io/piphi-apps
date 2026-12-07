@@ -4,6 +4,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from piphi_network_bermuda_presence.gateway import Observation
 from piphi_network_bermuda_presence.inference import PresenceEngine, Receiver
 
@@ -69,6 +71,37 @@ def test_stale_replay_and_stale_pair_cannot_resurrect_area() -> None:
     state = value.devices["opaque-phone"]
     assert state.presence == "away"
     assert state.area_id is None
+
+
+@pytest.mark.parametrize("replayed", [False, True])
+def test_delayed_nonreplayed_observation_emits_no_false_presence_transition(replayed: bool) -> None:
+    events: list[str] = []
+    value = engine(events)
+    value.ingest(observation(1, "a", -50), now=T0)
+    now = T0 + timedelta(seconds=120)
+    value.evaluate(now=now)
+    events.clear()
+
+    assert not value.ingest(observation(2, "a", -30, seconds=1, replayed=replayed), now=now)
+
+    state = value.devices["opaque-phone"]
+    assert events == []
+    assert state.presence == "away"
+    assert state.last_seen_at == T0
+    assert state.area_id is None
+
+
+@pytest.mark.parametrize("age,accepted,presence", [(10, True, "home"), (60, True, "home"), (61, False, "unknown")])
+def test_observation_age_eligibility_preserves_consider_home_boundary(
+    age: int,
+    accepted: bool,
+    presence: str,
+) -> None:
+    events: list[str] = []
+    value = engine(events)
+    assert value.ingest(observation(1, "a", -50), now=T0 + timedelta(seconds=age)) is accepted
+    assert value.devices["opaque-phone"].presence == presence
+    assert events == (["presence.arrived"] if accepted else [])
 
 
 def test_implausible_velocity_guard_bounds_occlusion_jump() -> None:
