@@ -11,6 +11,7 @@ from typing import Any, Protocol, cast
 from aiohttp import ClientError, ClientSession, ClientTimeout, DigestAuthMiddleware, TCPConnector
 from aiohttp.abc import AbstractResolver
 from aioshelly.const import NOTIFY_WS_CLOSED
+from aioshelly.exceptions import ShellyError
 from aioshelly.rpc_device.wsrpc import RPCSource, WsRPC
 from yarl import URL
 
@@ -219,7 +220,10 @@ class AioShellyClient:
     async def set_switch(self, channel: int, on: bool) -> None:
         if self._rpc is None or not self._rpc.connected:
             raise ShellyClientError("Shelly WebSocket is not connected")
-        await self._rpc.call("Switch.Set", {"id": channel, "on": on}, timeout=5)
+        try:
+            await self._rpc.call("Switch.Set", {"id": channel, "on": on}, timeout=5)
+        except ShellyError as exc:
+            raise ShellyClientError("Shelly switch RPC failed") from exc
 
     async def close(self) -> None:
         rpc, self._rpc = self._rpc, None

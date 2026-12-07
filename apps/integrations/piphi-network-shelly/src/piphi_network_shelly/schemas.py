@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Literal
 
 from piphi_runtime_kit_python import RuntimeConfig
@@ -46,11 +46,15 @@ class DeviceConfig(RuntimeConfig):
     def validate_ca_path(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        path = Path(value)
+        # This is a container-mount contract, not a host-native filesystem path.
+        path = PurePosixPath(value)
         if (
             not path.is_absolute()
             or ".." in path.parts
             or path.parts[:3] != ("/", "app", "certs")
+            or len(path.parts) < 4
+            or "\\" in value
+            or ":" in value
         ):
             raise ValueError("custom_ca_path must be an absolute path under /app/certs")
         return str(path)

@@ -14,6 +14,7 @@ from typing import ClassVar
 import httpx
 import pytest
 from aioshelly.const import NOTIFY_WS_CLOSED
+from aioshelly.exceptions import ConnectionClosed, InvalidAuthError, RpcCallError
 from conftest import FakeShellyClient
 from piphi_runtime_testkit_python import build_runtime_headers
 
@@ -302,6 +303,34 @@ def test_schema_component_and_partial_merge_failure_boundaries() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/app/certs/ca.pem",
+        "/app/certs/site/ca.pem",
+    ],
+)
+def test_ca_mount_paths_keep_posix_contract_on_all_hosts(path) -> None:
+    config = DeviceConfig(id="ca", host="192.168.10.2", scheme="https", custom_ca_path=path)
+    assert config.custom_ca_path == path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/app/certs",
+        "/app/certs/../ca.pem",
+        "/app/certs/..\\ca.pem",
+        "/app/certs/ca.pem:stream",
+        "C:/app/certs/ca.pem",
+        "//server/app/certs/ca.pem",
+    ],
+)
+def test_ca_mount_paths_reject_escape_and_windows_aliases(path) -> None:
+    with pytest.raises(ValueError, match="absolute path under /app/certs"):
+        DeviceConfig(id="ca", host="192.168.10.2", scheme="https", custom_ca_path=path)
+
+
 @pytest.mark.anyio
 async def test_component_add_remove_and_channel_churn_force_full_reconciliation(fake_clients) -> None:
     await state.apply_config(DeviceConfig(id="churn", host="192.168.10.4"))
@@ -456,6 +485,77 @@ async def test_switch_write_failure_and_postcondition_matrix(
         "ambiguous" if ambiguous else None
     )
     assert client.writes == [(0, desired)]
+
+
+@pytest.mark.anyio
+async def test_unknown_switch_write_still_reads_state_without_retry(fake_clients) -> None:
+    await state.apply_config(
+        DeviceConfig(id="unknown-write", host="192.168.10.6", allowed_switches=[0])
+    )
+    client = fake_clients[0]
+    client.fail_write = True
+    baseline = client.snapshot_count
+    # Even an observed matching state cannot prove delivery of the timed-out command.
+    desired = client.current.status["switch:0"]["output"]
+    result = await state._set_switch(
+        SimpleNamespace(config_id="unknown-write", args={"channel": 0, "on": desired})
+    )
+    assert client.snapshot_count == baseline + 1
+    assert client.writes == [(0, desired)]
+    assert result.status == "failed" and result.retryable is False
+    assert result.metadata["delivery_status"] == "ambiguous"
+    assert state.registry.state_snapshots["unknown-write"]["state"]["stale"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure", [ConnectionClosed(), InvalidAuthError(), RpcCallError(503, "private-device-error")]
+)
+async def test_switch_protocol_errors_are_normalized(failure) -> None:
+    client = AioShellyClient(DeviceConfig(id="rpc-failure", host="192.168.10.6"))
+    calls = []
+
+    async def fail_call(method, params, *, timeout):
+        calls.append((method, params, timeout))
+        raise failure
+
+    client._rpc = SimpleNamespace(connected=True, call=fail_call)
+    with pytest.raises(ShellyClientError) as raised:
+        await client.set_switch(0, True)
+    assert calls == [("Switch.Set", {"id": 0, "on": True}, 5)]
+    assert "private-device-error" not in str(raised.value)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("operation", ["switch", "refresh", "state_refresh"])
+async def test_failed_explicit_reads_mark_cached_state_stale(fake_clients, operation) -> None:
+    await state.apply_config(
+        DeviceConfig(id="failed-read", host="192.168.10.6", allowed_switches=[0])
+    )
+    session = state.sessions["failed-read"]
+    before = state.registry.state_snapshots["failed-read"]["state"]
+    fake_clients[0].fail_snapshot = True
+    if operation == "switch":
+        result = await state._set_switch(
+            SimpleNamespace(config_id="failed-read", args={"channel": 0, "on": True})
+        )
+        assert result.status == "failed" and result.retryable is False
+    elif operation == "refresh":
+        result = await state._refresh(SimpleNamespace(config_id="failed-read"))
+        assert result.status == "failed" and result.retryable is True
+    else:
+        with pytest.raises(RuntimeError, match="snapshot failed"):
+            await state._refresh_all_state()
+
+    cached = state.registry.state_snapshots["failed-read"]["state"]
+    assert cached["available"] is False and cached["stale"] is True
+    assert cached["sampled_at"] == before["sampled_at"]
+    assert cached["components"] == before["components"]
+    assert cached["reason"] == "reconciliation_failed"
+    fake_clients[0].fail_snapshot = False
+    await session.reconcile()
+    recovered = state.registry.state_snapshots["failed-read"]["state"]
+    assert recovered["available"] is True and recovered["stale"] is False
 
 
 @pytest.mark.anyio
