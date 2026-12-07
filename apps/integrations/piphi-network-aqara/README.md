@@ -28,6 +28,12 @@ If a `refresh_token` is provided, the runtime will attempt one token refresh whe
 
 The configured region is part of the account identity boundary. An existing config cannot be moved to another region or `did` in place, and duplicate account/region/device tuples are rejected. Runtime configuration cannot override the API domain: each region is pinned to Aqara's official endpoint allowlist.
 
+### Private persisted credentials
+
+`PIPHI_AQARA_CONFIG_STORE` selects the persisted config file. On Windows, set it to a local path such as `<existing-base>/aqara-private/configs.json`. The base must exist; the app creates the final directory and temporary file with a protected owner-only DACL **before** writing credentials, verifies ownership and the exact DACL, then replaces the previous file atomically. Nonempty state is verified again when restored at startup.
+
+The app-local Windows helper is copied from the reviewed MET integration at Apps base `b04d46399605aebff673bc7438476e83851b4d6d`. It rejects unknown/inherited or broadened ACLs, reparse points, hard links, alternate streams and network paths. It never repairs ACLs or takes ownership. An existing state directory/file that fails verification requires explicit operator migration to a verified private path; pointing at a legacy directory does not authorize adoption. POSIX files retain the group/world permission check. These checks protect local credentials, not a signed native-runtime admission claim.
+
 ## Capability negotiation
 
 The runtime queries Aqara resource and trait metadata for each model and advertises only observed capabilities backed by that device. Generic writable metadata and inferred resource names are not authorization to control a device. Switch, lighting, climate, fan, cover, scene, lock, camera, and other consequential writes are not advertised or dispatched. Reintroducing a control requires an authoritative model/resource/trait allowlist, exact bounds or enums, and postcondition tests. See `capability-catalog.json` for implemented, planned, and excluded families.

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import subprocess
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -99,12 +101,25 @@ def test_oauth_flow_store_evicts_and_expires_deterministically() -> None:
 
 
 def test_private_atomic_persistence_refuses_world_readable_file(tmp_path: Path) -> None:
-    path = tmp_path / "configs.json"
+    path = tmp_path / "private" / "configs.json"
     store = AqaraConfigStore(path)
     store.save({"one": {"access_token": "canary"}})
-    assert path.stat().st_mode & 0o077 == 0
+    if os.name == "nt":
+        from piphi_network_aqara import windows_private
+
+        with windows_private._identity() as (sid, text):
+            with windows_private._handle(path) as handle:
+                windows_private._verify(handle, sid, text, False)
+    else:
+        assert path.stat().st_mode & 0o077 == 0
     assert store.load()["one"]["access_token"] == "canary"
-    path.chmod(0o644)
+    if os.name == "nt":
+        subprocess.run(
+            ["icacls", str(path), "/grant", "*S-1-1-0:(R)"],
+            check=True, capture_output=True,
+        )
+    else:
+        path.chmod(0o644)
     with pytest.raises(PermissionError):
         store.load()
 

@@ -36,6 +36,7 @@ from piphi_network_aqara.cloud.models import (
     AqaraTraitValue,
 )
 from piphi_network_aqara import runtime as runtime_module
+from piphi_network_aqara.persistence import AqaraConfigStore
 from piphi_network_aqara.runtime import reset_runtime_state, set_cloud_client
 
 
@@ -138,8 +139,13 @@ def fake_cloud_client() -> FakeAqaraCloudClient:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _reset_runtime(fake_cloud_client: FakeAqaraCloudClient) -> AsyncIterator[None]:
+async def _reset_runtime(
+    fake_cloud_client: FakeAqaraCloudClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> AsyncIterator[None]:
     del fake_cloud_client
+    monkeypatch.setattr(
+        runtime_module, "config_store", AqaraConfigStore(tmp_path / "private" / "configs.json"),
+    )
     await reset_runtime_state()
     runtime_module.config_store.clear()
     yield

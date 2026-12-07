@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from piphi_network_aqara import runtime
@@ -15,7 +13,7 @@ from piphi_network_aqara.persistence import AqaraConfigStore
 async def test_rotated_tokens_are_persisted_before_retry(
     fake_cloud_client, monkeypatch, tmp_path, retry_fails
 ) -> None:
-    store = AqaraConfigStore(tmp_path / "configs.json")
+    store = AqaraConfigStore(tmp_path / "private-refresh" / "configs.json")
     monkeypatch.setattr(runtime, "config_store", store)
     config = {
         "id": "fixture-config",
@@ -45,8 +43,7 @@ async def test_rotated_tokens_are_persisted_before_retry(
         attempts.append(credentials.access_token)
         if credentials.access_token == "old-access":
             raise AqaraCloudAuthError("expired token")
-        # Read the actual on-disk payload, independent of POSIX permission checks.
-        persisted = json.loads(store.path.read_text(encoding="utf-8"))["configs"][config["id"]]
+        persisted = AqaraConfigStore(store.path).load()[config["id"]]
         assert persisted["access_token"] == "new-access"
         assert persisted["refresh_token"] == "new-refresh"
         assert persisted["open_id"] == "fixture-account"
