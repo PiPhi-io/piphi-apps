@@ -10,6 +10,7 @@ from piphi_network_nut.persistence import StateStore
 from piphi_network_nut.protocol import NUTServerSnapshot
 from piphi_network_nut.schemas import DeviceConfig
 from piphi_network_nut.service import NUTRuntimeService
+from private_assertions import assert_private_state
 
 
 class Registry:
@@ -54,7 +55,7 @@ async def test_multi_ups_baseline_dedupe_stale_recovery_and_restart(monkeypatch,
     monkeypatch.setattr("piphi_network_nut.service.schedule_event_delivery", lambda **kwargs: events.append(kwargs))
     registry = Registry()
     runtime = SimpleNamespace(process_state=object(), auth=object())
-    store = StateStore(str(tmp_path / "state.json"))
+    store = StateStore(str(tmp_path / "private" / "state.json"))
     client = Client([snapshot("OL"), snapshot("OB"), snapshot("OB"), OSError("disconnect"), snapshot("OL LB")])
     clock = Clock()
     service = NUTRuntimeService(registry=registry, runtime=runtime, telemetry=object(), event_client=object(), record_event=registry.append_event, client_factory=lambda _config: client, store=store, monotonic=clock)
@@ -105,7 +106,7 @@ async def test_stale_threshold_disconnect_storm_and_recovery(monkeypatch, tmp_pa
         registry=registry,
         runtime=SimpleNamespace(process_state=object(), auth=object()),
         telemetry=object(), event_client=object(), record_event=registry.append_event,
-        client_factory=lambda _config: client, store=StateStore(str(tmp_path / "state.json")), monotonic=clock,
+        client_factory=lambda _config: client, store=StateStore(str(tmp_path / "private" / "state.json")), monotonic=clock,
     )
     config = DeviceConfig(id="server", config_id="server", device_id="server", host="upsd.lan", stale_after_seconds=30)
     entry = {"config_id": "server", "device_id": "server"}
@@ -153,7 +154,7 @@ async def test_multi_ups_add_remove_churn_purges_ghost_state_and_transition_base
     service = NUTRuntimeService(
         registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()), telemetry=object(),
         event_client=object(), record_event=registry.append_event, client_factory=lambda _config: client,
-        store=StateStore(str(tmp_path / "state.json")),
+        store=StateStore(str(tmp_path / "private" / "state.json")),
     )
     config = DeviceConfig(id="server", config_id="server", device_id="server", host="upsd.lan")
     entry = {"config_id": "server", "device_id": "server"}
@@ -179,7 +180,7 @@ async def test_failed_reconfigure_preserves_old_runtime_and_registry(monkeypatch
     service = NUTRuntimeService(
         registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()), telemetry=object(),
         event_client=object(), record_event=registry.append_event, client_factory=lambda _config: next(clients),
-        store=StateStore(str(tmp_path / "state.json")),
+        store=StateStore(str(tmp_path / "private" / "state.json")),
     )
     old_config = DeviceConfig(id="server", config_id="server", device_id="server", host="old-ups.lan")
     old_entry = {"config_id": "server", "device_id": "server", "host": "old-ups.lan"}
@@ -210,7 +211,7 @@ async def test_same_config_reconfigure_race_is_serialized_in_request_order(monke
     service = NUTRuntimeService(
         registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()), telemetry=object(),
         event_client=object(), record_event=registry.append_event, client_factory=lambda _config: next(clients),
-        store=StateStore(str(tmp_path / "state.json")),
+        store=StateStore(str(tmp_path / "private" / "state.json")),
     )
     base = DeviceConfig(id="server", config_id="server", device_id="server", host="initial.lan")
     await service.configure(base, {"config_id": "server", "device_id": "server", "host": "initial.lan"})
@@ -244,7 +245,7 @@ async def test_deconfigure_waits_for_inflight_reconfigure_and_cannot_be_resurrec
     service = NUTRuntimeService(
         registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()), telemetry=object(),
         event_client=object(), record_event=registry.append_event, client_factory=lambda _config: next(clients),
-        store=StateStore(str(tmp_path / "state.json")),
+        store=StateStore(str(tmp_path / "private" / "state.json")),
     )
     config = DeviceConfig(id="server", config_id="server", device_id="server", host="initial.lan")
     await service.configure(config, {"config_id": "server", "device_id": "server"})
@@ -263,7 +264,8 @@ async def test_deconfigure_waits_for_inflight_reconfigure_and_cannot_be_resurrec
 @pytest.mark.asyncio
 async def test_corrupt_persistence_recovers_atomically_and_deconfigure_removes_state(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **_kwargs: None)
-    state_path = tmp_path / "state.json"
+    state_path = tmp_path / "private" / "state.json"
+    StateStore(str(state_path)).save({})
     state_path.write_bytes(b"\xffnot-json")
     registry = Registry()
     service = NUTRuntimeService(
@@ -274,7 +276,7 @@ async def test_corrupt_persistence_recovers_atomically_and_deconfigure_removes_s
     config = DeviceConfig(id="server", config_id="server", device_id="server", host="upsd.lan")
     await service.configure(config, {"config_id": "server", "device_id": "server"})
     assert "server" in StateStore(str(state_path)).load()
-    assert state_path.stat().st_mode & 0o777 == 0o600
+    assert_private_state(state_path)
     assert await service.remove("server") is True
     assert "server" not in StateStore(str(state_path)).load()
 
@@ -282,7 +284,8 @@ async def test_corrupt_persistence_recovers_atomically_and_deconfigure_removes_s
 @pytest.mark.asyncio
 async def test_structurally_corrupt_persistence_is_filtered(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **_kwargs: None)
-    state_path = tmp_path / "state.json"
+    state_path = tmp_path / "private" / "state.json"
+    StateStore(str(state_path)).save({})
     state_path.write_text('{"server":{"last_good":{"ups":["bad"]},"baseline":{"ups":"bad","other":{"on_battery":1,"low_battery":false}}}}')
     registry = Registry()
     service = NUTRuntimeService(

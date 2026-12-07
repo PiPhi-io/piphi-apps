@@ -54,6 +54,24 @@ Transition baselines and last-good values are atomically persisted under
 `/data`. Corrupt or non-UTF-8 persistence is ignored safely. Deconfiguration
 stops the poller and removes that configuration's persisted state.
 
+Native Windows uses `PIPHI_NUT_STATE_PATH` (default `./data/nut-state.json`).
+Its immediate directory and files are created with a protected DACL granting
+only the current process owner full control, before writing any state. Existing
+directories/files must already match that owner-private ACL; inherited/shared
+ACLs are rejected, not repaired or silently adopted. Use a new dedicated state
+directory beneath an existing local base directory. Missing higher ancestors
+are not implicitly created. Reparse points (including ancestor junctions),
+hard-linked files, alternate streams and normalized path aliases are rejected.
+Do not point the app at a legacy/shared state directory: back up any required
+state and have its operator provision an explicitly owner-private location.
+POSIX writes retain mode `0600`, with newly created state directories `0700`.
+
+Windows tests query actual owner/DACL privacy and exercise replacement/restart;
+they do not substitute POSIX mode bits for ACL checks. Linux CI uses
+`pytest --cov-config=coverage-posix.ini` to omit only the Win32 adapter from its
+coverage denominator. Default Windows tests measure that adapter too; the
+coverage gate remains 90%.
+
 ## Troubleshooting and removal
 
 - `authentication`: verify the least-privilege NUT username/password and the
