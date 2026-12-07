@@ -40,8 +40,11 @@ marketplace quality tier remains `unrated` and qualification remains
 ## Failure and recovery
 
 The last good reading remains available until `stale_after_seconds` expires.
-During an outage the server is disconnected, then becomes stale/unavailable at
-that threshold. Polling uses bounded exponential backoff and automatically
+During an outage the server and each UPS are disconnected, then become stale/unavailable at
+that threshold. Retained UPS values keep their original freshness timestamp.
+Socket cleanup is timeout-bounded, including a stalled TLS shutdown, and a peer
+reset during close does not replace the read outcome.
+Polling uses bounded exponential backoff and automatically
 returns to the configured cadence after recovery. Removed UPS names are purged
 from last-good state and establish a fresh transition baseline if they later
 return. Reconfiguration tests the replacement connection before swapping out the
@@ -50,6 +53,24 @@ active poller, and concurrent reconfigurations for one server are serialized.
 Transition baselines and last-good values are atomically persisted under
 `/data`. Corrupt or non-UTF-8 persistence is ignored safely. Deconfiguration
 stops the poller and removes that configuration's persisted state.
+
+Native Windows uses `PIPHI_NUT_STATE_PATH` (default `./data/nut-state.json`).
+Its immediate directory and files are created with a protected DACL granting
+only the current process owner full control, before writing any state. Existing
+directories/files must already match that owner-private ACL; inherited/shared
+ACLs are rejected, not repaired or silently adopted. Use a new dedicated state
+directory beneath an existing local base directory. Missing higher ancestors
+are not implicitly created. Reparse points (including ancestor junctions),
+hard-linked files, alternate streams and normalized path aliases are rejected.
+Do not point the app at a legacy/shared state directory: back up any required
+state and have its operator provision an explicitly owner-private location.
+POSIX writes retain mode `0600`, with newly created state directories `0700`.
+
+Windows tests query actual owner/DACL privacy and exercise replacement/restart;
+they do not substitute POSIX mode bits for ACL checks. Linux CI uses
+`pytest --cov-config=coverage-posix.ini` to omit only the Win32 adapter from its
+coverage denominator. Default Windows tests measure that adapter too; the
+coverage gate remains 90%.
 
 ## Troubleshooting and removal
 

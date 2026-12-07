@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -81,13 +82,29 @@ async def test_diagnostics_do_not_expose_config_values(monkeypatch: pytest.Monke
     assert "AGILE-FLEX" not in rendered
 
 
-def test_persistence_is_atomic_private_and_rejects_permissive_files(tmp_path: Path) -> None:
-    path = tmp_path / "runtime.json"
+def test_persistence_is_atomic_private_and_rejects_permissive_files(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "private" / "runtime.json"
     store = RuntimeStore(path)
     store.save({"one": {"config": {}, "state": {}}})
-    assert path.stat().st_mode & 0o077 == 0
+    if os.name == "nt":
+        from piphi_network_octopus_energy.windows_private import read_private
+
+        assert json.loads(read_private(path))["entries"]["one"]
+    else:
+        assert path.stat().st_mode & 0o077 == 0
     assert store.load()["entries"]["one"]
-    path.chmod(0o644)
+    if os.name == "nt":
+        import subprocess
+
+        subprocess.run(
+            ["icacls", str(path), "/grant", "*S-1-1-0:(R)"],
+            check=True,
+            capture_output=True,
+        )
+    else:
+        path.chmod(0o644)
     with pytest.raises(PermissionError):
         store.load()
 

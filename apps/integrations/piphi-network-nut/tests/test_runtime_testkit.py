@@ -36,7 +36,7 @@ async def test_testkit_multi_layer_runtime_contract(monkeypatch, tmp_path) -> No
     telemetry.core_base_url = mock_core.base_url
     starter.event_client.core_base_url = mock_core.base_url
     nut_service.client_factory = lambda _config: SequencedClient()
-    nut_service.store = StateStore(str(tmp_path / "state.json"))
+    nut_service.store = StateStore(str(tmp_path / "private" / "state.json"))
     payload = build_config_payload(config_id="testkit-nut", device_id="testkit-nut", container_id="nut-container", integration_id="piphi-network-nut", extra={"host": "upsd.lan", "tls_policy": "required"})
     headers = build_runtime_headers(container_id="nut-container", internal_token="nut-token")
     try:

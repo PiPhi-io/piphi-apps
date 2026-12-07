@@ -163,6 +163,9 @@ async def apply_config(config: DeviceConfig) -> None:
         reading, metadata = await _read_provider(candidate, config)
         entry = make_entry(config, metadata)
         initial_state = _success_state(entry, reading)
+    except asyncio.CancelledError:
+        await _close_client_safely(candidate)
+        raise
     except Exception as exc:
         await _close_client_safely(candidate)
         raise _setup_error(exc) from None
@@ -368,17 +371,20 @@ starter.state.provide(refresh_all_entries, source=INTEGRATION_ID)
 
 
 def _poll_delay(entry: dict[str, Any]) -> float:
+    interval = int(entry["poll_interval_seconds"])
+    # Bound failure backoff without accelerating explicitly slower polling.
+    delay_limit = max(interval, MAX_BACKOFF_SECONDS)
     retry_after = entry.get("retry_after_seconds")
     if isinstance(retry_after, (int, float)):
         base = min(
-            max(float(retry_after), float(entry["poll_interval_seconds"])),
-            MAX_BACKOFF_SECONDS,
+            max(float(retry_after), float(interval)),
+            delay_limit,
         )
     else:
         failures = min(int(entry.get("consecutive_failures", 0)), 5)
-        base = min(int(entry["poll_interval_seconds"]) * (2 ** failures), MAX_BACKOFF_SECONDS)
+        base = min(interval * (2 ** failures), delay_limit)
     jitter = runtime_data.jitter(0.0, min(base * 0.1, 30.0))
-    return min(base + max(jitter, 0.0), MAX_BACKOFF_SECONDS)
+    return min(base + max(jitter, 0.0), delay_limit)
 
 
 async def _poll_entry(config_id: str) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -11,15 +12,33 @@ DEFAULT_STATE_PATH = "/var/lib/piphi/openepaperlink-state.json"
 
 
 def state_path() -> Path:
-    return Path(os.getenv("PIPHI_STATE_SNAPSHOT_PATH", DEFAULT_STATE_PATH))
+    override = os.getenv("PIPHI_STATE_SNAPSHOT_PATH")
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        local_data = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return local_data / "PiPhi" / "openepaperlink-state.json"
+    return Path(DEFAULT_STATE_PATH)
 
 
 def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
     source = path or state_path()
     try:
-        payload = json.loads(source.read_text())
+        if sys.platform == "win32":
+            from .windows_private import read_private
+
+            text = read_private(source)
+            if text is None:
+                return {}
+        else:
+            text = source.read_text()
+        payload = json.loads(text)
     except FileNotFoundError:
         return {}
+    except PermissionError as exc:
+        if sys.platform == "win32":
+            raise
+        raise ValueError("Persisted OpenEPaperLink state is unreadable") from exc
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError("Persisted OpenEPaperLink state is unreadable") from exc
     if not isinstance(payload, dict) or payload.get("schema_version") != STATE_SCHEMA_VERSION:
@@ -50,11 +69,16 @@ def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
 
 def save_state(entries: dict[str, dict[str, Any]], path: Path | None = None) -> None:
     destination = path or state_path()
-    destination.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": STATE_SCHEMA_VERSION,
         "entries": entries,
     }
+    if sys.platform == "win32":
+        from .windows_private import write_private
+
+        write_private(destination, json.dumps(payload, sort_keys=True, separators=(",", ":")))
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_name = ""
     try:
         with tempfile.NamedTemporaryFile(

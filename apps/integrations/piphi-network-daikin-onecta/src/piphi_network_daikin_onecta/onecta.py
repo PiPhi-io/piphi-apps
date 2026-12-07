@@ -72,7 +72,7 @@ def quota_from_headers(headers: httpx.Headers) -> Quota:
 
 def _raise_for_status(response: httpx.Response) -> None:
     status = response.status_code
-    if status < 400:
+    if 200 <= status < 300:
         return
     category = (
         "invalid_auth"

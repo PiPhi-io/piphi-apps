@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import inspect
 import ipaddress
+import logging
 import os
 import socket
 from enum import Enum
@@ -19,6 +20,7 @@ FAN_MODE_ORDER = ("auto", "silent", "low", "medium", "high", "max")
 SWING_MODE_ORDER = ("off", "vertical", "horizontal", "both")
 PRESET_MODE_ORDER = ("none", "sleep", "eco", "boost", "away")
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 10.0
+logger = logging.getLogger(__name__)
 
 
 class MideaSetupError(Exception):
@@ -223,13 +225,19 @@ class MideaLanClient:
             1.0,
             float(os.getenv("MIDEA_CONNECT_TIMEOUT_SECONDS", DEFAULT_CONNECT_TIMEOUT_SECONDS)),
         )
+        device = None
+        connected = False
         try:
             async with asyncio.timeout(timeout):
                 if device_id is None:
                     discover = import_module("msmart.discover").Discover
-                    device = await discover.discover_single(resolved_host)
+                    # The vendor default auto-connect obtains V3 credentials from cloud.
+                    # This integration accepts local credentials only.
+                    device = await discover.discover_single(resolved_host, auto_connect=False)
                     if device is None:
                         raise MideaSetupError("not_found")
+                    if getattr(device, "ip", resolved_host) != resolved_host:
+                        raise MideaSetupError("device_identity_mismatch")
                 else:
                     air_conditioner = import_module("msmart.device").AirConditioner
                     device = air_conditioner(
@@ -237,13 +245,20 @@ class MideaLanClient:
                         port=port,
                         device_id=device_id,
                     )
+                if getattr(device, "version", None) == 3 and not token:
+                    raise MideaSetupError("credentials_required")
                 if token and key:
                     await device.authenticate(token, key)
-                if not bool(getattr(device, "supported", True)):
-                    raise MideaSetupError("unsupported_device")
                 await device.get_capabilities()
                 await device.refresh()
-                return cls(device)
+                if not bool(getattr(device, "online", False)):
+                    raise MideaSetupError("unavailable")
+                # msmart-ng initializes supported=False until a valid response.
+                if not bool(getattr(device, "supported", True)):
+                    raise MideaSetupError("unsupported_device")
+                client = cls(device)
+                connected = True
+                return client
         except MideaSetupError:
             raise
         except TimeoutError as exc:
@@ -252,9 +267,22 @@ class MideaLanClient:
             name = type(exc).__name__.lower()
             code = "invalid_auth" if "auth" in name else "unreachable"
             raise MideaSetupError(code) from exc
+        finally:
+            if device is not None and not connected:
+                try:
+                    await cls._close_device(device)
+                except Exception as exc:  # noqa: BLE001 - preserve setup error/cancellation
+                    logger.debug("midea_setup_close_failed error=%s", type(exc).__name__)
 
     async def close(self) -> None:
-        closer = getattr(self._device, "disconnect", None) or getattr(self._device, "close", None)
+        await self._close_device(self._device)
+
+    @staticmethod
+    async def _close_device(device: Any) -> None:
+        closer = getattr(device, "disconnect", None) or getattr(device, "close", None)
+        if closer is None:
+            # msmart-ng 2026 exposes no public Device/LAN close method.
+            closer = getattr(getattr(device, "_lan", None), "_disconnect", None)
         if closer is None:
             return
         result = closer()

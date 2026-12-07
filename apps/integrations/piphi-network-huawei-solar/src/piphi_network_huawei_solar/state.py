@@ -105,12 +105,23 @@ async def apply_config(config: DeviceConfig) -> None:
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     config_id = str(entry["config_id"])
+    retired_state = {
+        "connected": False,
+        "available": False,
+        "stale": True,
+        "reason": "configuration_changed",
+    }
     async with refresh_locks.setdefault(config_id, asyncio.Lock()):
+        # Queued or in-flight reads belong to this exact configuration generation.
+        if registry.get(config_id) is not entry:
+            return retired_state
         config = DeviceConfig.model_validate(entry["config"])
         previous_status = str(entry.get("status") or "initializing")
         try:
             reading = await read_sun2000(config.host, config.unit_id)
         except (OSError, ValueError, EOFError, TimeoutError) as exc:
+            if registry.get(config_id) is not entry:
+                return retired_state
             logger.warning(
                 "sun2000_read_failed config_id=%s error=%s",
                 config_id,
@@ -132,6 +143,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             if previous_status not in {"initializing", "unavailable"}:
                 append_runtime_event("inverter.unavailable", entry, {"reason": state["reason"]})
             return state
+        if registry.get(config_id) is not entry:
+            return retired_state
         now = datetime.now(UTC).isoformat()
         metrics = {
             "connected": True,

@@ -196,6 +196,9 @@ async def persist_runtime_state() -> None:
 async def restore_runtime_state() -> None:
     try:
         records = await asyncio.to_thread(state_loader)
+    except PermissionError:
+        # Unsafe Windows state is not an empty/corrupt cache to adopt or reset.
+        raise
     except (OSError, TypeError, ValueError):
         logger.exception("openepaperlink_state_restore_failed")
         records = {}

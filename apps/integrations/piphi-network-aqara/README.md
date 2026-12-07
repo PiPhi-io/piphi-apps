@@ -24,9 +24,15 @@ The compatibility flow also accepts Aqara Open API access in two ways:
 - supply an existing `access_token` and `open_id`
 - supply `account` plus `auth_code` so the runtime can exchange it for tokens
 
-If a `refresh_token` is provided, the runtime will attempt one token refresh when Aqara rejects an expired token. Rotated refresh tokens replace the previous token atomically in the active config. A rejected refresh token, changed account identity, or credentials rejected immediately after refresh moves the device to `auth_state: reauth_required`; replacing the credentials on the existing config restores the same device identity without delete/re-add.
+If a `refresh_token` is provided, the runtime will attempt one token refresh when Aqara rejects an expired token. Rotated refresh tokens replace the previous token in the active config and are atomically saved before retrying the read, even if that retry fails. A rejected refresh token, changed account identity, or credentials rejected immediately after refresh moves the device to `auth_state: reauth_required`; replacing the credentials on the existing config restores the same device identity without delete/re-add.
 
 The configured region is part of the account identity boundary. An existing config cannot be moved to another region or `did` in place, and duplicate account/region/device tuples are rejected. Runtime configuration cannot override the API domain: each region is pinned to Aqara's official endpoint allowlist.
+
+### Private persisted credentials
+
+`PIPHI_AQARA_CONFIG_STORE` selects the persisted config file. On Windows, set it to a local path such as `<existing-base>/aqara-private/configs.json`. The base must exist; the app creates the final directory and temporary file with a protected owner-only DACL **before** writing credentials, verifies ownership and the exact DACL, then replaces the previous file atomically. Nonempty state is verified again when restored at startup.
+
+The app-local Windows helper is copied from the reviewed MET integration at Apps base `b04d46399605aebff673bc7438476e83851b4d6d`. It rejects unknown/inherited or broadened ACLs, reparse points, hard links, alternate streams and network paths. It never repairs ACLs or takes ownership. An existing state directory/file that fails verification requires explicit operator migration to a verified private path; pointing at a legacy directory does not authorize adoption. POSIX files retain the group/world permission check. These checks protect local credentials, not a signed native-runtime admission claim.
 
 ## Capability negotiation
 

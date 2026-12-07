@@ -17,6 +17,18 @@ from piphi_network_airthings.runtime import (
 )
 
 
+def test_poll_delay_respects_provider_retry_after_and_configured_interval() -> None:
+    from piphi_network_airthings import runtime as runtime_module
+
+    entry = {"config_id": "quota-fixture", "consecutive_failures": 4}
+    runtime_module.poll_status["quota-fixture"] = {"retry_after_seconds": 7200}
+    assert runtime_module._poll_delay(entry, 360) == 7200
+    assert runtime_module._poll_delay(entry, 86400) == 86400
+    runtime_module.poll_status.clear()
+    assert runtime_module._poll_delay(entry, 86400) == 86400
+    assert runtime_module._poll_delay(entry, 360) == 3600
+
+
 def test_filtered_telemetry_payload_drops_none_metrics_and_unmatched_units() -> None:
     metrics, units, dropped_metrics = _filtered_telemetry_payload(
         metrics={

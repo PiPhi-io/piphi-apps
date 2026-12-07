@@ -14,6 +14,10 @@ a bounded Python 3.12 functional slice:
 - opt-in `set_target_temperature`, constrained by provider mode, writable flag,
   range, and step, with one PATCH and no automatic retry.
 
+Temperature command success and its change event acknowledge provider acceptance,
+not device readback. Cached temperatures and observation timestamps remain unchanged
+until the next successful account poll. Redirects are rejected without following them.
+
 This release remains `draft`, rollout `0`, quality `unrated`, and qualification
 `unverified`. A Daikin developer application, Core OAuth callback/token
 persistence, terms/privacy review, and representative live devices are separate

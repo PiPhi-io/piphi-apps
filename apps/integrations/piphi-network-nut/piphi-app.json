@@ -7,7 +7,7 @@
   "toolchains": {"python": "3.12"},
   "ci": {
     "enforcement": "full",
-    "commands": ["pdm install --check", "pdm run pytest"],
+    "commands": ["pdm install --check", "pdm run pytest --cov-config=coverage-posix.ini"],
     "build_container": true
   },
   "packages": [{

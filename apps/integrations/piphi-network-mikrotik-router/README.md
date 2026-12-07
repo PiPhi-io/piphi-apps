@@ -72,6 +72,11 @@ circuit breaker. Authentication failures request reauthentication; permission,
 TLS, version, and schema failures request reconfiguration without exposing
 credentials or private host identifiers.
 
+Each two-endpoint poll has an eight-second overall deadline, including
+concurrency-slot waits and streamed response reads. A failed endpoint or
+shutdown cancels and drains the sibling read before closing the HTTP client;
+deadline expiry is a retryable connection timeout, not a fresh health reading.
+
 `capability-catalog.json` inventories the reviewed RouterOS system health,
 interfaces, traffic, clients, DHCP, wireless, LTE, routing, firewall, VPN,
 services, logs, maintenance, and administrative boundaries. Every entry is

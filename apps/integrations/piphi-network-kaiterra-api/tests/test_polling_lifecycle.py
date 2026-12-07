@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -17,6 +18,68 @@ from piphi_network_kaiterra_api.kaiterra import (
 from piphi_network_kaiterra_api.schemas import DeviceConfig
 
 UDID = "46048117-86a7-488e-9c58-708f3470ee11"
+
+
+@pytest.mark.parametrize("failures,retry_after", [(0, None), (3, None), (1, 9000)])
+def test_long_poll_interval_is_never_shortened(
+    failures: int, retry_after: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state.runtime_data, "jitter", lambda _start, _end: 0.0)
+    entry = {
+        "poll_interval_seconds": 86400,
+        "consecutive_failures": failures,
+        "retry_after_seconds": retry_after,
+    }
+    assert state._poll_delay(entry) == 86400
+
+
+@pytest.mark.anyio
+async def test_cancelled_validation_closes_candidate_and_preserves_live_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(state.runtime_data, "client_factory", FakeClient)
+    await state.apply_config(
+        DeviceConfig(id="cancel", device_udid=UDID, api_key="working")
+    )
+    old_client = state.runtime_data.clients["cancel"]
+    old_task = state.runtime_data.poll_tasks["cancel"]
+    old_entry = state.registry.get("cancel")
+    started = asyncio.Event()
+    candidate = None
+
+    class BlockingClient(FakeClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            nonlocal candidate
+            candidate = self
+
+        async def latest_reading(self, _udid: str) -> KaiterraReading:
+            started.set()
+            await asyncio.Future()
+
+    monkeypatch.setattr(state.runtime_data, "client_factory", BlockingClient)
+    task = asyncio.create_task(
+        state.apply_config(
+            DeviceConfig(id="cancel", device_udid=UDID, api_key="replacement")
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert candidate is not None and candidate.closed
+        assert state.registry.get("cancel") is old_entry
+        assert state.runtime_data.clients["cancel"] is old_client
+        assert state.runtime_data.poll_tasks["cancel"] is old_task
+        assert (
+            state.runtime_data.configs["cancel"].api_key.get_secret_value() == "working"
+        )
+        assert not old_client.closed
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await state.remove_config("cancel")
 
 
 class FakeClient:

@@ -226,11 +226,16 @@ def _schedule_telemetry(entry: dict[str, Any], metrics: dict[str, Any]) -> None:
 
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    superseded = {"connected": False, "data_stale": True, "reason": "config_changed"}
+    if registry.get(entry["config_id"]) is not entry:
+        return superseded
     config = DeviceConfig.model_validate(entry["config"])
     attempted_at = UTC_NOW()
     try:
         rates = await _fetch(config, attempted_at)
     except (httpx.HTTPError, TypeError, ValueError) as exc:
+        if registry.get(entry["config_id"]) is not entry:
+            return superseded
         logger.warning(
             "octopus_tariff_refresh_failed config_id=%s error=%s",
             entry["config_id"],
@@ -241,7 +246,9 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         try:
             fetched = datetime.fromisoformat(str(previous.get("fetched_at")))
             if fetched.tzinfo is not None:
-                stale_age_seconds = max(0, int((attempted_at - fetched.astimezone(UTC)).total_seconds()))
+                stale_age_seconds = max(
+                    0, int((attempted_at - fetched.astimezone(UTC)).total_seconds())
+                )
         except ValueError:
             pass
         state = {
@@ -253,8 +260,13 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             "reason": "tariff_fetch_failed",
         }
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
+        entry["next_poll_at"] = time.monotonic() + config.poll_interval_seconds
         _persist()
         return state
+    # Configuration may have been removed or replaced while the provider awaited.
+    # Never attribute the old tariff's response to a different active config.
+    if registry.get(entry["config_id"]) is not entry:
+        return superseded
     state = _successful_state(rates, attempted_at)
     registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
     entry["latest_metrics"] = dict(state)

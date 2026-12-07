@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -11,12 +11,84 @@ from piphi_network_airthings.cloud.client import (
     CONSUMER_BASE_URL_ENV,
     AirthingsCloudAuthError,
     AirthingsCloudClient,
+    AirthingsCloudContractError,
     AirthingsCloudDeviceRemovedError,
     AirthingsCloudRateLimitError,
     AirthingsCloudRequestError,
     AirthingsCredentials,
     airthings_cloud_client_from_environment,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expires_in", [1, 30, 60, 120])
+async def test_token_cache_never_outlives_provider_expiry(expires_in) -> None:
+    def handler(_request):
+        return httpx.Response(200, json={"access_token": "fixture", "expires_in": expires_in})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = AirthingsCloudClient(http_client=http_client)
+        credentials = AirthingsCredentials("fixture-client", "fixture-secret")
+        await client._access_token(credentials)
+        remaining = (
+            client._token_cache[credentials.cache_key()].expires_at - datetime.now(UTC)
+        ).total_seconds()
+        assert 0 < remaining < expires_in
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expires_in", [0, -1])
+async def test_token_rejects_nonpositive_provider_expiry(expires_in) -> None:
+    def handler(_request):
+        return httpx.Response(200, json={"access_token": "fixture", "expires_in": expires_in})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = AirthingsCloudClient(http_client=http_client)
+        with pytest.raises(AirthingsCloudContractError, match="expiry"):
+            await client._access_token(AirthingsCredentials("client", "secret"))
+
+
+@pytest.mark.asyncio
+async def test_token_renewal_revalidates_selected_account_access() -> None:
+    account_calls = 0
+    device_calls = 0
+
+    def handler(request):
+        nonlocal account_calls, device_calls
+        if request.url.path == "/v1/token":
+            return httpx.Response(200, json={"access_token": "fixture", "expires_in": 3600})
+        if request.url.path == "/v1/accounts":
+            account_calls += 1
+            selected = "selected" if account_calls == 1 else "other"
+            return httpx.Response(200, json={"accounts": [{"id": selected}]})
+        device_calls += 1
+        return httpx.Response(200, json={"devices": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = AirthingsCloudClient(http_client=http_client)
+        credentials = AirthingsCredentials("client", "secret")
+        await client.list_devices(credentials, account_id="selected")
+        client._token_cache[credentials.cache_key()].expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        with pytest.raises(AirthingsCloudAuthError, match="not accessible"):
+            await client.list_devices(credentials, account_id="selected")
+    assert account_calls == 2
+    assert device_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_close_forgets_auth_without_closing_borrowed_transport() -> None:
+    def handler(_request):
+        return httpx.Response(200, json={"access_token": "fixture", "expires_in": 3600})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = AirthingsCloudClient(http_client=http_client)
+        credentials = AirthingsCredentials("client", "secret")
+        await client._access_token(credentials)
+        client._validated_accounts.add((credentials.cache_key(), "selected"))
+        await client.aclose()
+        assert not client._token_cache
+        assert not client._validated_accounts
+        assert not http_client.is_closed
 
 
 def test_runtime_client_rejects_non_official_https_overrides(monkeypatch) -> None:

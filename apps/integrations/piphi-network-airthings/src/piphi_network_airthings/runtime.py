@@ -903,14 +903,14 @@ def _poll_delay(entry: dict[str, Any], interval_seconds: int) -> float:
     status = poll_status.get(config_id, {})
     retry_after = status.get("retry_after_seconds")
     if isinstance(retry_after, (int, float)):
-        return min(
-            max(float(interval_seconds), max(float(retry_after), 0.0)),
-            float(MAX_POLL_BACKOFF_SECONDS),
-        )
+        return max(float(interval_seconds), max(float(retry_after), 0.0))
     failures = min(int(entry.get("consecutive_failures") or 0), 4)
-    return min(
-        float(interval_seconds) * (2**failures),
-        float(MAX_POLL_BACKOFF_SECONDS),
+    return max(
+        float(interval_seconds),
+        min(
+            float(interval_seconds) * (2**failures),
+            float(MAX_POLL_BACKOFF_SECONDS),
+        ),
     )
 
 

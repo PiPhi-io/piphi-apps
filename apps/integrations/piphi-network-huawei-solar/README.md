@@ -14,6 +14,11 @@ Modbus TCP is unencrypted, so use a trusted local network. The bundled
 declarative widget shows only those two values and offers details/history, not
 write controls.
 
+`unit_id` must be a JSON integer from 0 through 247 (including Huawei unit 0);
+booleans, strings and floating-point values are rejected rather than coerced.
+Removing or replacing a configuration retires its pending poll results: they
+cannot recreate state or publish readings for the retired configuration.
+
 ## Run locally
 
 ```bash

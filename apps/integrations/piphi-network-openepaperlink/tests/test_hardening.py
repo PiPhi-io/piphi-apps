@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from piphi_network_openepaperlink import lifecycle, state
 from piphi_network_openepaperlink.ap import AccessPointSnapshot, TagObservation
 from piphi_network_openepaperlink.main import app
+from piphi_network_openepaperlink.persistence import save_state
 from piphi_network_openepaperlink.privacy import redact
 from piphi_network_openepaperlink.schemas import DeviceConfig
 from piphi_network_openepaperlink.settings import runtime_port
@@ -252,6 +253,7 @@ async def test_concurrent_older_snapshot_cannot_overwrite_newer_generation(
 async def test_corrupt_persisted_state_does_not_block_core_rehydration(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    save_state({})
     Path(os.environ["PIPHI_STATE_SNAPSHOT_PATH"]).write_text("not-json")
     await state.restore_runtime_state()
     assert state.persisted_state == {}
