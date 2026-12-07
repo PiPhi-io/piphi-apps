@@ -105,3 +105,16 @@ real broker is available and you want the command publish check to hit MQTT.
 docker build -t ghcr.io/piphi-io/zigbee-integration:0.1.13 .
 docker run --rm --read-only -p 8730:8730 ghcr.io/piphi-io/zigbee-integration:0.1.13
 ```
+
+The image initializes its Zigbee state directory as UID/GID `10001:10001`
+with mode `0700`; configuration files use mode `0600`. This initializes fresh
+volumes only: existing volumes retain their ownership and are not repaired at
+startup.
+
+To opt into the fresh-volume persistence regression against an already built
+image, set `PIPHI_ZIGBEE_TEST_IMAGE` to its local tag and run
+`pdm run pytest tests/test_docker_persistence.py -q`. Set
+`PIPHI_ZIGBEE_TEST_DOCKER` for an explicit Docker executable and
+`PIPHI_ZIGBEE_TEST_DOCKER_CONTEXT` for the context (default `desktop-linux`).
+The check creates and removes only its own unique volume, runs the image's
+non-root user with networking disabled, and does not start the app or companions.

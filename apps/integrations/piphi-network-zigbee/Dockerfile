@@ -31,7 +31,8 @@ WORKDIR /app
 RUN groupadd --system --gid 10001 piphi \
     && useradd --system --uid 10001 --gid piphi --home-dir /nonexistent --shell /usr/sbin/nologin piphi \
     && mkdir -p /var/lib/piphi/zigbee \
-    && chown piphi:piphi /var/lib/piphi
+    && chown piphi:piphi /var/lib/piphi /var/lib/piphi/zigbee \
+    && chmod 0700 /var/lib/piphi/zigbee
 
 COPY pyproject.toml ./
 COPY src ./src
