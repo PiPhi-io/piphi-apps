@@ -16,7 +16,7 @@
       "type": "container",
       "health": {"type": "container"},
       "container": {
-        "image": "ghcr.io/piphi-io/mqtt-broker:0.5.0",
+        "image": "ghcr.io/piphi-io/mqtt-broker:0.5.0@sha256:4efb2d9d57ed9e15e192ee1783e5db76a509607f1d3f60e35d1077cf3797a019",
         "environment": {
           "MQTT_ALLOW_PLAINTEXT": "false",
           "MQTT_TLS_ENABLED": "true",
@@ -32,7 +32,7 @@
         "type": "container"
       },
       "container": {
-        "image": "ghcr.io/piphi-io/mqtt-broker:0.5.0",
+        "image": "ghcr.io/piphi-io/mqtt-broker:0.5.0@sha256:4efb2d9d57ed9e15e192ee1783e5db76a509607f1d3f60e35d1077cf3797a019",
         "environment": {
           "MQTT_ALLOW_PLAINTEXT": "false",
           "MQTT_TLS_ENABLED": "true",
