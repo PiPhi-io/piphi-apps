@@ -140,3 +140,5 @@ def test_polling_marks_stale_once_then_emits_one_recovery(monkeypatch) -> None:
             )
         )
     assert events == ["device.stale", "device.recovered"]
+    assert registry.get("plug-1")["stale"] is False
+    assert registry.get("plug-1")["consecutive_failures"] == 0

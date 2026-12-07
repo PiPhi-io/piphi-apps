@@ -382,6 +382,10 @@ async def poll_device_state(
                 username=username,
                 password=password,
             )
+            entry = registry.get(device_id)
+            if entry is not None:
+                entry["stale"] = False
+                entry["consecutive_failures"] = 0
             if was_stale:
                 schedule_event_send(
                     event_type="device.recovered",
