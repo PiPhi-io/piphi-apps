@@ -43,7 +43,7 @@ class DeploymentReviewTests(unittest.TestCase):
                 option_count += 1
         self.assertEqual(option_count, 45)
         self.assertEqual(activations, {
-            "candidate-options": 40, "reviewed-options": 1, "hardware-selection-required": 4,
+            "candidate-options": 37, "reviewed-options": 4, "hardware-selection-required": 4,
             "legacy-declarations-preserved": 9, "implementation-blocked": 4,
         })
 
