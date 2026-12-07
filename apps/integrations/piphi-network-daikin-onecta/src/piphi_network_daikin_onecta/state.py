@@ -457,9 +457,9 @@ async def set_target_temperature(
             raise HTTPException(
                 status_code=503, detail={"error": exc.category}
             ) from None
-        point["target_temperature_c"] = value
         entry["quota"] = _quota_dict(quota)
-        _publish_success(entry)
+        # A successful PATCH acknowledges the request, not a fresh device
+        # observation. Only account reads may replace last-good telemetry.
         append_runtime_event(
             "onecta.target_temperature.changed",
             entry,

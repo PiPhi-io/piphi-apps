@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any, ClassVar
 
 import httpx
@@ -156,6 +157,39 @@ async def test_failed_reconfigure_preserves_working_client(
     assert state.registry.get("rollback") is old_entry
     assert state.runtime_data.clients["rollback"] is old_client
     assert old_client.closed is False
+
+
+@pytest.mark.anyio
+async def test_temperature_write_does_not_fabricate_fresh_observations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await state.apply_config(
+        DeviceConfig(
+            id="freshness",
+            oauth_subject="freshness",
+            access_token="secret",
+            enable_climate_control=True,
+        )
+    )
+    entry = state.registry.get("freshness")
+    target = entry["climate_points"][0]["device_id"]
+    observed_points = deepcopy(entry["climate_points"])
+    observed_state = deepcopy(state.registry.state_snapshots["freshness"]["state"])
+    observed_at = entry["last_success_at"]
+    deliveries = []
+    monkeypatch.setattr(state, "_now", lambda: "2099-01-01T00:00:00+00:00")
+    monkeypatch.setattr(
+        state, "schedule_telemetry_delivery", lambda **kwargs: deliveries.append(kwargs)
+    )
+
+    result = await state.set_target_temperature("freshness", target, 22.5)
+
+    assert result["target_temperature_c"] == 22.5
+    assert entry["quota"]["minute_remaining"] == 7
+    assert entry["last_success_at"] == observed_at
+    assert entry["climate_points"] == observed_points
+    assert state.registry.state_snapshots["freshness"]["state"] == observed_state
+    assert deliveries == []
 
 
 @pytest.mark.anyio

@@ -101,3 +101,33 @@ async def test_temperature_patch_is_single_bounded_request() -> None:
         "value": 21.5,
     }
     assert quota.minute_remaining == 5
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+async def test_temperature_redirect_is_not_success_or_followed(status: int) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            status, headers={"Location": "https://elsewhere.invalid/target"}
+        )
+
+    client = OnectaClient(
+        "secret",
+        transport=httpx.MockTransport(handler),
+        base_url="https://test.invalid",
+    )
+    try:
+        with pytest.raises(OnectaError, match="provider_request_rejected"):
+            await client.set_target_temperature(
+                gateway_id="gateway",
+                management_point_id="climateControl",
+                path="/setpoint",
+                value=21.5,
+            )
+    finally:
+        await client.close()
+    assert len(requests) == 1
+    assert requests[0].url.host == "test.invalid"
