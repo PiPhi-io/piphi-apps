@@ -11,13 +11,13 @@
     "native-preferred": 4
   },
   "activations": {
-    "candidate-options": 30,
+    "candidate-options": 23,
     "hardware-selection-required": 4,
     "implementation-blocked": 4,
-    "legacy-declarations-preserved": 8,
-    "reviewed-options": 12
+    "legacy-declarations-preserved": 7,
+    "reviewed-options": 20
   },
-  "policy_sha256": "88617e24aaeaf17b6f346cd508609826d4abb4248498bac4b5e0f57b81f2ae00",
+  "policy_sha256": "37a50cee1976d3c1f988c354ae0b441ac41b0a61cba097ed8906d0765dbf3001",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -82,6 +82,46 @@
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
       "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
       "reason": "Review deletion of inactive persisted schedules and corrected configuration/persistence documentation. Preserve all deployment options, package versions and signed native admission; focused unsigned smoke does not establish full Core onboarding or installer ownership."
+    },
+    "piphi-network-android-tv": {
+      "baseline_manifest_sha256": "8752315ed052c0c429e1c10ad456d65336d686ad775f9f31392f5a70150c10e5",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of selected-host companion validation, redirect refusal and bounded ADB response handling. Conditional ADB provisioning remains deferred; preserve all runtime declarations, deployment options, versions and admission gates. No Docker Desktop or native qualification."
+    },
+    "piphi-network-bermuda-presence": {
+      "baseline_manifest_sha256": "a640908f2b70f2ba6c7d9ac452b6c2df00dd831e2f57765d6189832f91385ac5",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of strict gateway URL validation and configured presence timing. Preserve explicit gateway ownership, unresolved dependency contracts, all runtime declarations, deployment options, versions and admission gates. No gateway hardware, Docker Desktop or native qualification."
+    },
+    "piphi-network-knx": {
+      "baseline_manifest_sha256": "5837e14d98882b02ab00e322be464aaf7b24e2fa664c7634f9704ec7d6f51cc1",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of identical-configuration reuse and cleanup of failed replacement tunnels. Nonidentical reconfiguration still requires a spare tunnel slot; do not imply single-slot cutover support. Preserve all runtime declarations, deployment options, versions and admission gates. No physical KNX, Docker Desktop or native qualification."
+    },
+    "piphi-network-modbus": {
+      "baseline_manifest_sha256": "2d204b8b29c12ea1ed694e08e5aa17e14f63bf14ac87e1157b542f2613630888",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of configuration rollback after candidate transport failure. Conditional serial provisioning and signed-profile contracts remain deferred and unchanged; preserve all runtime declarations, deployment options, versions and admission gates. No physical adapter, Docker Desktop or native qualification."
+    },
+    "piphi-network-reolink": {
+      "baseline_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of stale inventory persistence on refresh identity mismatch and explicit push configuration validation. DNS pinning and insecure SDK TLS remain unresolved; this is not TLS, media or camera certification. Preserve all runtime declarations, deployment options, versions and admission gates. No Docker Desktop or native qualification."
+    },
+    "piphi-network-sonoff-lan": {
+      "baseline_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of bounded DIY HTTP response reads and deterministic cleanup. Retain read-only single-channel plaintext DIY Mode and trusted-local-network limits; preserve all runtime declarations, deployment options, versions and admission gates. No physical device, Docker Desktop or native qualification."
+    },
+    "piphi-network-zigbee": {
+      "baseline_manifest_sha256": "1365e73a21ea3a53b1189222c7ca3fad8b04e170a93607d05f14c9313d89ecea",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of writable container persistence ownership and matching operational documentation. Retain independently owned Zigbee2MQTT/MQTT companions and existing legacy runtime declarations; preserve all deployment options, versions and admission gates. No coordinator hardware, Docker Desktop or native qualification."
+    },
+    "piphi-network-zwave": {
+      "baseline_manifest_sha256": "b8c7898c2627fe9c04e81878ff22f5d7aa8239f0ee9154a0358cdb9d0b916f60",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "reason": "Source-only review of persisted controller identity binding, replacement-controller quarantine before replay or commands, and degraded restart recovery while identity is temporarily unavailable. Preserve separately owned controller/serial contracts, durable keys/NVM requirements, all runtime declarations, deployment options, versions and admission gates. No controller hardware, Docker Desktop or native qualification."
     },
     "piphi-mqtt-broker": {
       "baseline_manifest_sha256": "122ad73b0fefc55c96044ffee58974241bf22a2684835c3babcf7e1c8de7b482",
@@ -165,7 +205,7 @@
     },
     "piphi-network-android-tv": {
       "apps/integrations/piphi-network-android-tv/Dockerfile": "5cf207777fa6c863ee71fc78832ea0bbddbccd873b9d4dec5e0a177f67db1a92",
-      "apps/integrations/piphi-network-android-tv/README.md": "5b7e51ff39b95d4e0dae7cb5c1a4067cf9a8ff94152dd6d33b50bbadbcf08bd0",
+      "apps/integrations/piphi-network-android-tv/README.md": "8f6656f8d53f8a5c1a337bae1339e6ac036ae4ef2ee6188585372791b30a4371",
       "apps/integrations/piphi-network-android-tv/native-build.json": "cff3fb3f03ec2df97ce933d12a34657faa42b333ab57a966d75296d34e904930",
       "apps/integrations/piphi-network-android-tv/piphi-app.json": "5679216a65af1e052f9939c5bdf167dff518789cb43907b20eb86444ce35d97d",
       "apps/integrations/piphi-network-android-tv/pyproject.toml": "43944058edb516c5c613d47869a91d713a6e8a1656afe4d5999d8bca8d45df77",
@@ -265,7 +305,7 @@
     },
     "piphi-network-knx": {
       "apps/integrations/piphi-network-knx/Dockerfile": "d8ded15ef83741295f7ca932e4996f4d08935496d05808ffa9169e59fbdaeab9",
-      "apps/integrations/piphi-network-knx/README.md": "257aa2e5df1402b2288793168b5ba18e93479a43f211bb77f4fd60285f47f3c3",
+      "apps/integrations/piphi-network-knx/README.md": "04d28f350024b854ec7c194b62b2e3f8617b2ee6954d65c5a0c46a43bee4a84d",
       "apps/integrations/piphi-network-knx/native-build.json": "9345b50560334af0f87440b84a35cbcf683714631f0895955dd509c329943f07",
       "apps/integrations/piphi-network-knx/piphi-app.json": "dee5130fb48644ec896110a5c2f28712eeba13b9f216aef1bf8387c5bc30c4e6",
       "apps/integrations/piphi-network-knx/pyproject.toml": "b1067bcec81bf56d0df5affd6887db95cd00396077c133f06eb3c5e1b44527ab",
@@ -367,7 +407,7 @@
     },
     "piphi-network-reolink": {
       "apps/integrations/piphi-network-reolink/Dockerfile": "146cd36b14e815f0197259ec870556fb7d4fcad0f6a12978fb3846c29760c81e",
-      "apps/integrations/piphi-network-reolink/README.md": "5863b50d7e8cf2355e672c3f037e116f39972386c0b5fc3ee13c626aad880169",
+      "apps/integrations/piphi-network-reolink/README.md": "2b076660b5f2474de6d368bc2b0eafa077c0138955831ef7c10db6dfce2a546e",
       "apps/integrations/piphi-network-reolink/native-build.json": "362e23037c9c16e3543a6e7cdfcd8b6d8780f042ff9f70b67fe1ff655c6304df",
       "apps/integrations/piphi-network-reolink/piphi-app.json": "69e7e41730b6c37e02a110f2eda1cafffb30d195a462f2b41d6d88bac66bc9e0",
       "apps/integrations/piphi-network-reolink/pyproject.toml": "d9d5d6158a4836c56a98e738f5b34dbf0d64782a239f6a12faf61aa67d8ea0b4",
@@ -399,7 +439,7 @@
     },
     "piphi-network-sonoff-lan": {
       "apps/integrations/piphi-network-sonoff-lan/Dockerfile": "f086d21528abca7158d7ba3f7fc7e377d60b70d9ceb29f848b6cb33474701341",
-      "apps/integrations/piphi-network-sonoff-lan/README.md": "78f9961cc94e2cafb857fa76c43a10aad18d04906e7e401bde4e4065926aeb1f",
+      "apps/integrations/piphi-network-sonoff-lan/README.md": "d43c6ef581336da632b8d28c9323322ae836be09d3bd6751090e366940278ec9",
       "apps/integrations/piphi-network-sonoff-lan/native-build.json": "cd1eda88bb6fded847182de444447b9c26e26cf153de55087b16cc85106c68c7",
       "apps/integrations/piphi-network-sonoff-lan/piphi-app.json": "fb89a052c7b3f092b6e3c1390eaf3810fd69f457cb9b346a1099925e047ce2e7",
       "apps/integrations/piphi-network-sonoff-lan/pyproject.toml": "72e2119e832218c0ca63c21e00312b3bcf59deed15ad83ca1da5379006816c78",
@@ -492,8 +532,8 @@
       "apps/integrations/piphi-network-wled/src/piphi_network_wled/main.py": "9f5909df041357ecde8992bec1159b3d5e705681983228e4c6e43367762a5a0f"
     },
     "piphi-network-zigbee": {
-      "apps/integrations/piphi-network-zigbee/Dockerfile": "03c9a1ee712eee7eea4ddd58b963e5d2728e2c999b1c6db86ce715a296a53fde",
-      "apps/integrations/piphi-network-zigbee/README.md": "dcde42f55ad997f2e6482a762be1b7f02b2241c20a3f57bea24c84b74570f1cf",
+      "apps/integrations/piphi-network-zigbee/Dockerfile": "5dec5aea1ae6894f8114ca6aabb2c1ffd0797ff76773d78f373a3b33ee260383",
+      "apps/integrations/piphi-network-zigbee/README.md": "50e9b4631f594490746cd0dae80efa2e76c53f2882f04f47008bc307d413b09a",
       "apps/integrations/piphi-network-zigbee/native-build.json": "328229f963eb4689f84e0419b5edb66a03641550ad062a27e87f6410c7d847f0",
       "apps/integrations/piphi-network-zigbee/piphi-app.json": "421910f21ffa1748e9a054a50ef8e1796af257be1dbe52b8a7b805184ad770f0",
       "apps/integrations/piphi-network-zigbee/pyproject.toml": "de609deecada364ab22d497c8ef35e6e486d5bfecc4e642be9afaa7db945a9cd",
@@ -507,7 +547,7 @@
     },
     "piphi-network-zwave": {
       "apps/integrations/piphi-network-zwave/Dockerfile": "abb3c51dd780b71c1322258abb547605b80ae013fcd3a3579c4e51eda65c209b",
-      "apps/integrations/piphi-network-zwave/README.md": "e1e48bacde446843b6bf8f9cc977a3e829f69ddd7410d94354a830712165a8a7",
+      "apps/integrations/piphi-network-zwave/README.md": "e00be06549588f4eb222b50a2a1b0b169852e8cc6bb8d2d43a64abf74421322d",
       "apps/integrations/piphi-network-zwave/native-build.json": "cd61149ed8be9f6f7cc0a8208be7041919a85874d261321bab937ae2bb2a3100",
       "apps/integrations/piphi-network-zwave/piphi-app.json": "575329e31614c3d95dab69503d9639f55f99ccacb757e906c16fcb8e24d14e8c",
       "apps/integrations/piphi-network-zwave/pyproject.toml": "a485ce5e265e7d37f9600893d1ced7f0b8f579caee7c4c745ad7dfc9cf20c279",
@@ -1138,9 +1178,9 @@
       "version": "0.3.0-rc.2",
       "manifest": "apps/integrations/piphi-network-android-tv/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -1533,9 +1573,9 @@
       "version": "0.2.3",
       "manifest": "apps/integrations/piphi-network-bermuda-presence/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -1978,9 +2018,9 @@
       "version": "0.2.5",
       "manifest": "apps/integrations/piphi-network-knx/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2371,9 +2411,9 @@
       "version": "0.10.1",
       "manifest": "apps/integrations/piphi-network-modbus/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2835,9 +2875,9 @@
       "version": "0.3.1",
       "manifest": "apps/integrations/piphi-network-reolink/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -3087,9 +3127,9 @@
       "version": "0.2.0",
       "manifest": "apps/integrations/piphi-network-sonoff-lan/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -3843,9 +3883,9 @@
       "version": "0.1.13",
       "manifest": "apps/integrations/piphi-network-zigbee/src/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "legacy-declarations-preserved",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -3988,9 +4028,9 @@
       "version": "0.4.0",
       "manifest": "apps/integrations/piphi-network-zwave/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"

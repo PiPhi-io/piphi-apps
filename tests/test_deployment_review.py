@@ -43,9 +43,42 @@ class DeploymentReviewTests(unittest.TestCase):
                 option_count += 1
         self.assertEqual(option_count, 45)
         self.assertEqual(activations, {
-            "candidate-options": 30, "reviewed-options": 12, "hardware-selection-required": 4,
-            "legacy-declarations-preserved": 8, "implementation-blocked": 4,
+            "candidate-options": 23, "reviewed-options": 20, "hardware-selection-required": 4,
+            "legacy-declarations-preserved": 7, "implementation-blocked": 4,
         })
+
+    def test_platform_source_reviews_pin_exact_inputs_without_execution_changes(self):
+        revision = "cc8aa136bbc7be1032e634c300956c1fb44b8618"
+        folders = {
+            "piphi-network-" + name for name in (
+                "android-tv", "bermuda-presence", "knx", "modbus",
+                "reolink", "sonoff-lan", "zigbee", "zwave",
+            )
+        }
+        updates = self.policy["reviewed_package_updates"]
+        self.assertEqual(len(updates), 20)
+        self.assertEqual({f for f, u in updates.items() if u["source_revision"] == revision}, folders)
+        report = json.loads((ROOT / "docs/deployment-review.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["reviewed_package_updates"], updates)
+        for folder in folders:
+            with self.subTest(folder=folder):
+                baseline = self.baseline["packages"][folder]
+                self.assertEqual(updates[folder]["baseline_manifest_sha256"], baseline["preserved_manifest_sha256"])
+                pinned = json.loads(review_deployments.git("show", f"{revision}:{baseline['manifest']}"))
+                manifest = json.loads((ROOT / baseline["manifest"]).read_text(encoding="utf-8"))
+                self.assertEqual(manifest["deployment_review"]["source_revision"], revision)
+                self.assertEqual(manifest["deployment_review"]["activation"], "reviewed-options")
+                self.assertEqual(manifest["deployment_review"]["evidence"], "source-review-only")
+                self.assertEqual(
+                    {k: v for k, v in manifest.items() if k != "deployment_review"},
+                    {k: v for k, v in pinned.items() if k != "deployment_review"},
+                )
+                expected = review_deployments.proposed_fields(folder, self.reviewed_records[folder], self.policy)
+                self.assertEqual(manifest["deployment_review"], expected["deployment_review"])
+                review_deployments.verify_preserved(
+                    manifest, self.reviewed_records[folder],
+                    expected_options=manifest.get("deployment_options"),
+                )
 
     def test_legacy_windows_and_macos_choices_are_not_shadowed(self):
         for folder, record in self.baseline["packages"].items():

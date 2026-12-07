@@ -60,7 +60,7 @@ class BackendPreferenceTests(unittest.TestCase):
                 for platform, options in new["platforms"].items():
                     if self.preferences["decisions"][folder][platform] in options["backends"]:
                         self.assertEqual(options["preferred_backend"], self.preferences["decisions"][folder][platform])
-        self.assertEqual(len(changed), 26)
+        self.assertEqual(len(changed), 19)
 
     def test_legacy_paths_stay_explicitly_unmigrated(self):
         legacy = []
