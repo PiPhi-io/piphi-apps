@@ -562,6 +562,9 @@ async def _call_with_entry_refresh(
         )
         entry["config"] = config
         entry.update({"auth_state": "authenticated", "reauth_reason": None, "reauth_required_at": None})
+        # Refresh tokens may rotate even when the retried read fails. Save them
+        # before retrying so restart restoration does not reuse revoked tokens.
+        _persist_active_configs()
         try:
             return await operation(refreshed)
         except AqaraCloudAuthError as retry_exc:
@@ -1325,7 +1328,7 @@ def _build_snapshot(
     state.update(
         {
             "sampled_at": _snapshot_timestamp(values),
-            "connected": bool(int(entry.get("device_state") or 1)),
+            "connected": bool(int(entry["device_state"])) if entry.get("device_state") is not None else True,
             "data_quality": "fresh",
             "did": entry["did"],
             "device_model": entry.get("device_model"),

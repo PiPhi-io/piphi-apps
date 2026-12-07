@@ -24,7 +24,7 @@ The compatibility flow also accepts Aqara Open API access in two ways:
 - supply an existing `access_token` and `open_id`
 - supply `account` plus `auth_code` so the runtime can exchange it for tokens
 
-If a `refresh_token` is provided, the runtime will attempt one token refresh when Aqara rejects an expired token. Rotated refresh tokens replace the previous token atomically in the active config. A rejected refresh token, changed account identity, or credentials rejected immediately after refresh moves the device to `auth_state: reauth_required`; replacing the credentials on the existing config restores the same device identity without delete/re-add.
+If a `refresh_token` is provided, the runtime will attempt one token refresh when Aqara rejects an expired token. Rotated refresh tokens replace the previous token in the active config and are atomically saved before retrying the read, even if that retry fails. A rejected refresh token, changed account identity, or credentials rejected immediately after refresh moves the device to `auth_state: reauth_required`; replacing the credentials on the existing config restores the same device identity without delete/re-add.
 
 The configured region is part of the account identity boundary. An existing config cannot be moved to another region or `did` in place, and duplicate account/region/device tuples are rejected. Runtime configuration cannot override the API domain: each region is pinned to Aqara's official endpoint allowlist.
 
