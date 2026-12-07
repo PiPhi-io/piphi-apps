@@ -25,6 +25,11 @@ command revalidates that binding. An identity mismatch quarantines the dependenc
 state is retained as disconnected, replay is not published, and commands are
 rejected until explicit successful reconfiguration. To adopt a replacement
 controller, reconfigure without the old expected identity (or with the new one).
+Missing or malformed identity during driver recovery is temporary unavailability,
+not a controller replacement: the saved pin is retained and the same controller
+can recover automatically. All commands, including reconnect, fail closed while
+identity is unavailable. Reconnect remains allowed for a degraded driver whose
+identity still matches the pin.
 
 Saved configurations restore as degraded with background retries when the sidecar
 is unavailable; no new configuration request is needed for recovery. Malformed

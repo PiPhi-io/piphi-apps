@@ -457,3 +457,132 @@ async def test_replay_from_replacement_controller_is_not_published(
         assert supervisor.cursor == 4
     finally:
         await runtime_state.remove_config("replay-network")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("identity", [None, "", "invalid-hash"])
+async def test_missing_controller_identity_during_recovery_preserves_pin_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+    identity,
+) -> None:
+    class RecoveringController(FakeSidecarClient):
+        recovering = False
+        attempted = asyncio.Event()
+
+        async def snapshot(self):
+            snapshot = await super().snapshot()
+            if self.recovering:
+                self.attempted.set()
+                snapshot["controller"] = {
+                    "lifecycle": "recovering",
+                    "driverReady": False,
+                    "controllerReady": False,
+                }
+                if identity is not None:
+                    snapshot["controller"]["controllerIdentityHash"] = identity
+                snapshot["nodes"] = []
+            return snapshot
+
+    monkeypatch.setattr(runtime_state, "client_factory", RecoveringController)
+    try:
+        await runtime_state.apply_config(DeviceConfig(id="recover-identity"))
+        supervisor = runtime_state.supervisors["recover-identity"]
+        await supervisor.stop()
+        saved = runtime_state.CONFIG_STORE_PATH.read_bytes()
+        models = list(runtime_state.node_models["recover-identity"])
+        RecoveringController.recovering = True
+        with pytest.raises(SidecarError, match="controller_dependency_not_ready"):
+            await supervisor.sync_snapshot(reason="sidecar_recovered")
+        assert not supervisor.dependency_invalid
+        assert not supervisor.connected
+        assert supervisor.controller_identity_hash == "b" * 64
+        assert runtime_state.node_models["recover-identity"] == models
+        assert runtime_state.registry.state_snapshots["recover-identity"]["state"][
+            "sidecar_status"
+        ] == "unavailable"
+        for command in ("set_switch", "reconnect_driver"):
+            with pytest.raises(SidecarError, match="controller_dependency_not_ready"):
+                await runtime_state.execute_command(
+                    config_id="recover-identity",
+                    device_id=NODE_2,
+                    command=command,
+                    args={"value": True},
+                )
+        assert not RecoveringController.commands
+        RecoveringController.attempted.clear()
+        supervisor.start()
+        async with asyncio.timeout(2):
+            await RecoveringController.attempted.wait()
+        RecoveringController.recovering = False
+        async with asyncio.timeout(4):
+            while not supervisor.connected:
+                await asyncio.sleep(0.01)
+        assert runtime_state.supervisors["recover-identity"] is supervisor
+        assert supervisor.controller_identity_hash == "b" * 64
+        assert runtime_state.CONFIG_STORE_PATH.read_bytes() == saved
+    finally:
+        await runtime_state.remove_config("recover-identity")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("expected_identity", [None, "b" * 64])
+async def test_first_configuration_without_controller_identity_does_not_persist(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    expected_identity,
+) -> None:
+    class MissingIdentityController(FakeSidecarClient):
+        async def snapshot(self):
+            snapshot = await super().snapshot()
+            snapshot["controller"] = {"lifecycle": "recovering"}
+            return snapshot
+
+    store = tmp_path / "configs.json"
+    monkeypatch.setattr(runtime_state, "CONFIG_STORE_PATH", store)
+    monkeypatch.setattr(runtime_state, "client_factory", MissingIdentityController)
+    with pytest.raises(ValueError, match="controller_configuration_unavailable"):
+        await runtime_state.apply_config(
+            DeviceConfig(id="unbound", expected_controller_identity_hash=expected_identity)
+        )
+    assert not store.exists()
+    assert runtime_state.registry.get("unbound") is None
+    assert "unbound" not in runtime_state.supervisors
+
+
+@pytest.mark.anyio
+async def test_reconnect_remains_available_with_known_identity_but_driver_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class DegradedController(FakeSidecarClient):
+        degraded = False
+
+        async def snapshot(self):
+            snapshot = await super().snapshot()
+            if self.degraded:
+                snapshot["controller"]["lifecycle"] = "degraded"
+            return snapshot
+
+    monkeypatch.setattr(runtime_state, "client_factory", DegradedController)
+    try:
+        await runtime_state.apply_config(DeviceConfig(id="degraded-identity"))
+        await runtime_state.supervisors["degraded-identity"].stop()
+        DegradedController.degraded = True
+        with pytest.raises(SidecarError, match="controller_dependency_not_ready"):
+            await runtime_state.execute_command(
+                config_id="degraded-identity",
+                device_id=NODE_2,
+                command="set_switch",
+                args={"value": True},
+            )
+        assert not DegradedController.commands
+        await runtime_state.execute_command(
+            config_id="degraded-identity",
+            device_id=NODE_2,
+            command="reconnect_driver",
+            args={},
+        )
+        assert [call["command"] for call in DegradedController.commands] == [
+            "reconnect_driver"
+        ]
+    finally:
+        await runtime_state.remove_config("degraded-identity")

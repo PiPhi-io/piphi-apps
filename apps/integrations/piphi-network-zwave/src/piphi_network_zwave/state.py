@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -292,6 +293,12 @@ class SidecarSupervisor:
         if not isinstance(controller, dict):
             raise SidecarError("sidecar snapshot omitted controller metadata")
         actual_identity = str(controller.get("controllerIdentityHash") or "")
+        # Recovery snapshots may omit identity while the companion has no driver.
+        # Keep the pin and retry; only a valid different identity is a mismatch.
+        if not re.fullmatch(r"[0-9a-f]{64}", actual_identity):
+            error = SidecarError("controller_dependency_not_ready")
+            self.record_failure(error)
+            raise error
         if self.controller_identity_hash and actual_identity != self.controller_identity_hash:
             self.dependency_invalid = True
             error = SidecarError("controller_identity_mismatch")
