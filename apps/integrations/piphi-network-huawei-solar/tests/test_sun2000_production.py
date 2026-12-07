@@ -217,3 +217,102 @@ def test_widget_consumes_only_read_only_metrics() -> None:
         "daily_yield_kwh",
     }
     assert all(slot["binding_modes"] == ["read"] for slot in widget["binding_slots"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("replacement", [False, True])
+@pytest.mark.parametrize("failed", [False, True])
+async def test_retired_poll_cannot_restore_state_or_publish_telemetry(
+    monkeypatch: pytest.MonkeyPatch, replacement: bool, failed: bool
+) -> None:
+    config = DeviceConfig(id="retired-poll", host="127.0.0.1")
+    entry = state.make_entry(config)
+    state.registry.set(entry["config_id"], entry)
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    deliveries = []
+
+    async def blocked_read(_host: str, _unit_id: int) -> InverterReading:
+        started.set()
+        await finish.wait()
+        if failed:
+            raise TimeoutError
+        return InverterReading(123, 4.5)
+
+    monkeypatch.setattr(state, "read_sun2000", blocked_read)
+    monkeypatch.setattr(
+        state, "schedule_telemetry_delivery", lambda **kwargs: deliveries.append(kwargs)
+    )
+    poll = asyncio.create_task(state.refresh_entry(entry))
+    try:
+        await started.wait()
+        await state.remove_config(entry["config_id"])
+        if replacement:
+            current = state.make_entry(config.model_copy(update={"unit_id": 2}))
+            state.registry.set(entry["config_id"], current)
+            state.registry.update_state(entry["config_id"], {"connected": False, "stale": True})
+        finish.set()
+        result = await poll
+        assert result["connected"] is False
+        assert deliveries == []
+        if replacement:
+            assert state.registry.get(entry["config_id"]) is current
+            assert current["latest_state"] == {"connected": False, "stale": True}
+        else:
+            assert entry["config_id"] not in state.registry.state_snapshots
+    finally:
+        finish.set()
+        await poll
+        await state.remove_config(entry["config_id"])
+
+
+@pytest.mark.parametrize("unit_id", [True, False, 1.0, "1"])
+def test_unit_id_is_not_silently_coerced(unit_id) -> None:
+    with pytest.raises(ValueError):
+        DeviceConfig(id="unit-validation", host="127.0.0.1", unit_id=unit_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "response",
+    [
+        struct.pack(">HHHB", 99, 0, 7, 1) + bytes([3, 4, 0, 0, 0, 1]),
+        struct.pack(">HHHB", 1, 0, 7, 2) + bytes([3, 4, 0, 0, 0, 1]),
+        struct.pack(">HHHB", 1, 0, 7, 1) + bytes([3, 2, 0, 0, 0, 1]),
+        struct.pack(">HHHB", 1, 0, 7, 1) + bytes([3, 4]),
+    ],
+)
+async def test_malformed_or_truncated_response_closes_connection(monkeypatch, response) -> None:
+    reader = asyncio.StreamReader()
+    reader.feed_data(response)
+    reader.feed_eof()
+    writer = FakeWriter()
+
+    async def connect(_host, _port):
+        return reader, writer
+
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    with pytest.raises((ValueError, EOFError)):
+        await read_sun2000("127.0.0.1")
+    assert writer.closed
+
+
+@pytest.mark.anyio
+async def test_cancelled_poll_closes_connection(monkeypatch) -> None:
+    writer = FakeWriter()
+    connected = asyncio.Event()
+
+    async def connect(_host, _port):
+        connected.set()
+        return asyncio.StreamReader(), writer
+
+    monkeypatch.setattr(asyncio, "open_connection", connect)
+    task = asyncio.create_task(read_sun2000("127.0.0.1"))
+    await connected.wait()
+    # Allow open_connection's wait_for to hand ownership to the reader.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert writer.closed
