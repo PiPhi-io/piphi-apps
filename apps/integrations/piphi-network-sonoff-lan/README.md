@@ -12,6 +12,10 @@ After a successful baseline, outages retain the last switch state as stale,
 use bounded exponential retry backoff, and emit one unavailable/recovered event
 per transition. Reads for each configured device are serialized. Hostnames are
 resolved before every request and every resolved address must remain local.
+DNS failures use the same unavailable/backoff path as HTTP failures. Each read
+has a ten-second overall deadline including resolution and body consumption,
+and accepts at most 16 KiB of decoded response data. Cancellation closes the
+response stream rather than reporting an ordinary device failure.
 
 ## Run locally
 
