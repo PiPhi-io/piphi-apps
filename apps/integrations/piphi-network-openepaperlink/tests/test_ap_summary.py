@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import httpx
 import pytest
 
 from piphi_network_openepaperlink.ap import (
+    MAX_RESPONSE_BYTES,
     AccessPointSnapshot,
     TagObservation,
     _ap_origin,
@@ -49,6 +51,46 @@ async def test_paginated_inventory_is_pinned_bounded_and_read_only() -> None:
 
 async def _resolved(values: set[str]) -> set[str]:
     return values
+
+
+@pytest.mark.anyio
+async def test_oversized_stream_is_closed_before_reading_the_remaining_body() -> None:
+    class OversizedStream(httpx.AsyncByteStream):
+        closed = False
+        remaining_read = False
+
+        async def __aiter__(self):
+            yield b" " * MAX_RESPONSE_BYTES
+            yield b" "
+            self.remaining_read = True
+            yield b"private trailing data"
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    stream = OversizedStream()
+    with pytest.raises(ValueError, match="size limit"):
+        await fetch_snapshot(
+            "192.168.1.25",
+            transport=httpx.MockTransport(lambda _request: httpx.Response(200, stream=stream)),
+            attempts=1,
+        )
+    assert stream.closed
+    assert not stream.remaining_read
+
+
+@pytest.mark.anyio
+async def test_compressed_responses_are_rejected_before_decompression() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx.Response(
+            200,
+            headers={"content-encoding": "gzip"},
+            stream=httpx.ByteStream(gzip.compress(b'{"tags": []}')),
+        )
+
+    with pytest.raises(ValueError, match="encoding"):
+        await fetch_snapshot("192.168.1.25", transport=httpx.MockTransport(respond), attempts=1)
 
 
 @pytest.mark.anyio

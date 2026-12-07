@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,13 @@ DEFAULT_STATE_PATH = "/var/lib/piphi/openepaperlink-state.json"
 
 
 def state_path() -> Path:
-    return Path(os.getenv("PIPHI_STATE_SNAPSHOT_PATH", DEFAULT_STATE_PATH))
+    override = os.getenv("PIPHI_STATE_SNAPSHOT_PATH")
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        local_data = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return local_data / "PiPhi" / "openepaperlink-state.json"
+    return Path(DEFAULT_STATE_PATH)
 
 
 def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -70,11 +77,14 @@ def save_state(entries: dict[str, dict[str, Any]], path: Path | None = None) -> 
             os.fsync(temporary.fileno())
         os.chmod(temporary_name, 0o600)
         os.replace(temporary_name, destination)
-        directory_fd = os.open(destination.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        # Windows cannot open directories through os.open. The file itself is
+        # flushed above; retain the stronger directory durability on POSIX.
+        if sys.platform != "win32":
+            directory_fd = os.open(destination.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     finally:
         if temporary_name:
             try:

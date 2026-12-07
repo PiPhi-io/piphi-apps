@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import re
 import socket
 from collections.abc import Awaitable, Callable
@@ -148,17 +149,30 @@ async def fetch_snapshot(
                 trust_env=False,
             ) as client:
                 for _ in range(MAX_PAGES):
-                    response = await client.get(
+                    async with client.stream(
+                        "GET",
                         f"{origin}/get_db",
                         params={"pos": position},
-                        headers={"Host": host_header, "Accept": "application/json"},
-                    )
-                    if response.is_redirect:
-                        raise ValueError("Access point redirects are not allowed")
-                    response.raise_for_status()
-                    if len(response.content) > MAX_RESPONSE_BYTES:
-                        raise ValueError("Access point response exceeded the size limit")
-                    payload = response.json()
+                        headers={
+                            "Host": host_header,
+                            "Accept": "application/json",
+                            "Accept-Encoding": "identity",
+                        },
+                    ) as response:
+                        if response.is_redirect:
+                            raise ValueError("Access point redirects are not allowed")
+                        response.raise_for_status()
+                        if (
+                            response.headers.get("content-encoding", "identity").lower()
+                            != "identity"
+                        ):
+                            raise ValueError("Access point response used an unsupported encoding")
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+                                raise ValueError("Access point response exceeded the size limit")
+                            body.extend(chunk)
+                        payload = json.loads(body)
                     if not isinstance(payload, dict) or not isinstance(payload.get("tags"), list):
                         raise TypeError("Access point returned an invalid tag page")
                     for raw_tag in payload["tags"]:
