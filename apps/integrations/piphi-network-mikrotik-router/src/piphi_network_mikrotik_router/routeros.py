@@ -19,6 +19,7 @@ MAX_RESPONSE_BYTES = 262_144
 MAX_ENDPOINT_CONCURRENCY = 2
 MAX_GLOBAL_ENDPOINT_CONCURRENCY = 8
 MAX_RETRY_AFTER_SECONDS = 900.0
+POLL_TIMEOUT_SECONDS = 8.0
 _GLOBAL_ENDPOINT_SLOTS = asyncio.Semaphore(MAX_GLOBAL_ENDPOINT_CONCURRENCY)
 
 
@@ -113,10 +114,20 @@ async def fetch_resources(
     ) as client:
         endpoint_slots = asyncio.Semaphore(MAX_ENDPOINT_CONCURRENCY)
         try:
-            resource_payload, license_payload = await asyncio.gather(
-                _bounded_json(client, url, endpoint_slots),
-                _bounded_json(client, _license_url(host), endpoint_slots),
-            )
+            async with asyncio.timeout(POLL_TIMEOUT_SECONDS):
+                tasks = [
+                    asyncio.create_task(_bounded_json(client, endpoint, endpoint_slots))
+                    for endpoint in (url, _license_url(host))
+                ]
+                try:
+                    resource_payload, license_payload = await asyncio.gather(*tasks)
+                finally:
+                    # gather does not cancel siblings when one endpoint fails.
+                    # Drain them before the client closes or shutdown returns.
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
             resources = parse_resources(resource_payload)
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -142,7 +153,7 @@ async def fetch_resources(
                 else "routeros_request_rejected",
                 retryable=status >= 500,
             ) from exc
-        except httpx.TimeoutException as exc:
+        except (httpx.TimeoutException, TimeoutError) as exc:
             raise RouterOSError("connection_timeout", retryable=True) from exc
         except httpx.TransportError as exc:
             reason = (
@@ -209,16 +220,16 @@ async def _bounded_json(
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
                 if len(body) > MAX_RESPONSE_BYTES:
-                    raise RouterOSError(
-                        "response_size_limit_exceeded", retryable=False
-                    )
+                    raise RouterOSError("response_size_limit_exceeded", retryable=False)
         return json.loads(body)
     finally:
         if response is not None:
             await response.aclose()
 
 
-def _retry_after_seconds(value: str | None, *, now: datetime | None = None) -> float | None:
+def _retry_after_seconds(
+    value: str | None, *, now: datetime | None = None
+) -> float | None:
     if not value:
         return None
     try:
