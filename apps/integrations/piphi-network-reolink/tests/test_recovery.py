@@ -141,11 +141,6 @@ async def test_push_worker_isolates_handler_failure_and_propagates_cancellation(
 
 
 @pytest.mark.anyio
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Pinned SDK Baichuan has no supported resolver hook; hostname pinning remains unresolved",
-)
 async def test_dns_answer_change_cannot_escape_validated_camera_target(monkeypatch) -> None:
     """Exercise SDK hostname retention with all resolution/transport calls faked."""
     import reolink_aio.api
@@ -157,7 +152,13 @@ async def test_dns_answer_change_cannot_escape_validated_camera_target(monkeypat
     destinations = []
 
     def resolver(_host, *_args, **_kwargs):
-        return [(2, 1, 6, "", (next(answers), 0))]
+        import ipaddress
+
+        try:
+            address = str(ipaddress.ip_address(_host))
+        except ValueError:
+            address = next(answers)
+        return [(2, 1, 6, "", (address, 0))]
 
     monkeypatch.setattr(
         reolink_client,

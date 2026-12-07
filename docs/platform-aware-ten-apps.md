@@ -83,12 +83,15 @@ Existing user volumes are not automatically repaired or taken over.
 
 ## Explicit remaining blockers
 
-- **Reolink secure transport remains unqualified.** The pinned SDK separately
+- **Reolink secure transport was unqualified in this batch's source snapshot.** The pinned SDK separately
   resolves Baichuan TCP/UDP hostnames, so validated DNS answers are not pinned
   across all connections. Its default HTTPS connector disables certificate
   verification. This slice fixes identity/recovery but does not fix those
   pre-existing transport gaps; the DNS regression is strict xfail, not waived
-  security evidence. Hostname support, SDK pin and TLS settings are unchanged.
+  security evidence. Hostname support, SDK pin and TLS settings were unchanged
+  by that batch. Later source corrections and their compatibility requirements
+  are documented in the current [Reolink README](../apps/integrations/piphi-network-reolink/README.md#destination-pinning-and-tls);
+  this historical batch evidence is not retroactive transport qualification.
 - **KNX non-identical same-endpoint changes still need a spare tunnel slot.**
   Only identical replay avoids reconnection. Secure/routing transports remain
   unsupported; there is no new handover/rollback or key-import contract.

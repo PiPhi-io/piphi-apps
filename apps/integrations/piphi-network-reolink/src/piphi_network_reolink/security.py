@@ -42,13 +42,22 @@ def validate_local_host(
         except OSError as exc:
             raise SecurityPolicyError("cannot_resolve_host") from exc
         addresses = tuple(sorted({record[4][0] for record in records}))
+    # Canonical IPv4-mapped literals must use the same policy and SDK wire
+    # destination as ordinary IPv4, not an IPv6 spelling of that destination.
+    normalized = []
+    for value in addresses:
+        address = ipaddress.ip_address(value)
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        normalized.append(str(address))
+    addresses = tuple(sorted(set(normalized)))
     if not addresses or any(not _is_permitted_address(address) for address in addresses):
         raise SecurityPolicyError("ssrf_target_denied")
     return addresses
 
 
 def tls_policy(use_https: bool | None) -> str:
-    """Document the effective policy; aiohttp verification remains enabled for HTTPS."""
+    """Omitted HTTPS selection is secure by default; HTTP requires explicit opt-in."""
     return "verify_required" if use_https is not False else "local_http_explicit"
 
 

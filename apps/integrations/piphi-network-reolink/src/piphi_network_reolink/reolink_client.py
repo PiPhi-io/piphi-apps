@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 from collections.abc import Awaitable, Callable
 from importlib import import_module
 from typing import Any
 
 from .security import SecurityPolicyError, tls_policy, validate_local_host
+from .transport import PinnedHttpSessions
 
 SAFE_FEATURES = {
     "battery",
@@ -28,6 +30,21 @@ SAFE_FEATURES = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+async def _logout_upstream(host: Any) -> None:
+    try:
+        await host.logout()
+    except BaseException:
+        # SDK logout does HTTP first. A TLS failure there must not strand an
+        # already-open Baichuan connection; its public logout is independently safe.
+        baichuan = getattr(host, "baichuan", None)
+        try:
+            if baichuan is not None:
+                await baichuan.logout()
+        except Exception as exc:  # noqa: BLE001 - preserve the original failure
+            logger.debug("reolink_baichuan_cleanup_failed error=%s", type(exc).__name__)
+        raise
 
 
 def _text(value: Any, fallback: str = "Unknown") -> str:
@@ -58,6 +75,8 @@ class ReolinkSetupError(RuntimeError):
 
 
 def _setup_error_code(exc: Exception) -> str:
+    if isinstance(exc, SecurityPolicyError):
+        return exc.code
     status = getattr(exc, "status", None) or getattr(exc, "status_code", None)
     response = getattr(exc, "response", None)
     status = status or getattr(response, "status", None) or getattr(response, "status_code", None)
@@ -88,8 +107,9 @@ def _setup_error_code(exc: Exception) -> str:
 class ReolinkClient:
     """Narrow adapter around reolink_aio so runtime tests never require hardware."""
 
-    def __init__(self, host: Any) -> None:
+    def __init__(self, host: Any, transport: PinnedHttpSessions | None = None) -> None:
         self._host = host
+        self._transport = transport
         self._callback_id: str | None = None
 
     @classmethod
@@ -104,32 +124,61 @@ class ReolinkClient:
         timeout: int = 20,
     ) -> ReolinkClient:
         try:
-            validate_local_host(host)
+            addresses = validate_local_host(host)
         except SecurityPolicyError as exc:
             raise ReolinkSetupError(exc.code) from exc
         tls_policy(use_https)
-        host_type = import_module("reolink_aio.api").Host
-        upstream = host_type(
-            host=host,
-            username=username,
-            password=password,
-            port=port,
-            use_https=use_https,
+        # The pinned SDK formats HTTP URLs without IPv6 brackets and its
+        # Baichuan UDP transport uses AF_INET. Do not silently re-resolve a
+        # hostname to work around those limits or claim IPv6 qualification.
+        address = next(
+            (
+                value
+                for value in addresses
+                if isinstance(ipaddress.ip_address(value), ipaddress.IPv4Address)
+            ),
+            None,
+        )
+        if address is None:
+            raise ReolinkSetupError("ipv6_transport_unsupported")
+        https = use_https is not False
+        selected_port = port if port is not None else (443 if https else 80)
+        transport = PinnedHttpSessions(
+            hostname=host,
+            address=address,
+            use_https=https,
+            port=selected_port,
             timeout=timeout,
         )
+        host_type = import_module("reolink_aio.api").Host
+        upstream = None
         try:
+            upstream = host_type(
+                host=address,
+                username=username,
+                password=password,
+                port=selected_port,
+                use_https=https,
+                timeout=timeout,
+                aiohttp_get_session_callback=transport.session,
+            )
             await upstream.get_host_data()
             await upstream.get_states()
-            client = cls(upstream)
+            client = cls(upstream, transport)
             snapshot = client.snapshot()
             if not snapshot["hardware_id"]:
                 raise ReolinkSetupError("stable_identity_unavailable")
             return client
-        except Exception as exc:
+        except BaseException as exc:
             try:
-                await upstream.logout()
+                if upstream is not None:
+                    await _logout_upstream(upstream)
             except Exception as logout_exc:  # noqa: BLE001 - setup cleanup must complete
                 logger.debug("reolink_setup_logout_failed error=%s", type(logout_exc).__name__)
+            finally:
+                await transport.close()
+            if not isinstance(exc, Exception):
+                raise
             if isinstance(exc, ReolinkSetupError):
                 raise
             raise ReolinkSetupError(_setup_error_code(exc)) from exc
@@ -139,8 +188,14 @@ class ReolinkClient:
         return self.snapshot()
 
     async def close(self) -> None:
-        await self.unsubscribe()
-        await self._host.logout()
+        try:
+            await self.unsubscribe()
+        finally:
+            try:
+                await _logout_upstream(self._host)
+            finally:
+                if self._transport is not None:
+                    await self._transport.close()
 
     async def subscribe(self, callback: Callable[[], Awaitable[None]], callback_id: str) -> bool:
         """Prefer Baichuan push and report False when this model cannot subscribe."""
@@ -233,9 +288,7 @@ class ReolinkClient:
             "hardware_id": _stable_hash(_safe(getattr(self._host, "camera_uid", None), channel)),
             "name": _text(self._host.camera_name(channel), f"Camera {channel + 1}"),
             "model": _text(self._host.camera_model(channel)),
-            "hardware": _text(
-                _safe(getattr(self._host, "camera_hardware_version", None), channel)
-            ),
+            "hardware": _text(_safe(getattr(self._host, "camera_hardware_version", None), channel)),
             "firmware": _text(self._host.camera_sw_version(channel)),
             "online": bool(self._host.camera_online(channel)),
             "sleeping": bool(_safe(getattr(self._host, "sleeping", None), channel)),
