@@ -11,6 +11,46 @@
     }
   },
   "reviewed_package_updates": {
+    "piphi-network-aqara": {
+      "baseline_manifest_sha256": "3debb379572f6ec67c2800114ba4f6942947af518c1b265efe681f5dc4188428",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review rotated credential persistence, offline-state preservation and owner-private Windows restart storage with explicit legacy-state migration. Preserve deployment options, versions and admission gates; the rebuilt unsigned executable is blocked by host App Control."
+    },
+    "piphi-network-daikin-onecta": {
+      "baseline_manifest_sha256": "6514c5131e6d522860f948e7f25147e4b9100aa87fb699909de9478bc2db1a2d",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review strict successful-write responses and preservation of actual observed telemetry after writes, with matching documentation. Preserve climate-write opt-in, deployment options, versions and signed admission; no live account or climate equipment qualification."
+    },
+    "piphi-network-huawei-solar": {
+      "baseline_manifest_sha256": "6c0f2d9bfca09416fa3d84f4bf211488da66be094bc5eef60543fbd9e967dcba",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review obsolete-poll retirement and strict Modbus unit identifiers with matching documentation. Preserve read-only TCP scope, deployment options, versions and admission gates; no physical inverter qualification."
+    },
+    "piphi-network-midea-ac-lan": {
+      "baseline_manifest_sha256": "737216c00f40f193ad9e3f6f21af37088a57c2a1a1ce6eafe01dbc603716d2ac",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review selected-host LAN-only setup, bounded vendor connection cleanup and corresponding documentation. Preserve credential requirements, write policy, deployment options, versions and admission gates; empty-state executable smoke does not qualify vendor device paths."
+    },
+    "piphi-network-mikrotik-router": {
+      "baseline_manifest_sha256": "f4f5642d4b70c081a84b9d3acbfbc60af2919b7d40813450a86580873ed408c4",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review total poll deadlines and sibling-read cancellation with matching documentation. Preserve TLS, least privilege, deployment options, versions and admission gates; no live router qualification."
+    },
+    "piphi-network-nut": {
+      "baseline_manifest_sha256": "8c58c81d7a39e12ac862869925e1056495c9b51bd8a8d504b917fe6538857bdf",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review bounded socket cleanup, explicit freshness and owner-private Windows state with legacy migration instructions. POSIX-only coverage accounting excludes only the Windows helper and retains the 90 percent threshold. Preserve read-only scope, deployment options, versions and admission gates."
+    },
+    "piphi-network-octopus-energy": {
+      "baseline_manifest_sha256": "d6e3be398619ec095277aff7d81704d14fc9cdc493f1bc95fc5f8c7eece14e91",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review configured poll cadence, obsolete-refresh retirement, private Windows cache restart and packaged timezone data. Existing locked dependency versions are retained; preserve deployment options, versions and admission gates. No provider or signed-native qualification."
+    },
+    "piphi-network-openepaperlink": {
+      "baseline_manifest_sha256": "435996703719ce4659b003cb126d827382e61dc183332d57645c4551d23722af",
+      "source_revision": "8c33aac49822a6d62592d0474d084ae50109bd11",
+      "reason": "Review owner-private Windows persistence, fresh configuration-bound restart state and bounded HTTP response cleanup with matching documentation. Preserve read-only scope, identifier privacy, deployment options, versions and admission gates; no physical access-point or signed-native qualification."
+    },
     "piphi-network-awair-element": {
       "baseline_manifest_sha256": "4f504830ae086e2fff1dd3d83d1a81b8573476f07e1273a59b8021e1d4ced576",
       "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",

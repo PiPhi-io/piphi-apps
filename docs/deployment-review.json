@@ -11,13 +11,13 @@
     "native-preferred": 4
   },
   "activations": {
-    "candidate-options": 37,
+    "candidate-options": 30,
     "hardware-selection-required": 4,
     "implementation-blocked": 4,
-    "legacy-declarations-preserved": 9,
-    "reviewed-options": 4
+    "legacy-declarations-preserved": 8,
+    "reviewed-options": 12
   },
-  "policy_sha256": "f30d53abc6122599fd0deb3a87ceff21d7f905778ef2bc21e64022cf803d2ef9",
+  "policy_sha256": "88617e24aaeaf17b6f346cd508609826d4abb4248498bac4b5e0f57b81f2ae00",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -28,6 +28,46 @@
     }
   },
   "reviewed_package_updates": {
+    "piphi-network-aqara": {
+      "baseline_manifest_sha256": "3debb379572f6ec67c2800114ba4f6942947af518c1b265efe681f5dc4188428",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review rotated credential persistence, offline-state preservation and owner-private Windows restart storage with explicit legacy-state migration. Preserve deployment options, versions and admission gates; the rebuilt unsigned executable is blocked by host App Control."
+    },
+    "piphi-network-daikin-onecta": {
+      "baseline_manifest_sha256": "6514c5131e6d522860f948e7f25147e4b9100aa87fb699909de9478bc2db1a2d",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review strict successful-write responses and preservation of actual observed telemetry after writes, with matching documentation. Preserve climate-write opt-in, deployment options, versions and signed admission; no live account or climate equipment qualification."
+    },
+    "piphi-network-huawei-solar": {
+      "baseline_manifest_sha256": "6c0f2d9bfca09416fa3d84f4bf211488da66be094bc5eef60543fbd9e967dcba",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review obsolete-poll retirement and strict Modbus unit identifiers with matching documentation. Preserve read-only TCP scope, deployment options, versions and admission gates; no physical inverter qualification."
+    },
+    "piphi-network-midea-ac-lan": {
+      "baseline_manifest_sha256": "737216c00f40f193ad9e3f6f21af37088a57c2a1a1ce6eafe01dbc603716d2ac",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review selected-host LAN-only setup, bounded vendor connection cleanup and corresponding documentation. Preserve credential requirements, write policy, deployment options, versions and admission gates; empty-state executable smoke does not qualify vendor device paths."
+    },
+    "piphi-network-mikrotik-router": {
+      "baseline_manifest_sha256": "f4f5642d4b70c081a84b9d3acbfbc60af2919b7d40813450a86580873ed408c4",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review total poll deadlines and sibling-read cancellation with matching documentation. Preserve TLS, least privilege, deployment options, versions and admission gates; no live router qualification."
+    },
+    "piphi-network-nut": {
+      "baseline_manifest_sha256": "8c58c81d7a39e12ac862869925e1056495c9b51bd8a8d504b917fe6538857bdf",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review bounded socket cleanup, explicit freshness and owner-private Windows state with legacy migration instructions. POSIX-only coverage accounting excludes only the Windows helper and retains the 90 percent threshold. Preserve read-only scope, deployment options, versions and admission gates."
+    },
+    "piphi-network-octopus-energy": {
+      "baseline_manifest_sha256": "d6e3be398619ec095277aff7d81704d14fc9cdc493f1bc95fc5f8c7eece14e91",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
+      "reason": "Review configured poll cadence, obsolete-refresh retirement, private Windows cache restart and packaged timezone data. Existing locked dependency versions are retained; preserve deployment options, versions and admission gates. No provider or signed-native qualification."
+    },
+    "piphi-network-openepaperlink": {
+      "baseline_manifest_sha256": "435996703719ce4659b003cb126d827382e61dc183332d57645c4551d23722af",
+      "source_revision": "8c33aac49822a6d62592d0474d084ae50109bd11",
+      "reason": "Review owner-private Windows persistence, fresh configuration-bound restart state and bounded HTTP response cleanup with matching documentation. Preserve read-only scope, identifier privacy, deployment options, versions and admission gates; no physical access-point or signed-native qualification."
+    },
     "piphi-network-awair-element": {
       "baseline_manifest_sha256": "4f504830ae086e2fff1dd3d83d1a81b8573476f07e1273a59b8021e1d4ced576",
       "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
@@ -133,7 +173,7 @@
     },
     "piphi-network-aqara": {
       "apps/integrations/piphi-network-aqara/Dockerfile": "65096ae1cb3b22ca0992caa6560e8dbd1c126c23bb93e64e03d6ed5b8ca1423e",
-      "apps/integrations/piphi-network-aqara/README.md": "65db143ecaca60fefc7becdb250441cc6992210173b4963c4f590013a772414d",
+      "apps/integrations/piphi-network-aqara/README.md": "641d8d6a7dac7e6a81608df232fa826adc72942c0f63893c4302eccd5d1ce196",
       "apps/integrations/piphi-network-aqara/native-build.json": "1cea95855f9f5a639487afa616c0a68c6570f7754165f44312f343fd89d4f466",
       "apps/integrations/piphi-network-aqara/piphi-app.json": "69e6250954c5170c7ad247fbd8dc6d022694988c6b7c1120f6700c6b44d38808",
       "apps/integrations/piphi-network-aqara/pyproject.toml": "1d626cf7b18bc58e5636b7fb801dd6b26d10ecbf26e7dfcbcb2322e6edbad4fc",
@@ -181,7 +221,7 @@
     },
     "piphi-network-daikin-onecta": {
       "apps/integrations/piphi-network-daikin-onecta/Dockerfile": "a1559192b5009b505f480c80c8eb286414ea75708455400d9e5dbacbefb0ce19",
-      "apps/integrations/piphi-network-daikin-onecta/README.md": "47e6da6e3f5667bcb740ab4bf979cd537f3bd030064621620bd351594d681513",
+      "apps/integrations/piphi-network-daikin-onecta/README.md": "fce69e33432a8a34b092ebae8af1eef7b7d56ed44dcad4b10d395a73713ace12",
       "apps/integrations/piphi-network-daikin-onecta/native-build.json": "d578385b2bf6e1b02ed9bb41e0727ca64c3f5382ea9e0896933547f1c898c316",
       "apps/integrations/piphi-network-daikin-onecta/piphi-app.json": "dd598d1c6577698b182e40055662ad33e2cc87313b3f283ac7bde2f127471045",
       "apps/integrations/piphi-network-daikin-onecta/pyproject.toml": "68680fe0bcb94390fdbad6eedb6d9b82592bd23b22d1c1cdb3c37c85723420de",
@@ -195,7 +235,7 @@
     },
     "piphi-network-huawei-solar": {
       "apps/integrations/piphi-network-huawei-solar/Dockerfile": "47e6f3a6ecf2f82f15fc25d938c5f93fa3217682f1ad824efa90b5abd21d7c14",
-      "apps/integrations/piphi-network-huawei-solar/README.md": "2e663f019c01f902d7d3c9e5601587059c8b84db6f54b88adcdbe1f12bd7abf5",
+      "apps/integrations/piphi-network-huawei-solar/README.md": "1e7c27589a143d466255b170fe2ea75044dcbbd2652d8fe67d3997674a8eb3ce",
       "apps/integrations/piphi-network-huawei-solar/native-build.json": "776fbdc467e7b84234cf4cd5e897f1a6b063cb5348bfac27bfdf0097a92bf141",
       "apps/integrations/piphi-network-huawei-solar/piphi-app.json": "400d3b03e7292f8dfe2f71aaac547fa493e7d9c1e57c8191d5e72077a4e98949",
       "apps/integrations/piphi-network-huawei-solar/pyproject.toml": "02daf83e443765253fa380601298dc24f5368ca1c2934baa40f5214269ec5ed2",
@@ -254,7 +294,7 @@
     },
     "piphi-network-midea-ac-lan": {
       "apps/integrations/piphi-network-midea-ac-lan/Dockerfile": "b9b6465e44cce6f099723b9b12e9e8a3fd039949c7a2e9aec9241762decaf988",
-      "apps/integrations/piphi-network-midea-ac-lan/README.md": "04bb1c24af03cc03c48ea09da24a157f03bc3390602c8097d7fd140f71b1c665",
+      "apps/integrations/piphi-network-midea-ac-lan/README.md": "56187b45492ad35774e0ec3627880d4d89e30c4e53601897af33a5a3b2ceb1cd",
       "apps/integrations/piphi-network-midea-ac-lan/native-build.json": "7e7c633bcc9c985e41fda314d1808c34d7b308c170f5237efc869cea2c50d1d4",
       "apps/integrations/piphi-network-midea-ac-lan/piphi-app.json": "b64d16cbefbacc16581ee6a1d7155da886d234d2fd90cf6fcbd500af96647888",
       "apps/integrations/piphi-network-midea-ac-lan/pyproject.toml": "81499d7f2189dc75d4bffa7d51462cc71101d96c6c63fe1ba548dcf1326d42d4",
@@ -262,7 +302,7 @@
     },
     "piphi-network-mikrotik-router": {
       "apps/integrations/piphi-network-mikrotik-router/Dockerfile": "6094f194631320080f94ad06973f1e0cb1ea0aa015d3918c4369cb25d9fcd92a",
-      "apps/integrations/piphi-network-mikrotik-router/README.md": "6d802c745315bc8c8e156f8ffa4be4ec84351af871b4b2d9153705ee55216d02",
+      "apps/integrations/piphi-network-mikrotik-router/README.md": "509d0cc9fc642aef0914420d7d1c4c9c14460a6ebb57990955c430d3f9966345",
       "apps/integrations/piphi-network-mikrotik-router/native-build.json": "a35c7c67c1268bce6c130efda2f1474bedd460d917a92ffa7b60ca35912d300b",
       "apps/integrations/piphi-network-mikrotik-router/piphi-app.json": "8412771ab958e4e902944ab8a84342c089b02777c5876b6137b2b16f17528e0a",
       "apps/integrations/piphi-network-mikrotik-router/pyproject.toml": "bc5693308a2fb955952c346bc0eaee1c4cf86b84451b3839a5a2f63c59c7a8a0",
@@ -278,9 +318,9 @@
     },
     "piphi-network-nut": {
       "apps/integrations/piphi-network-nut/Dockerfile": "8677da0b8a89e2840a2234a47159ba001894b69bb24f70e224d07f4dc61d5743",
-      "apps/integrations/piphi-network-nut/README.md": "4735cf0881b095d887ccd0839b20194e02ada4c8ec9a6ef939b067ec1f9b6fe8",
+      "apps/integrations/piphi-network-nut/README.md": "8c82d6a330ed00f6a6abb8246d6f41322b5990efbb0a12490f7bb6e4de9da79b",
       "apps/integrations/piphi-network-nut/native-build.json": "7180ecaef5e53898687e510602108380ca7cf1d19e8179b8b9108615ee10e5ac",
-      "apps/integrations/piphi-network-nut/piphi-app.json": "37a3110669e41c02cdf7a07d6f2977d76d3b8c3faade5ab55f50a7db1b102ae5",
+      "apps/integrations/piphi-network-nut/piphi-app.json": "cfc60ff0e24fed0beefdad3e304731793735622514884548665cdf8c1f7238fb",
       "apps/integrations/piphi-network-nut/pyproject.toml": "5cc0dd359eadaa2ba128dfc48c278bec0038604b32fdfc5597dcc4b5ed2a71ae",
       "apps/integrations/piphi-network-nut/src/piphi_network_nut/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
     },
@@ -289,14 +329,14 @@
       "apps/integrations/piphi-network-octopus-energy/README.md": "48c09e2c8deb6b7e940be7de1d959cf4886eea0e8f6993f9d11c4e8e26645f1b",
       "apps/integrations/piphi-network-octopus-energy/native-build.json": "4aa8848fe7e06ef2ae0310e3b189dae4fda1a84fb0bd4da86003ced6b44aa7b2",
       "apps/integrations/piphi-network-octopus-energy/piphi-app.json": "e3489b4b115fbb8ba971128bc92777b1e21e6e5e61380eb0251085dfb40fce2b",
-      "apps/integrations/piphi-network-octopus-energy/pyproject.toml": "423ef9295bd867e2414799a55d87946799644c45f1a49a60c51a6f67136eaf3e",
+      "apps/integrations/piphi-network-octopus-energy/pyproject.toml": "6a0ead20fbff265d99b256920495c05623f82812fe3291bc37ba9500e09e4747",
       "apps/integrations/piphi-network-octopus-energy/src/piphi_network_octopus_energy/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
     },
     "piphi-network-openepaperlink": {
       "apps/integrations/piphi-network-openepaperlink/Dockerfile": "091c00780e4c9fe82a4852968ebcc73391ab9f88fb531e2e80b6099fbc987448",
-      "apps/integrations/piphi-network-openepaperlink/README.md": "b99225a097009845abe28d4f7dcc610685f3388f5017cbd51034a0cc4be435bf",
+      "apps/integrations/piphi-network-openepaperlink/README.md": "d78c35ddaedbda9310526495e9e140485f9b38eb0cf5aedc36c91ea9676a09a2",
       "apps/integrations/piphi-network-openepaperlink/native-build.json": "24fdd6d6bb44a2edd449664598d1d1e605cad1ab37e5c68b2428b33ee3bcc238",
-      "apps/integrations/piphi-network-openepaperlink/piphi-app.json": "33f54d9391587f775ac7185fa5716d1b0657a3cb7e9bb7af81dacf6553c4e42c",
+      "apps/integrations/piphi-network-openepaperlink/piphi-app.json": "1ed5ab7c201c455b42a5610a421d833042739be9fc4c045144fa3c58ba2acdf2",
       "apps/integrations/piphi-network-openepaperlink/pyproject.toml": "d08b0a65888c61288455cb6a815af8f53134a479a15f222e7e4a84edc9387b5b",
       "apps/integrations/piphi-network-openepaperlink/src/piphi_network_openepaperlink/main.py": "b28559403d9d3a08313c0aa77dd843952562cd2a78152ad7255e133d2fbed7ec"
     },
@@ -1172,9 +1212,9 @@
       "version": "0.2.0",
       "manifest": "apps/integrations/piphi-network-aqara/src/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "legacy-declarations-preserved",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -1557,9 +1597,9 @@
       "version": "0.2.0",
       "manifest": "apps/integrations/piphi-network-daikin-onecta/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -1685,9 +1725,9 @@
       "version": "0.2.0",
       "manifest": "apps/integrations/piphi-network-huawei-solar/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2204,9 +2244,9 @@
       "version": "0.3.1",
       "manifest": "apps/integrations/piphi-network-midea-ac-lan/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2267,9 +2307,9 @@
       "version": "0.1.3",
       "manifest": "apps/integrations/piphi-network-mikrotik-router/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2406,9 +2446,9 @@
       "version": "0.1.2",
       "manifest": "apps/integrations/piphi-network-nut/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2469,9 +2509,9 @@
       "version": "0.2.0",
       "manifest": "apps/integrations/piphi-network-octopus-energy/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "0426244963ae145dcce9e7aa462a65032b851ee9",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"
@@ -2532,9 +2572,9 @@
       "version": "0.1.2",
       "manifest": "apps/integrations/piphi-network-openepaperlink/manifest.json",
       "schema_version": 1,
-      "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e",
+      "source_revision": "8c33aac49822a6d62592d0474d084ae50109bd11",
       "recommendation": "either",
-      "activation": "candidate-options",
+      "activation": "reviewed-options",
       "windows_backends": [
         "native",
         "docker"

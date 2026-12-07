@@ -4,6 +4,7 @@ import copy
 import json
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 from collections import Counter
@@ -59,7 +60,7 @@ class BackendPreferenceTests(unittest.TestCase):
                 for platform, options in new["platforms"].items():
                     if self.preferences["decisions"][folder][platform] in options["backends"]:
                         self.assertEqual(options["preferred_backend"], self.preferences["decisions"][folder][platform])
-        self.assertEqual(len(changed), 33)
+        self.assertEqual(len(changed), 26)
 
     def test_legacy_paths_stay_explicitly_unmigrated(self):
         legacy = []
@@ -68,8 +69,12 @@ class BackendPreferenceTests(unittest.TestCase):
                 legacy.append(folder)
                 manifest = json.loads((ROOT / record["manifest"]).read_text(encoding="utf-8"))
                 self.assertNotIn("deployment_options", manifest)
-                self.assertEqual(manifest["deployment_review"]["activation"], "legacy-declarations-preserved")
-                review_deployments.verify_preserved(manifest, record)
+                reviewed = self.reviewed_records[folder]
+                self.assertEqual(
+                    manifest["deployment_review"]["activation"],
+                    "reviewed-options" if reviewed.get("reviewed_source_revision") else "legacy-declarations-preserved",
+                )
+                review_deployments.verify_preserved(manifest, reviewed)
         self.assertEqual(len(legacy), 9)
         # Desired native Zigbee2MQTT packaging is NOT its old proxy path.
         self.assertEqual(self.preferences["decisions"]["piphi-network-zigbee2mqtt"]["windows"], "native")
@@ -297,6 +302,24 @@ class BackendPreferenceTests(unittest.TestCase):
                 "reason": pinned["preference_reason"],
                 "platform_plans": pinned["platform_plans"],
             })
+            # Keep the original citation ledger historical. Changed dependency
+            # declarations must match both exact reviewed and research commits.
+            declarations = expected["packages"][folder]["dependency_declarations"]
+            historical = research["packages"][folder]["dependency_declarations"]
+            self.assertEqual(declarations.keys(), historical.keys())
+            for path, current in declarations.items():
+                if current == historical[path]:
+                    continue
+                def pinned_dependencies(source_revision):
+                    text = review_deployments.git("show", f"{source_revision}:{path}").decode("utf-8")
+                    if path.endswith("pyproject.toml"):
+                        return tomllib.loads(text).get("project", {}).get("dependencies", [])
+                    if path.endswith("package.json"):
+                        return json.loads(text).get("dependencies", {})
+                    return text
+                self.assertEqual(current, pinned_dependencies(revision), path)
+                self.assertEqual(historical[path], pinned_dependencies(research["source_revision"]), path)
+                declarations[path] = historical[path]
         self.assertEqual(policy, self.preferences)
         self.assertEqual(expected, research)
         self.assertEqual(research["packages"].keys(), self.baseline["packages"].keys())
