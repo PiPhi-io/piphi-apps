@@ -17,7 +17,7 @@
     "legacy-declarations-preserved": 7,
     "reviewed-options": 20
   },
-  "policy_sha256": "37a50cee1976d3c1f988c354ae0b441ac41b0a61cba097ed8906d0765dbf3001",
+  "policy_sha256": "b0e31e3c299e889c8642e8668bb8732c9a987880f53e03edbfde183e8cd10dad",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -105,8 +105,8 @@
     },
     "piphi-network-reolink": {
       "baseline_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
-      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
-      "reason": "Source-only review of stale inventory persistence on refresh identity mismatch and explicit push configuration validation. DNS pinning and insecure SDK TLS remain unresolved; this is not TLS, media or camera certification. Preserve all runtime declarations, deployment options, versions and admission gates. No Docker Desktop or native qualification."
+      "source_revision": "eac024ad723ab9548db3a9afc60554511f03ad3d",
+      "reason": "Source-level implementation review and fixture evidence for validated IPv4 destination pinning across SDK HTTP/Baichuan, app-owned verified TLS with original hostname, secure default and explicit local HTTP opt-in, redirect/fallback rejection and cleanup. Preserve the SDK pin and all existing locked dependency versions; declare the existing aiohttp/yarl dependencies directly. IPv6-only targets fail closed at the pinned SDK boundary. No live camera, media, Docker Desktop or native qualification; preserve all runtime declarations, deployment options, versions and admission gates."
     },
     "piphi-network-sonoff-lan": {
       "baseline_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",
@@ -407,10 +407,10 @@
     },
     "piphi-network-reolink": {
       "apps/integrations/piphi-network-reolink/Dockerfile": "146cd36b14e815f0197259ec870556fb7d4fcad0f6a12978fb3846c29760c81e",
-      "apps/integrations/piphi-network-reolink/README.md": "2b076660b5f2474de6d368bc2b0eafa077c0138955831ef7c10db6dfce2a546e",
+      "apps/integrations/piphi-network-reolink/README.md": "234b4cb8663ecabeb06a71c36fdcb5a16ec6ac8a7e2747115983b1fb7f485644",
       "apps/integrations/piphi-network-reolink/native-build.json": "362e23037c9c16e3543a6e7cdfcd8b6d8780f042ff9f70b67fe1ff655c6304df",
       "apps/integrations/piphi-network-reolink/piphi-app.json": "69e7e41730b6c37e02a110f2eda1cafffb30d195a462f2b41d6d88bac66bc9e0",
-      "apps/integrations/piphi-network-reolink/pyproject.toml": "d9d5d6158a4836c56a98e738f5b34dbf0d64782a239f6a12faf61aa67d8ea0b4",
+      "apps/integrations/piphi-network-reolink/pyproject.toml": "eda5c812b6e7204a6ad3a11215977ad809ea00c5517070354e73ab3efd0ac1e5",
       "apps/integrations/piphi-network-reolink/src/piphi_network_reolink/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
     },
     "piphi-network-sense": {
@@ -2875,7 +2875,7 @@
       "version": "0.3.1",
       "manifest": "apps/integrations/piphi-network-reolink/manifest.json",
       "schema_version": 1,
-      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
+      "source_revision": "eac024ad723ab9548db3a9afc60554511f03ad3d",
       "recommendation": "either",
       "activation": "reviewed-options",
       "windows_backends": [
