@@ -291,7 +291,9 @@ async def _client_for(config_id: str) -> ReolinkClient:
     return client
 
 
-def _channel_states(channels: list[dict[str, Any]], *, connected: bool | None = None) -> dict[str, Any]:
+def _channel_states(
+    channels: list[dict[str, Any]], *, connected: bool | None = None
+) -> dict[str, Any]:
     return {
         str(channel.get("hardware_id") or channel["channel"]): {
             "connected": bool(channel.get("online")) if connected is None else connected,
@@ -380,6 +382,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         try:
             snapshot = await (await _client_for(config_id)).refresh()
             _validate_snapshot_identity(snapshot)
+            if snapshot.get("hardware_id") != entry.get("hardware_id"):
+                raise ReolinkSetupError("device_identity_mismatch")
         except Exception as exc:  # noqa: BLE001 - upstream exposes a broad error surface
             await _discard_client(config_id)
             logger.warning(
@@ -409,10 +413,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
                     {"category": entry["last_error_category"]},
                 )
             snapshot = {**state, "channels": list(entry.get("channels", []))}
+            _persist_inventory()
         else:
-            if snapshot.get("hardware_id") != entry.get("hardware_id"):
-                await _discard_client(config_id)
-                raise HTTPException(status_code=409, detail={"error": "device_identity_mismatch"})
             was_offline = entry.get("availability") != "online"
             _publish_state(entry, snapshot)
             if was_offline:

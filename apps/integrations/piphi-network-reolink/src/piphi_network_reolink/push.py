@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,5 +51,7 @@ class BoundedPushQueue:
             signal = await self.queue.get()
             try:
                 await handler(signal)
+            except Exception as exc:  # noqa: BLE001 - isolate signals, not cancellation
+                logger.warning("reolink_push_handler_failed error=%s", type(exc).__name__)
             finally:
                 self.queue.task_done()
