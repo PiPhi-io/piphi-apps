@@ -20,6 +20,17 @@ state, safe controls, replay reconciliation, and Core delivery.
 - No arbitrary driver calls, raw serial/NVM access, full DSKs, network keys, or
   unrestricted value writes.
 
+Successful configuration persists the controller identity. Every snapshot and
+command revalidates that binding. An identity mismatch quarantines the dependency:
+state is retained as disconnected, replay is not published, and commands are
+rejected until explicit successful reconfiguration. To adopt a replacement
+controller, reconfigure without the old expected identity (or with the new one).
+
+Saved configurations restore as degraded with background retries when the sidecar
+is unavailable; no new configuration request is needed for recovery. Malformed
+saved configuration still fails startup closed, and first-time configuration
+still requires a ready, identity-validated sidecar.
+
 The sidecar supplies bounded secure commissioning, exclusion, failed-node
 reconciliation, and NVM lifecycle APIs. Physical security-class negotiation, RF
 behavior, controllers, devices, firmware, and restore interoperability remain unverified.

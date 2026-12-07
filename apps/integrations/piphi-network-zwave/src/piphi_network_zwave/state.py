@@ -135,10 +135,9 @@ async def apply_config(config: DeviceConfig) -> None:
         await supervisor.sync_snapshot(reason="config_applied")
         if not supervisor.connected:
             raise ValueError("controller_dependency_not_ready")
-        controller = registry.state_snapshots.get(config_id, {}).get("controller", {})
-        actual_identity = str(controller.get("controllerIdentityHash") or "") if isinstance(controller, dict) else ""
-        if config.expected_controller_identity_hash and actual_identity != config.expected_controller_identity_hash:
-            raise ValueError("controller_identity_mismatch")
+        entry["config"]["expected_controller_identity_hash"] = (
+            supervisor.controller_identity_hash
+        )
         await _persist_config_replacement(config_id, entry["config"])
     except (SidecarError, TypeError, ValueError, OSError) as exc:
         node_models[config_id] = previous_models
@@ -176,11 +175,24 @@ async def restore_persisted_configs() -> None:
         raw = json.loads(CONFIG_STORE_PATH.read_text())
     except FileNotFoundError:
         return
-    if not isinstance(raw, list):
+    if not isinstance(raw, list) or any(not isinstance(item, dict) for item in raw):
         raise RuntimeError("persisted Z-Wave configuration is malformed")
-    for item in raw:
-        if isinstance(item, dict):
-            await apply_config(DeviceConfig.model_validate(item))
+    # Validate the complete store before activating anything. Dependency outages
+    # are recoverable; corrupt local configuration must still fail startup closed.
+    configs = [DeviceConfig.model_validate(item) for item in raw]
+    entries = [(config, make_entry(config)) for config in configs]
+    ids = [str(entry["config_id"]) for _, entry in entries]
+    if len(ids) != len(set(ids)):
+        raise RuntimeError("persisted Z-Wave configuration has duplicate identities")
+    for config, entry in entries:
+        config_id = str(entry["config_id"])
+        supervisor = SidecarSupervisor(
+            entry=entry, config=config, client=client_factory()
+        )
+        registry.set(config_id, entry)
+        supervisors[config_id] = supervisor
+        supervisor.record_failure(SidecarError("controller_dependency_not_ready"))
+        supervisor.start()
 
 
 async def _persist_config_replacement(config_id: str, config: dict[str, Any]) -> None:
@@ -240,6 +252,8 @@ class SidecarSupervisor:
         self.stream_id = ""
         self.dropped = 0
         self.connected = False
+        self.controller_identity_hash = config.expected_controller_identity_hash
+        self.dependency_invalid = False
         self.last_error: str | None = None
         self._task: asyncio.Task[None] | None = None
         self._stop = asyncio.Event()
@@ -264,7 +278,11 @@ class SidecarSupervisor:
     ) -> dict[str, Any]:
         replay_cursor = self.cursor
         replay_stream_id = self.stream_id
+        if self.dependency_invalid:
+            raise SidecarError("controller_identity_mismatch")
         snapshot = await self.client.snapshot()
+        if self.dependency_invalid:
+            raise SidecarError("controller_identity_mismatch")
         sidecar_config_id = str(snapshot.get("config_id") or "")
         if not sidecar_config_id:
             raise SidecarError("sidecar snapshot omitted config_id")
@@ -273,12 +291,19 @@ class SidecarSupervisor:
         controller = snapshot.get("controller")
         if not isinstance(controller, dict):
             raise SidecarError("sidecar snapshot omitted controller metadata")
+        actual_identity = str(controller.get("controllerIdentityHash") or "")
+        if self.controller_identity_hash and actual_identity != self.controller_identity_hash:
+            self.dependency_invalid = True
+            error = SidecarError("controller_identity_mismatch")
+            self.record_failure(error)
+            raise error
         models = normalize_snapshot(
             snapshot,
             config_id=self.config_id,
             controller_alias=self.config.alias,
         )
         dropped = int(snapshot.get("dropped_event_count") or 0)
+        self.controller_identity_hash = actual_identity
 
         self.sidecar_config_id = sidecar_config_id
         self.stream_id = snapshot_stream_id
@@ -309,11 +334,13 @@ class SidecarSupervisor:
         was_connected = self.connected
         self.connected = False
         self.last_error = type(exc).__name__
+        previous = registry.state_snapshots.get(self.config_id, {}).get("state", {})
         registry.update_state(
             self.config_id,
             {
+                **previous,
                 "connected": False,
-                "sidecar_status": "unavailable",
+                "sidecar_status": "invalid" if self.dependency_invalid else "unavailable",
                 "last_error_code": self.last_error,
                 "event_cursor": self.cursor,
             },
@@ -332,6 +359,8 @@ class SidecarSupervisor:
         backoff = 1.0
         while not self._stop.is_set():
             try:
+                if not self.sidecar_config_id:
+                    await self.sync_snapshot(reason="startup_recovered")
                 replay = await self.client.events(after=self.cursor)
                 replay_stream = str(replay.get("stream_id") or "")
                 replay_dropped = int(replay.get("dropped") or 0)
@@ -344,12 +373,15 @@ class SidecarSupervisor:
                 else:
                     events = [event for event in replay.get("events", []) if isinstance(event, dict)]
                     if events:
+                        # Validate the controller before publishing replay from it.
+                        await self.sync_snapshot(reason="poll", advance_cursor=False)
+                        if replay_stream != self.stream_id:
+                            continue
                         self.cursor = int(replay.get("next_cursor") or self.cursor)
                         self.stream_id = replay_stream or self.stream_id
                         self.dropped = replay_dropped
                         for event in events:
                             self._publish_event(event)
-                        await self.sync_snapshot(reason="poll", advance_cursor=False)
                 if not self.connected:
                     await self.sync_snapshot(reason="sidecar_recovered")
                 backoff = 1.0
@@ -428,8 +460,15 @@ async def execute_command(
     args: dict[str, Any],
 ) -> dict[str, Any]:
     supervisor = supervisors.get(config_id)
+    if supervisor is not None and supervisor.dependency_invalid:
+        raise SidecarError("controller_identity_mismatch")
     if supervisor is None or not supervisor.sidecar_config_id:
         raise ValueError("sidecar_not_configured")
+    # Do not route an old entity's node ID to a replacement controller, including
+    # when a command arrives before the replay loop observes the replacement.
+    await supervisor.sync_snapshot(reason="poll", advance_cursor=False)
+    if not supervisor.connected and command != "reconnect_driver":
+        raise SidecarError("controller_dependency_not_ready")
     if command == "reconnect_driver":
         result = await supervisor.client.command(
             config_id=supervisor.sidecar_config_id, command=command

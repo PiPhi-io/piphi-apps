@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import httpx
 import pytest
 from uuid import uuid4
@@ -9,6 +10,8 @@ from piphi_network_zwave import state as runtime_state
 from piphi_network_zwave.main import app
 from piphi_network_zwave.sidecar_client import SidecarError
 from piphi_network_zwave.state import runtime
+from piphi_network_zwave.schemas import DeviceConfig
+from piphi_network_zwave.lifecycle import lifespan
 
 from conftest import FakeSidecarClient
 
@@ -255,3 +258,202 @@ async def test_replay_gap_forces_snapshot_resynchronization_without_skipping_pag
             assert supervisor.cursor == 2
         finally:
             await client.post("/deconfigure/gap-network")
+
+
+@pytest.mark.anyio
+async def test_controller_identity_change_after_recovery_rejects_snapshot_and_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ChangedController(FakeSidecarClient):
+        identity = "b" * 64
+
+        async def snapshot(self):
+            snapshot = await super().snapshot()
+            snapshot["controller"]["controllerIdentityHash"] = self.identity
+            return snapshot
+
+    monkeypatch.setattr(runtime_state, "client_factory", ChangedController)
+    config = DeviceConfig(id="identity-network")
+    try:
+        await runtime_state.apply_config(config)
+        supervisor = runtime_state.supervisors["identity-network"]
+        await supervisor.stop()
+        original_models = list(runtime_state.node_models["identity-network"])
+        saved = json.loads(runtime_state.CONFIG_STORE_PATH.read_text())
+        persisted = next(
+            item for item in saved if item["id"] == "identity-network"
+        )
+        assert persisted["expected_controller_identity_hash"] == "b" * 64
+        ChangedController.identity = "e" * 64
+        supervisor.record_failure(SidecarError("offline"))
+        with pytest.raises(SidecarError, match="controller_identity_mismatch"):
+            await supervisor.sync_snapshot(reason="sidecar_recovered")
+        assert runtime_state.node_models["identity-network"] == original_models
+        assert not supervisor.connected
+        saved_state = runtime_state.registry.state_snapshots["identity-network"]["state"]
+        assert saved_state["sidecar_status"] == "invalid"
+        assert saved_state["controller"]["controllerIdentityHash"] == "b" * 64
+        for command in ("set_switch", "reconnect_driver"):
+            with pytest.raises(SidecarError, match="controller_identity_mismatch"):
+                await runtime_state.execute_command(
+                    config_id="identity-network",
+                    device_id=NODE_2,
+                    command=command,
+                    args={"value": True},
+                )
+        assert not ChangedController.commands
+        # Even the original controller cannot clear quarantine without reconfigure.
+        ChangedController.identity = "b" * 64
+        with pytest.raises(SidecarError, match="controller_identity_mismatch"):
+            await supervisor.sync_snapshot(reason="sidecar_recovered")
+        ChangedController.identity = "e" * 64
+        with pytest.raises(ValueError, match="controller_configuration_unavailable"):
+            await runtime_state.apply_config(
+                config.model_copy(update={"expected_controller_identity_hash": "b" * 64})
+            )
+        assert runtime_state.supervisors["identity-network"] is supervisor
+        assert supervisor.dependency_invalid
+        await runtime_state.apply_config(config)
+        assert runtime_state.supervisors["identity-network"].connected
+    finally:
+        await runtime_state.remove_config("identity-network")
+
+
+@pytest.mark.anyio
+async def test_persisted_config_startup_survives_sidecar_outage_and_recovers_without_reconfigure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    class OfflineSidecar(FakeSidecarClient):
+        offline = True
+        attempted = asyncio.Event()
+
+        async def snapshot(self):
+            if self.offline:
+                self.attempted.set()
+                raise SidecarError("offline")
+            return await super().snapshot()
+
+        async def events(self, **kwargs):
+            if self.offline:
+                raise SidecarError("offline")
+            return await super().events(**kwargs)
+
+    store = tmp_path / "configs.json"
+    config = DeviceConfig(
+        id="persisted-network",
+        expected_controller_identity_hash="b" * 64,
+        event_poll_interval_seconds=0.25,
+    )
+    store.write_text(json.dumps([config.model_dump()]))
+    monkeypatch.setattr(runtime_state, "CONFIG_STORE_PATH", store)
+    monkeypatch.setattr(runtime_state, "client_factory", OfflineSidecar)
+    async with lifespan(app):
+        supervisor = runtime_state.supervisors["persisted-network"]
+        assert runtime_state.registry.get("persisted-network") is not None
+        assert not supervisor.connected
+        assert supervisor._task is not None
+        async with asyncio.timeout(2):
+            await OfflineSidecar.attempted.wait()
+        assert not supervisor.connected
+        OfflineSidecar.offline = False
+        async with asyncio.timeout(4):
+            while not supervisor.connected:
+                await asyncio.sleep(0.01)
+        assert runtime_state.entities_for_config("persisted-network")
+    assert not runtime_state.supervisors
+    await runtime_state.remove_config("persisted-network")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "{",
+        "{}",
+        '[{"id":"valid"}, null]',
+        '[{"id":"valid"}, {"id":"bad","network_id":"unmanaged"}]',
+        '[{"id":"duplicate"}, {"id":"duplicate"}]',
+    ],
+)
+async def test_corrupt_persisted_config_fails_closed_before_activation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    stored: str,
+) -> None:
+    store = tmp_path / "configs.json"
+    store.write_text(stored)
+    monkeypatch.setattr(runtime_state, "CONFIG_STORE_PATH", store)
+    before_ids = runtime_state.registry.ids()
+    with pytest.raises((RuntimeError, ValueError)):
+        await runtime_state.restore_persisted_configs()
+    assert runtime_state.registry.ids() == before_ids
+    assert not runtime_state.supervisors
+
+
+@pytest.mark.anyio
+async def test_command_revalidates_controller_identity_before_sidecar_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ChangedController(FakeSidecarClient):
+        changed = False
+
+        async def snapshot(self):
+            snapshot = await super().snapshot()
+            if self.changed:
+                snapshot["controller"]["controllerIdentityHash"] = "e" * 64
+            return snapshot
+
+    monkeypatch.setattr(runtime_state, "client_factory", ChangedController)
+    try:
+        await runtime_state.apply_config(DeviceConfig(id="command-network"))
+        await runtime_state.supervisors["command-network"].stop()
+        ChangedController.changed = True
+        with pytest.raises(SidecarError, match="controller_identity_mismatch"):
+            await runtime_state.execute_command(
+                config_id="command-network",
+                device_id=NODE_2,
+                command="set_switch",
+                args={"value": True},
+            )
+        assert not ChangedController.commands
+    finally:
+        await runtime_state.remove_config("command-network")
+
+
+@pytest.mark.anyio
+async def test_replay_from_replacement_controller_is_not_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ReplayFromReplacement(FakeSidecarClient):
+        changed = False
+
+        async def snapshot(self):
+            snapshot = await super().snapshot()
+            if self.changed:
+                snapshot["controller"]["controllerIdentityHash"] = "e" * 64
+            return snapshot
+
+        async def events(self, **kwargs):
+            replay = await super().events(**kwargs)
+            replay["events"] = [
+                {"sequence": 5, "event_type": "replacement_controller_event"}
+            ]
+            replay["next_cursor"] = 5
+            return replay
+
+    monkeypatch.setattr(runtime_state, "client_factory", ReplayFromReplacement)
+    try:
+        await runtime_state.apply_config(DeviceConfig(id="replay-network"))
+        supervisor = runtime_state.supervisors["replay-network"]
+        ReplayFromReplacement.changed = True
+        async with asyncio.timeout(2):
+            while not supervisor.dependency_invalid:
+                await asyncio.sleep(0.01)
+        assert not any(
+            event["event_type"] == "replacement_controller_event"
+            for event in runtime_state.registry.recent_events
+        )
+        assert supervisor.cursor == 4
+    finally:
+        await runtime_state.remove_config("replay-network")
