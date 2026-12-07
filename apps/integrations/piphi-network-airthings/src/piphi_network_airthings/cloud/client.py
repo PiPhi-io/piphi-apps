@@ -187,9 +187,13 @@ class AirthingsCloudClient:
         self._validated_accounts: set[tuple[str, str]] = set()
 
     async def aclose(self) -> None:
-        if self._http_client is not None and self._owns_http_client:
-            await self._http_client.aclose()
-        self._http_client = None
+        try:
+            if self._http_client is not None and self._owns_http_client:
+                await self._http_client.aclose()
+        finally:
+            self._http_client = None
+            self._token_cache.clear()
+            self._validated_accounts.clear()
 
     async def _client(self) -> httpx.AsyncClient:
         if self._http_client is None:
@@ -295,6 +299,8 @@ class AirthingsCloudClient:
             )
             return cached.access_token
 
+        # Account consent must be checked again for each newly issued token.
+        self._clear_cached_auth(credentials)
         basic_token = base64.b64encode(
             f"{credentials.client_id}:{credentials.client_secret}".encode("utf-8")
         ).decode("ascii")
@@ -330,15 +336,19 @@ class AirthingsCloudClient:
             )
         access_token = str(payload.get("access_token") or "")
         try:
-            expires_in = int(payload.get("expires_in") or 3600)
+            expires_in = int(payload.get("expires_in", 3600))
         except (TypeError, ValueError) as exc:
             raise AirthingsCloudContractError(
                 "Airthings token response contained an invalid expiry."
             ) from exc
+        if expires_in <= 0:
+            raise AirthingsCloudContractError(
+                "Airthings token response contained an invalid expiry."
+            )
         if not access_token:
             raise AirthingsCloudContractError("Airthings token response did not include an access_token.")
         expires_at = datetime.now(tz=UTC) + timedelta(
-            seconds=max(expires_in - TOKEN_EXPIRY_SAFETY_SECONDS, 60)
+            seconds=expires_in - min(TOKEN_EXPIRY_SAFETY_SECONDS, expires_in * 0.1)
         )
         self._token_cache[credentials.cache_key()] = _TokenRecord(
             access_token=access_token,
