@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import uvicorn
+
 from piphi_network_met_no.main import app, main
 
 ROOT = Path(__file__).parents[1]
