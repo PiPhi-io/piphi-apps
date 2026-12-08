@@ -58,8 +58,8 @@
     },
     "piphi-network-met-no": {
       "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
-      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
-      "reason": "Review provider-deadline replay, owner-private Windows persistence, documentation and POSIX-only coverage accounting with the unchanged 85 percent threshold. Preserve deployment choices and admission gates; the unsigned executable was built but host App Control blocked its smoke."
+      "source_revision": "e2c728cd121a41ae4583473025e27bb6d0ac3a9e",
+      "reason": "Review selected Docker PORT handling through the module entrypoint and health check, preserving disabled access logs, plus deterministic network-disabled restart qualification on a non-default port. Retain provider-deadline replay, private Windows persistence and the unchanged 85 percent coverage threshold. Preserve deployment choices, versions and admission gates; no live provider, managed Core onboarding or signed-native qualification."
     },
     "piphi-network-waste-collection": {
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
