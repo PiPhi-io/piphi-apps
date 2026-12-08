@@ -58,8 +58,8 @@
     },
     "piphi-network-met-no": {
       "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
-      "source_revision": "e2c728cd121a41ae4583473025e27bb6d0ac3a9e",
-      "reason": "Review selected Docker PORT handling through the module entrypoint and health check, preserving disabled access logs, plus deterministic network-disabled restart qualification on a non-default port. Retain provider-deadline replay, private Windows persistence and the unchanged 85 percent coverage threshold. Preserve deployment choices, versions and admission gates; no live provider, managed Core onboarding or signed-native qualification."
+      "source_revision": "7e1cb1e4a4a11ec4f1884ec088ea02ff25effaac",
+      "reason": "Review selected Docker PORT handling and network-disabled restart qualification plus Core-compatible location entity metadata, read-only forecast sensor kinds and partial cached offline support. Preserve forecast payloads, configuration/device identities, provider behavior, private state, dependencies, deployment choices, versions and admission gates. Three import regressions failed first; real Core normalization/validation and focused independent technical re-review pass. No live provider, managed onboarding or signed-native qualification."
     },
     "piphi-network-waste-collection": {
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
