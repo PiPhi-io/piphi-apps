@@ -12,6 +12,8 @@ PiPhi cloud-polling integration for configured latitude, longitude, ground eleva
 - `ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since`, and `304` reuse are supported.
 - Failed identical requests retain the three-hour floor, add bounded exponential backoff with positive jitter, and honor later quota/expiry deadlines; concurrent refreshes and background deliveries are bounded.
 - Valid last-good data survives provider failures and restarts as explicitly stale data.
+- Marketplace offline support is **partial**: cached last-good data remains
+  readable, but fresh forecasts still require MET Norway connectivity.
 - A corrupt cached body followed by `304` is recovered with one unconditional request; another `304` fails closed as `cold_304`.
 
 No live-provider qualification is claimed. Tests use deterministic, network-disabled fixtures. The compatibility matrices in `tests/fixtures/` cover schema drift, unknown fields, partial series, DST transitions, non-hour timezone offsets, cache revalidation, quota/error transitions, and recovery.
@@ -28,6 +30,10 @@ Provider status handling preserves last-good state as stale:
 ## Scope
 
 Implemented: configured location identity, current conditions, up to 49 source hourly intervals, daily aggregation over the complete returned horizon, source timestamps, attribution, stale/recovery diagnostics, and cache-aware refresh.
+
+The manifest declares the same location entity template as the runtime.
+Hourly and daily forecast arrays are read-only `sensor` capabilities; their
+`forecast[]` payloads and runtime entity/configuration identities are unchanged.
 
 Excluded from v1: alerts, radar/maps/nowcast, geocoding, historical data, arbitrary endpoint overrides, and fabricated values. See `capability-catalog.json`.
 

@@ -122,8 +122,8 @@
     "dew_point_c": {"kind": "sensor", "unit": "°C"},
     "uv_index": {"kind": "sensor", "unit": "1"},
     "condition": {"kind": "sensor", "unit": "code"},
-    "hourly_forecast": {"kind": "state", "unit": "forecast[]"},
-    "daily_forecast": {"kind": "state", "unit": "forecast[]"},
+    "hourly_forecast": {"kind": "sensor", "unit": "forecast[]"},
+    "daily_forecast": {"kind": "sensor", "unit": "forecast[]"},
     "refresh": {"kind": "action"}
   },
   "commands": {
@@ -132,7 +132,22 @@
       "timeout_ms": 30000
     }
   },
-  "entities": [],
+  "entities": [
+    {
+      "id": "met-no-location",
+      "name": "MET Norway forecast",
+      "device_id": "met-no-location",
+      "entity_type": "sensor",
+      "capabilities": [
+        "connected", "data_stale", "temperature_c", "pressure_hpa",
+        "humidity_percent", "wind_speed_m_s", "wind_direction_deg",
+        "wind_gust_m_s", "cloud_cover_percent", "dew_point_c", "uv_index",
+        "condition", "hourly_forecast", "daily_forecast", "refresh"
+      ],
+      "available_commands": [{"id": "refresh", "label": "Refresh", "kind": "action"}],
+      "dashboard": {"allowed_widgets": ["tile", "stat", "button"], "default_widget": "tile"}
+    }
+  ],
   "marketplace": {
     "metadata_version": 2,
     "brand_domain": "met.no",
@@ -145,7 +160,7 @@
     "languages": ["en"],
     "discovery_methods": ["direct"],
     "connectivity": "cloud",
-    "offline_support": "stale_last_good",
+    "offline_support": "partial",
     "publisher": {"name": "PiPhi Integrations Team", "website_url": "https://github.com/PiPhi-io", "support_url": "https://github.com/PiPhi-io/piphi-apps/issues", "security_contact": "support@piphi.io"},
     "access": [{"id": "external_cloud", "label": "MET Norway cloud access", "reason": "Reads Locationforecast data for the explicitly configured coordinates.", "required": true}],
     "compatibility": [{"brand": "MET Norway", "model": "Locationforecast 2.0 complete", "regions": ["WW"]}],
