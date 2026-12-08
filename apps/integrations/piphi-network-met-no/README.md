@@ -65,11 +65,15 @@ POSIX state paths and `0600` file checks remain unchanged.
 
 The manifest requires a read-only, all-capabilities-dropped container and persistent `/var/lib/piphi/met-no` state:
 
+The normal container command and health check use Core's `PORT` environment
+variable (default `8090`). When selecting another port outside host networking,
+map that same container port. Access logging remains disabled.
+
 ```bash
 docker build -t piphi-network-met-no:0.1.2 .
 pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.2 --version 0.1.2 --revision "$(git rev-parse HEAD)"
 ```
 
-Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume, verifies restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak.
+Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume on non-default `PORT=18091`, verifies the image health check and restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak. Networking remains disabled during restart and soak as well; this does not qualify a live provider or managed Core onboarding.
 
 Scaffold and upstream reference provenance is recorded in `docs/provenance.md`.
