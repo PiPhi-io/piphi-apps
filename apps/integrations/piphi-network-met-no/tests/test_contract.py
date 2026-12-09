@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from piphi_network_met_no.contract import CAPABILITIES, COMMANDS
+from piphi_network_met_no.contract import CAPABILITIES, COMMANDS, FALLBACK_ENTITY
 from piphi_network_met_no.main import app
 from piphi_network_met_no.provider import USER_AGENT
 from piphi_network_met_no.settings import INTEGRATION_VERSION
@@ -43,3 +43,22 @@ def test_provider_identification_and_attribution_contract() -> None:
     assert "Data from MET Norway" in readme
     assert "CC BY 4.0" in readme
     assert "No live-provider qualification is claimed" in readme
+
+
+def test_manifest_declares_the_existing_runtime_entity() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    assert manifest["entities"] == [FALLBACK_ENTITY]
+    assert set(FALLBACK_ENTITY["capabilities"]) == set(CAPABILITIES)
+    assert len(FALLBACK_ENTITY["capabilities"]) == len(CAPABILITIES)
+
+
+def test_forecast_arrays_use_core_read_only_capability_kind() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    for capability in ("hourly_forecast", "daily_forecast"):
+        assert manifest["capabilities"][capability] == CAPABILITIES[capability]
+        assert CAPABILITIES[capability] == {"kind": "sensor", "unit": "forecast[]"}
+
+
+def test_cached_forecast_is_partial_offline_support() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    assert manifest["marketplace"]["offline_support"] == "partial"

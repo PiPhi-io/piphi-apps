@@ -12,6 +12,8 @@ PiPhi cloud-polling integration for configured latitude, longitude, ground eleva
 - `ETag`/`If-None-Match`, `Last-Modified`/`If-Modified-Since`, and `304` reuse are supported.
 - Failed identical requests retain the three-hour floor, add bounded exponential backoff with positive jitter, and honor later quota/expiry deadlines; concurrent refreshes and background deliveries are bounded.
 - Valid last-good data survives provider failures and restarts as explicitly stale data.
+- Marketplace offline support is **partial**: cached last-good data remains
+  readable, but fresh forecasts still require MET Norway connectivity.
 - A corrupt cached body followed by `304` is recovered with one unconditional request; another `304` fails closed as `cold_304`.
 
 No live-provider qualification is claimed. Tests use deterministic, network-disabled fixtures. The compatibility matrices in `tests/fixtures/` cover schema drift, unknown fields, partial series, DST transitions, non-hour timezone offsets, cache revalidation, quota/error transitions, and recovery.
@@ -28,6 +30,10 @@ Provider status handling preserves last-good state as stale:
 ## Scope
 
 Implemented: configured location identity, current conditions, up to 49 source hourly intervals, daily aggregation over the complete returned horizon, source timestamps, attribution, stale/recovery diagnostics, and cache-aware refresh.
+
+The manifest declares the same location entity template as the runtime.
+Hourly and daily forecast arrays are read-only `sensor` capabilities; their
+`forecast[]` payloads and runtime entity/configuration identities are unchanged.
 
 Excluded from v1: alerts, radar/maps/nowcast, geocoding, historical data, arbitrary endpoint overrides, and fabricated values. See `capability-catalog.json`.
 
@@ -65,11 +71,15 @@ POSIX state paths and `0600` file checks remain unchanged.
 
 The manifest requires a read-only, all-capabilities-dropped container and persistent `/var/lib/piphi/met-no` state:
 
+The normal container command and health check use Core's `PORT` environment
+variable (default `8090`). When selecting another port outside host networking,
+map that same container port. Access logging remains disabled.
+
 ```bash
 docker build -t piphi-network-met-no:0.1.2 .
 pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.2 --version 0.1.2 --revision "$(git rev-parse HEAD)"
 ```
 
-Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume, verifies restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak.
+Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume on non-default `PORT=18091`, verifies the image health check and restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak. Networking remains disabled during restart and soak as well; this does not qualify a live provider or managed Core onboarding.
 
 Scaffold and upstream reference provenance is recorded in `docs/provenance.md`.

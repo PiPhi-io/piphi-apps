@@ -58,8 +58,8 @@
     },
     "piphi-network-met-no": {
       "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
-      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
-      "reason": "Review provider-deadline replay, owner-private Windows persistence, documentation and POSIX-only coverage accounting with the unchanged 85 percent threshold. Preserve deployment choices and admission gates; the unsigned executable was built but host App Control blocked its smoke."
+      "source_revision": "7e1cb1e4a4a11ec4f1884ec088ea02ff25effaac",
+      "reason": "Review selected Docker PORT handling and network-disabled restart qualification plus Core-compatible location entity metadata, read-only forecast sensor kinds and partial cached offline support. Preserve forecast payloads, configuration/device identities, provider behavior, private state, dependencies, deployment choices, versions and admission gates. Three import regressions failed first; real Core normalization/validation and focused independent technical re-review pass. No live provider, managed onboarding or signed-native qualification."
     },
     "piphi-network-waste-collection": {
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
