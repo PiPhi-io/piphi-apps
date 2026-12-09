@@ -5,7 +5,7 @@
   "deployment_review": {"schema_version": 1, "source_revision": "7e1cb1e4a4a11ec4f1884ec088ea02ff25effaac", "recommendation": "native-preferred", "activation": "reviewed-options", "windows_backends": ["native", "docker"], "requirements": ["provider-user-agent", "provider-cache-policy", "location-privacy"], "notes": "Small public forecast client needs identifying User-Agent, provider cache/rate semantics and location privacy, not device hardware.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "PiPhi's forecast worker is an HTTP client with IANA timezone resources. MET's terms were readable through the research fetcher, but the Python snapshot collector failed certificate verification; no TLS bypass was used. Evidence: https://www.python-httpx.org/; https://docs.python.org/3/library/zoneinfo.html. Inference/limits: docs/backend-research.json#piphi-network-met-no; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Identifying User-Agent, response-header caching, coordinate privacy and human acceptance of provider terms remain required.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Identifying User-Agent, response-header caching, coordinate privacy and human acceptance of provider terms remain required.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Identifying User-Agent, response-header caching, coordinate privacy and human acceptance of provider terms remain required.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["location-privacy", "provider-cache-policy", "provider-user-agent", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "location-privacy", "provider-cache-policy", "provider-user-agent", "windows-runtime-qualification"]}}}}},
   "name": "MET Norway Locationforecast",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Current conditions and hourly/daily forecasts for one configured location from MET Norway Locationforecast.",
   "metadata": {
     "generator": "piphi-network-create",
@@ -16,7 +16,7 @@
   },
   "maintainer": {"name": "PiPhi Integrations Team", "website": "https://github.com/PiPhi-io"},
   "license": "Apache-2.0",
-  "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.2",
+  "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.3",
   "runtime_requirements": ["internet_access", "persistent_app_data"],
   "platforms": [
     "linux"
@@ -25,7 +25,7 @@
     "linux": {
       "type": "container",
       "container": {
-        "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.2",
+        "image": "ghcr.io/piphi-io/piphi-network-met-no:0.1.3",
         "read_only": true,
         "privileged": false,
         "cap_drop": ["ALL"],
