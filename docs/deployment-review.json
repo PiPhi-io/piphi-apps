@@ -17,7 +17,7 @@
     "legacy-declarations-preserved": 7,
     "reviewed-options": 20
   },
-  "policy_sha256": "718039eb90ca4d7c0d02ad0d2c6c22117279d1f44333bebc12b2a13e456ab201",
+  "policy_sha256": "ceea651f744588e71d43e7d06d383717ba598ec873a659e1e6e5766663b47655",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -75,8 +75,8 @@
     },
     "piphi-network-met-no": {
       "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
-      "source_revision": "7e1cb1e4a4a11ec4f1884ec088ea02ff25effaac",
-      "reason": "Review selected Docker PORT handling and network-disabled restart qualification plus Core-compatible location entity metadata, read-only forecast sensor kinds and partial cached offline support. Preserve forecast payloads, configuration/device identities, provider behavior, private state, dependencies, deployment choices, versions and admission gates. Three import regressions failed first; real Core normalization/validation and focused independent technical re-review pass. No live provider, managed onboarding or signed-native qualification."
+      "source_revision": "aa33bbaeddd45eaaf84f1319314f9e95cec09c1c",
+      "reason": "Review version-only 0.1.3 preparation on the merged selected-port and Core-compatible metadata fixes: align project, runtime, identifying User-Agent, image references, Docker default and unqualified native profile versions. Preserve forecast payloads, identities, provider policy, private state, dependency lock, deployment choices and admission gates. Historical 0.1.2 readiness evidence is not reassigned. Version regression failed first; no publication, new artifact, managed onboarding or signed-native qualification."
     },
     "piphi-network-waste-collection": {
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
@@ -325,11 +325,11 @@
       "apps/integrations/piphi-network-matter/src/main.ts": "dd28bfb970a3045fe4d4ae5807b41099598d4725f078c02b77771b9cef74c4e8"
     },
     "piphi-network-met-no": {
-      "apps/integrations/piphi-network-met-no/Dockerfile": "9028ac2530e0d7e7d9b192902a058f70a30bd56a910bd52847d02fcfde040d9e",
-      "apps/integrations/piphi-network-met-no/README.md": "88bcc7953e323e9bdebfea0e81bef82cb05ec53933b525284acf12806da7d903",
-      "apps/integrations/piphi-network-met-no/native-build.json": "09243c195309273a38ba2db35a06523b6923715854189bb0b111b056be7b21c8",
-      "apps/integrations/piphi-network-met-no/piphi-app.json": "dc2b00b53faeda6f74a49e8b84d495750010d18dd39146059c0c90841fd3d004",
-      "apps/integrations/piphi-network-met-no/pyproject.toml": "c88e0dfd0b286ed327461514bbe2b4168ba0ce1204be0e363bbca13d378b6ef7",
+      "apps/integrations/piphi-network-met-no/Dockerfile": "519878d17cd97f719e555bac9ce7aaef7611e21c35327b8ba66f4e4e889f5bb3",
+      "apps/integrations/piphi-network-met-no/README.md": "b79297ac8b2633a2e99b535a53f401e1b8e359692701e488de9f839555200c6e",
+      "apps/integrations/piphi-network-met-no/native-build.json": "85a66d915d006f09cf0f3c93d2b2a90e7590094ff0048c33bbd51d77fbca7507",
+      "apps/integrations/piphi-network-met-no/piphi-app.json": "cd163435dce9c3d73446a620e51ccb2874699b2c17ded7348c37dba33e0cd9b4",
+      "apps/integrations/piphi-network-met-no/pyproject.toml": "83a76655286c0896fbb706030f635cbcc02c690c97ca6d24f8f925ce4471165f",
       "apps/integrations/piphi-network-met-no/src/piphi_network_met_no/main.py": "24e637cf3d9a2c6e6f3f74085e4554a320b53677996b3175b160e5ffbba812b9"
     },
     "piphi-network-midea-ac-lan": {
@@ -2217,10 +2217,10 @@
       "folder": "piphi-network-met-no",
       "id": "piphi-network-met-no",
       "kind": "integration",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "manifest": "apps/integrations/piphi-network-met-no/manifest.json",
       "schema_version": 1,
-      "source_revision": "7e1cb1e4a4a11ec4f1884ec088ea02ff25effaac",
+      "source_revision": "aa33bbaeddd45eaaf84f1319314f9e95cec09c1c",
       "recommendation": "native-preferred",
       "activation": "reviewed-options",
       "windows_backends": [

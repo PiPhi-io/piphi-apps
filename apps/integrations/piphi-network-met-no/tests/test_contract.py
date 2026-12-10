@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 from piphi_network_met_no.contract import CAPABILITIES, COMMANDS, FALLBACK_ENTITY
@@ -62,3 +63,17 @@ def test_forecast_arrays_use_core_read_only_capability_kind() -> None:
 def test_cached_forecast_is_partial_offline_support() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     assert manifest["marketplace"]["offline_support"] == "partial"
+
+
+def test_patch_release_metadata_is_synchronized() -> None:
+    version = "0.1.3"
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    metadata = json.loads((ROOT / "piphi-app.json").read_text())
+    native = json.loads((ROOT / "native-build.json").read_text())
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert manifest["version"] == INTEGRATION_VERSION == version
+    assert project["project"]["version"] == metadata["packages"][0]["version"] == version
+    assert native["package_version"] == version
+    image = f"ghcr.io/piphi-io/piphi-network-met-no:{version}"
+    assert manifest["image"] == manifest["runtime"]["linux"]["container"]["image"] == image
+    assert f"ARG RELEASE_VERSION={version}" in (ROOT / "Dockerfile").read_text()
