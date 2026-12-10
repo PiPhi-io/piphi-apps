@@ -6,6 +6,8 @@ import ipaddress
 import logging
 from collections.abc import Awaitable, Callable
 from importlib import import_module
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as distribution_version
 from typing import Any
 
 from .security import SecurityPolicyError, tls_policy, validate_local_host
@@ -30,21 +32,49 @@ SAFE_FEATURES = {
 }
 
 logger = logging.getLogger(__name__)
+SUPPORTED_SDK_VERSION = "0.23.1"
+
+
+def _require_supported_sdk() -> None:
+    try:
+        supported = distribution_version("reolink-aio") == SUPPORTED_SDK_VERSION
+    except PackageNotFoundError:
+        supported = False
+    if not supported:
+        raise ReolinkSetupError("sdk_version_unsupported")
+
+
+async def _close_baichuan_connection(baichuan: Any) -> None:
+    if baichuan is None:
+        return
+    _require_supported_sdk()
+    # Public logout may skip a currently unauthenticated connection even when
+    # login_sucess remembers an earlier login. The pinned close is idempotent.
+    # This hook only tears down an existing connection; it never creates one.
+    connection = getattr(baichuan, "_connection", None)
+    if connection is not None:
+        try:
+            await connection.close()
+        except Exception as exc:  # noqa: BLE001 - never expose connection details
+            logger.debug("reolink_prelogin_cleanup_failed error=%s", type(exc).__name__)
+            raise ReolinkSetupError("connection_cleanup_failed") from None
 
 
 async def _logout_upstream(host: Any) -> None:
+    baichuan = getattr(host, "baichuan", None)
     try:
         await host.logout()
     except BaseException:
         # SDK logout does HTTP first. A TLS failure there must not strand an
         # already-open Baichuan connection; its public logout is independently safe.
-        baichuan = getattr(host, "baichuan", None)
         try:
             if baichuan is not None:
                 await baichuan.logout()
         except Exception as exc:  # noqa: BLE001 - preserve the original failure
             logger.debug("reolink_baichuan_cleanup_failed error=%s", type(exc).__name__)
         raise
+    finally:
+        await _close_baichuan_connection(baichuan)
 
 
 def _text(value: Any, fallback: str = "Unknown") -> str:
@@ -123,6 +153,7 @@ class ReolinkClient:
         use_https: bool | None = None,
         timeout: int = 20,
     ) -> ReolinkClient:
+        _require_supported_sdk()
         try:
             addresses = validate_local_host(host)
         except SecurityPolicyError as exc:
@@ -209,14 +240,20 @@ class ReolinkClient:
 
         try:
             baichuan.register_callback(callback_id, pushed)
+            # Own registration before the SDK can suspend with a live subscription.
+            self._callback_id = callback_id
             await baichuan.subscribe_events()
-        except Exception:  # noqa: BLE001 - unsupported firmware falls back to polling
+        except BaseException as exc:
             try:
-                baichuan.unregister_callback(callback_id)
-            except Exception:  # noqa: BLE001 - best-effort rollback
-                logger.debug("reolink_push_callback_rollback_failed error=cleanup")
+                await self.unsubscribe()
+            except Exception:
+                if not isinstance(exc, Exception):
+                    raise exc from None
+                raise
+            if not isinstance(exc, Exception):
+                raise
+            # Unsupported firmware falls back to polling, never swallow cancellation.
             return False
-        self._callback_id = callback_id
         return True
 
     async def unsubscribe(self) -> None:
@@ -231,6 +268,8 @@ class ReolinkClient:
             await baichuan.unsubscribe_events()
         except Exception:  # noqa: BLE001 - cleanup is bounded and best effort
             logger.debug("reolink_push_unsubscribe_failed error=cleanup")
+        finally:
+            await _close_baichuan_connection(baichuan)
 
     def snapshot(self) -> dict[str, Any]:
         channels = [self._channel_snapshot(channel) for channel in self._host.channels]

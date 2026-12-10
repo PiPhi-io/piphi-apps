@@ -66,6 +66,18 @@ changes; an SDK request cannot disable verification. Certificate failures do
 not enter the SDK's device-port-opening or plaintext fallback path. No SDK/global
 SSL context, resolver, event loop or host trust store is modified.
 
+The pinned SDK's public logout can skip a currently unauthenticated Baichuan
+connection even when an earlier login succeeded. After public logout/unsubscribe,
+one version-guarded, teardown-only adapter closes that existing connection; it never replaces a
+connection, changes its destination or initiates login. A different SDK version
+is rejected before setup and must be reviewed before upgrading the dependency.
+Failed/cancelled TCP and UDP setup and cancelled push subscription have offline
+cleanup regressions. Cancellation remains cancellation even if cleanup fails;
+connection details and credentials are not included in cleanup logs.
+Teardown does not trust historical login success: a logout followed by a
+cancelled re-login still closes the replacement connection, and repeated closure
+is idempotent.
+
 **Compatibility change:** omitted `use_https` now means verified HTTPS on port
 443, not automatic protocol/port discovery. A configured port remains explicit.
 An HTTP-only device must set `use_https=false` (default port 80); that is an

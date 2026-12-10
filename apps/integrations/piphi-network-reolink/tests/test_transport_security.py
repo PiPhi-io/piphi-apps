@@ -177,10 +177,187 @@ async def test_failed_or_cancelled_setup_closes_owned_sessions(sdk_without_netwo
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("protocol", ["tcp", "udp"])
+async def test_failed_prelogin_setup_closes_sdk_connection_without_login_commands(
+    monkeypatch, cancelled, protocol
+):
+    from reolink_aio.api import Host
+    from reolink_aio.baichuan.tcp_protocol import BaichuanTcpConnection
+    from reolink_aio.baichuan.udp_protocol import BaichuanUdpConnection
+
+    observed = []
+    closed = []
+    sent = []
+    connection = (
+        BaichuanTcpConnection("192.168.1.20", 9000)
+        if protocol == "tcp" else BaichuanUdpConnection("192.168.1.20")
+    )
+    close_future = asyncio.get_running_loop().create_future()
+    close_future.set_result(None)
+    connection._transport = SimpleNamespace(close=lambda: closed.append(True))
+    connection._protocol = SimpleNamespace(
+        close_future=close_future, client_id=None, host_id=None, drop_coroutine=None
+    )
+
+    async def no_send(*_args, **_kwargs):
+        sent.append(True)
+        raise AssertionError("Pre-login teardown must not send a device command")
+
+    async def failed_setup(upstream):
+        observed.append(upstream)
+        assert not upstream.baichuan.login_sucess
+        upstream.baichuan._connection = connection
+        monkeypatch.setattr(upstream.baichuan, "send", no_send)
+        if cancelled:
+            raise asyncio.CancelledError
+        raise RuntimeError("fixture login failure")
+
+    monkeypatch.setattr(reolink_client, "validate_local_host", lambda _host: ("192.168.1.20",))
+    monkeypatch.setattr(Host, "get_host_data", failed_setup)
+    monkeypatch.setattr(Host, "send", no_send)
+    try:
+        with pytest.raises(asyncio.CancelledError if cancelled else ReolinkSetupError):
+            await ReolinkClient.connect(host="camera.lan", username="fixture", password="fixture")
+        assert closed == [True]
+        assert connection._transport is None
+        assert connection._protocol is None
+        assert sent == []
+        assert observed[0]._aiohttp_session.closed
+    finally:
+        for upstream in observed:
+            await upstream._aiohttp_session.close()
+
+
+@pytest.mark.anyio
+async def test_unsupported_sdk_is_rejected_before_dns_or_private_teardown(monkeypatch):
+    resolved = []
+    monkeypatch.setattr(reolink_client, "distribution_version", lambda _name: "0.23.2")
+    monkeypatch.setattr(reolink_client, "validate_local_host", lambda _host: resolved.append(True))
+    with pytest.raises(ReolinkSetupError, match="sdk_version_unsupported"):
+        await ReolinkClient.connect(host="camera.lan", username="fixture", password="fixture")
+    assert resolved == []
+
+    class UnsupportedBaichuan:
+        login_sucess = False
+
+        @property
+        def _connection(self):
+            raise AssertionError("Unsupported SDK internals must not be accessed")
+
+    with pytest.raises(ReolinkSetupError, match="sdk_version_unsupported"):
+        await reolink_client._close_baichuan_connection(UnsupportedBaichuan())
+
+
+@pytest.mark.anyio
+async def test_cancelled_prelogin_cleanup_failure_preserves_cancellation(
+    sdk_without_network, monkeypatch, caplog
+):
+    client = await ReolinkClient.connect(host="camera.lan", username="fixture", password="fixture")
+    upstream = sdk_without_network[0]
+
+    async def failed_close():
+        raise RuntimeError("fixture-sensitive-connection-detail")
+
+    async def cancelled_send(**_kwargs):
+        raise asyncio.CancelledError
+
+    async def callback():
+        pass
+
+    upstream.baichuan._connection = SimpleNamespace(close=failed_close)
+    monkeypatch.setattr(upstream.baichuan, "send", cancelled_send)
+    try:
+        with (
+            caplog.at_level("DEBUG", logger=reolink_client.__name__),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await client.subscribe(callback, "cancelled-cleanup-fixture")
+        assert "fixture-sensitive-connection-detail" not in caplog.text
+        assert not upstream.baichuan._ext_callback
+        assert not upstream.baichuan._subscribed
+    finally:
+        upstream.baichuan._connection = None
+        await client.close()
+
+
+@pytest.mark.anyio
+async def test_logout_then_cancelled_relogin_closes_replacement_connection(monkeypatch):
+    from reolink_aio.api import Host
+    from reolink_aio.baichuan.tcp_protocol import BaichuanTcpConnection
+
+    from piphi_network_reolink.transport import PinnedHttpSessions
+
+    closed = []
+    commands = []
+
+    def wire(identity):
+        connection = BaichuanTcpConnection("192.168.1.20", 9000)
+        close_future = asyncio.get_running_loop().create_future()
+        close_future.set_result(None)
+        connection._transport = SimpleNamespace(close=lambda: closed.append(identity))
+        connection._protocol = SimpleNamespace(receive_futures={}, close_future=close_future)
+        return connection
+
+    transport = PinnedHttpSessions(
+        hostname="camera.lan", address="192.168.1.20", use_https=True, port=443, timeout=1
+    )
+    upstream = Host(
+        "192.168.1.20", "fixture", "fixture", port=443, use_https=True,
+        aiohttp_get_session_callback=transport.session,
+    )
+    client = ReolinkClient(upstream, transport)
+    baichuan = upstream.baichuan
+    previous = wire("previous")
+    replacement = wire("replacement")
+
+    async def first_nonce():
+        baichuan._connection = previous
+        return "fixture-nonce"
+
+    async def no_network_send(*_args, **kwargs):
+        commands.append(kwargs.get("cmd_id"))
+        return "<body/>"
+
+    async def cancelled_nonce():
+        baichuan._connection = replacement
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(baichuan, "_get_nonce", first_nonce)
+    monkeypatch.setattr(baichuan, "send", no_network_send)
+    try:
+        await baichuan.login()
+        assert baichuan.login_sucess and baichuan._logged_in
+        await baichuan.logout()
+        assert not baichuan._logged_in and baichuan.login_sucess
+        assert closed == ["previous"]
+        commands_before_relogin = list(commands)
+        monkeypatch.setattr(baichuan, "_get_nonce", cancelled_nonce)
+        with pytest.raises(asyncio.CancelledError):
+            await baichuan.login()
+        assert not baichuan._logged_in and baichuan.login_sucess
+
+        await client.close()
+        await client.close()
+        assert closed == ["previous", "replacement"]
+        assert replacement._transport is None and replacement._protocol is None
+        assert commands == commands_before_relogin
+        assert not baichuan._ext_callback
+        assert not baichuan._subscribed
+        assert baichuan._keepalive_task is None
+        assert transport._sessions and all(session.closed for session in transport._sessions)
+    finally:
+        await previous.close()
+        await replacement.close()
+        await transport.close()
+
+
+@pytest.mark.anyio
 async def test_callback_recreates_strict_session_and_close_survives_logout_failure(
     sdk_without_network, monkeypatch
 ):
     from reolink_aio.api import Host
+    from reolink_aio.baichuan.tcp_protocol import BaichuanTcpConnection
 
     client = await ReolinkClient.connect(host="camera.lan", username="fixture", password="fixture")
     upstream = sdk_without_network[0]
@@ -194,14 +371,17 @@ async def test_callback_recreates_strict_session_and_close_survives_logout_failu
     assert request.server_hostname == "camera.lan"
     closed = []
 
-    async def close_connection():
-        closed.append(True)
-
     async def send_logout(**_kwargs):
         pass
 
     upstream.baichuan._logged_in = True
-    upstream.baichuan._connection = SimpleNamespace(receive_futures={}, close=close_connection)
+    upstream.baichuan._login_sucess = True
+    connection = BaichuanTcpConnection("192.168.1.20", 9000)
+    close_future = asyncio.get_running_loop().create_future()
+    close_future.set_result(None)
+    connection._transport = SimpleNamespace(close=lambda: closed.append(True))
+    connection._protocol = SimpleNamespace(receive_futures={}, close_future=close_future)
+    upstream.baichuan._connection = connection
     monkeypatch.setattr(upstream.baichuan, "send", send_logout)
 
     async def failed_logout(_upstream):
@@ -223,6 +403,18 @@ async def test_tls_request_cannot_override_verification_or_hostname(sdk_without_
         assert request.ssl.verify_mode == ssl.CERT_REQUIRED
         assert request.ssl.check_hostname
         assert request.server_hostname == "camera.lan"
+    finally:
+        await close_fixture(client, upstream)
+
+
+@pytest.mark.anyio
+async def test_explicit_proxy_is_denied(sdk_without_network):
+    client = await ReolinkClient.connect(host="camera.lan", username="fixture", password="fixture")
+    upstream = sdk_without_network[0]
+    try:
+        with pytest.raises(SecurityPolicyError, match="transport_target_denied"):
+            request_for(upstream, proxy=URL("http://192.168.1.30:8080"))
+        assert upstream._aiohttp_session.trust_env is False
     finally:
         await close_fixture(client, upstream)
 
@@ -393,3 +585,81 @@ async def test_http_redirect_is_rejected_before_any_second_destination(
             )
         assert len(requests) == 1
         assert sessions and sessions[0].closed
+
+
+@pytest.mark.anyio
+async def test_sdk_redirect_cannot_invoke_port_opening_fallback(
+    sdk_without_network, tmp_path, monkeypatch
+):
+    from reolink_aio.api import Host
+    from reolink_aio.baichuan.baichuan import Baichuan
+
+    context = make_tls_contexts(tmp_path, monkeypatch, trusted=True)
+    monkeypatch.setattr(reolink_client, "validate_local_host", lambda _host: ("127.0.0.1",))
+    fallbacks = []
+    sessions = []
+
+    async def host_data(upstream):
+        sessions.append(upstream._aiohttp_session)
+        # Real SDK send/login passes allow_redirects=False.
+        await upstream.send([{"cmd": "GetDevInfo", "action": 0, "param": {}}])
+
+    async def denied_ports(_baichuan):
+        fallbacks.append(True)
+        raise AssertionError("redirects must not enter SDK port-opening fallback")
+
+    monkeypatch.setattr(Host, "get_host_data", host_data)
+    monkeypatch.setattr(Baichuan, "get_ports", denied_ports)
+    async with tls_server(context, redirect=True) as (port, requests, _names):
+        with pytest.raises(ReolinkSetupError, match="transport_redirect_denied"):
+            await ReolinkClient.connect(
+                host="camera.lan", username="fixture", password="fixture", port=port
+            )
+        assert len(requests) == 1
+        assert fallbacks == []
+        assert sessions and sessions[0].closed
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("logged_in", [False, True])
+async def test_cancelled_sdk_subscription_unregisters_and_closes_connection(
+    sdk_without_network, monkeypatch, logged_in
+):
+    from reolink_aio.baichuan.tcp_protocol import BaichuanTcpConnection
+
+    client = await ReolinkClient.connect(host="camera.lan", username="fixture", password="fixture")
+    upstream = sdk_without_network[0]
+    baichuan = upstream.baichuan
+    closed = []
+
+    async def send(*, cmd_id, **_kwargs):
+        if cmd_id == 31:
+            raise asyncio.CancelledError
+
+    async def callback():
+        pass
+
+    baichuan._logged_in = logged_in
+    baichuan._login_sucess = logged_in
+    connection = BaichuanTcpConnection("192.168.1.20", 9000)
+    close_future = asyncio.get_running_loop().create_future()
+    close_future.set_result(None)
+    connection._transport = SimpleNamespace(close=lambda: closed.append(True))
+    connection._protocol = SimpleNamespace(receive_futures={}, close_future=close_future)
+    baichuan._connection = connection
+    monkeypatch.setattr(baichuan, "send", send)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await client.subscribe(callback, "cancelled-fixture")
+        assert closed == [True]
+        await client.close()
+        assert not baichuan._ext_callback
+        assert not baichuan._subscribed
+        assert not baichuan._logged_in
+        assert closed == [True]
+        assert upstream._aiohttp_session.closed
+    finally:
+        # Make a failing regression leave no SDK subscription behind.
+        baichuan.unregister_callback("cancelled-fixture")
+        await baichuan.unsubscribe_events()
+        await upstream._aiohttp_session.close()

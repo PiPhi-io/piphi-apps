@@ -65,6 +65,13 @@ class PinnedHttpSessions:
         async def reject_redirect(*_args: Any) -> None:
             raise SecurityPolicyError("transport_redirect_denied")
 
+        async def reject_redirect_response(_session: Any, _context: Any, params: Any) -> None:
+            # The SDK disables redirect following, so on_request_redirect alone
+            # never sees its 3xx responses. Fail before SDK login fallback.
+            if params.response.status in {301, 302, 303, 307, 308}:
+                params.response.release()
+                raise SecurityPolicyError("transport_redirect_denied")
+
         async def reject_tls_fallback(_session: Any, _context: Any, params: Any) -> None:
             if isinstance(
                 params.exception,
@@ -79,6 +86,7 @@ class PinnedHttpSessions:
                 raise SecurityPolicyError("tls_verification_failed") from params.exception
 
         trace.on_request_redirect.append(reject_redirect)
+        trace.on_request_end.append(reject_redirect_response)
         trace.on_request_exception.append(reject_tls_fallback)
         session = aiohttp.ClientSession(
             timeout=self.timeout,
