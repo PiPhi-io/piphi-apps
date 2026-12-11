@@ -5,7 +5,7 @@ COPY pyproject.toml pdm.lock ./
 RUN pdm export --prod --output /requirements.txt
 
 FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
-ARG RELEASE_VERSION=0.1.2
+ARG RELEASE_VERSION=0.1.3
 ARG SOURCE_REVISION=unknown
 ARG SOURCE_REPOSITORY=https://github.com/PiPhi-io/piphi-apps
 ARG MANIFEST_SHA256=unknown
@@ -32,5 +32,5 @@ RUN python -m pip install --no-cache-dir --no-deps . \
 USER piphi
 VOLUME ["/var/lib/piphi/met-no"]
 EXPOSE 8090
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["python", "-c", "import json,urllib.request;json.load(urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=3))"]
-CMD ["uvicorn", "piphi_network_met_no.main:app", "--host", "0.0.0.0", "--port", "8090", "--no-access-log"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["python", "-c", "import json,urllib.request;from piphi_network_met_no.settings import runtime_port;json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health',timeout=3))"]
+CMD ["python", "-m", "piphi_network_met_no.main"]

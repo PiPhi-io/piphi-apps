@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 
 ENDPOINT = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
-USER_AGENT = "piphi-network-met-no/0.1.2 https://github.com/PiPhi-io/piphi-apps"
+USER_AGENT = "piphi-network-met-no/0.1.3 https://github.com/PiPhi-io/piphi-apps"
 MIN_POLL_SECONDS = 10_800
 MAX_RETRY_SECONDS = 3_600
 

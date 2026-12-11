@@ -31,8 +31,8 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     "dew_point_c": {"kind": "sensor", "unit": "°C"},
     "uv_index": {"kind": "sensor", "unit": "1"},
     "condition": {"kind": "sensor", "unit": "code"},
-    "hourly_forecast": {"kind": "state", "unit": "forecast[]"},
-    "daily_forecast": {"kind": "state", "unit": "forecast[]"},
+    "hourly_forecast": {"kind": "sensor", "unit": "forecast[]"},
+    "daily_forecast": {"kind": "sensor", "unit": "forecast[]"},
     "refresh": {"kind": "action"}
 }
 
@@ -84,10 +84,7 @@ FALLBACK_ENTITY: dict[str, Any] = {
     "name": "MET Norway forecast",
     "device_id": "met-no-location",
     "entity_type": "sensor",
-    "capabilities": [
-        "connected",
-        *CAPABILITIES.keys()
-    ],
+    "capabilities": list(CAPABILITIES),
     "available_commands": [
         {
             "id": "refresh",

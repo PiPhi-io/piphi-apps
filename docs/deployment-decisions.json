@@ -58,8 +58,8 @@
     },
     "piphi-network-met-no": {
       "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
-      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
-      "reason": "Review provider-deadline replay, owner-private Windows persistence, documentation and POSIX-only coverage accounting with the unchanged 85 percent threshold. Preserve deployment choices and admission gates; the unsigned executable was built but host App Control blocked its smoke."
+      "source_revision": "aa33bbaeddd45eaaf84f1319314f9e95cec09c1c",
+      "reason": "Review version-only 0.1.3 preparation on the merged selected-port and Core-compatible metadata fixes: align project, runtime, identifying User-Agent, image references, Docker default and unqualified native profile versions. Preserve forecast payloads, identities, provider policy, private state, dependency lock, deployment choices and admission gates. Historical 0.1.2 readiness evidence is not reassigned. Version regression failed first; no publication, new artifact, managed onboarding or signed-native qualification."
     },
     "piphi-network-waste-collection": {
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
@@ -88,8 +88,8 @@
     },
     "piphi-network-reolink": {
       "baseline_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
-      "source_revision": "eac024ad723ab9548db3a9afc60554511f03ad3d",
-      "reason": "Source-level implementation review and fixture evidence for validated IPv4 destination pinning across SDK HTTP/Baichuan, app-owned verified TLS with original hostname, secure default and explicit local HTTP opt-in, redirect/fallback rejection and cleanup. Preserve the SDK pin and all existing locked dependency versions; declare the existing aiohttp/yarl dependencies directly. IPv6-only targets fail closed at the pinned SDK boundary. No live camera, media, Docker Desktop or native qualification; preserve all runtime declarations, deployment options, versions and admission gates."
+      "source_revision": "0e95e9331a862fee51d58ae172fc8bb4807a3a85",
+      "reason": "Source-level implementation review and fixture evidence for validated IPv4 destination pinning across SDK HTTP/Baichuan, app-owned verified TLS with original hostname, secure default and explicit local HTTP opt-in, redirect/fallback rejection and cleanup. Follow-up self-review and 78 passing tests cover redirect responses with following disabled, cancelled subscriptions and idempotent teardown after logout followed by cancelled re-login; historical login success is not current authentication state. Preserve the SDK pin and all existing locked dependency versions; declare the existing aiohttp/yarl dependencies directly. IPv6-only targets fail closed at the pinned SDK boundary. No live camera, media, Docker Desktop or native qualification; preserve all runtime declarations, deployment options, versions and admission gates."
     },
     "piphi-network-sonoff-lan": {
       "baseline_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",

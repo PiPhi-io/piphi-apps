@@ -9,7 +9,7 @@ app = create_app()
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=runtime_port())
+    uvicorn.run(app, host="0.0.0.0", port=runtime_port(), access_log=False)
 
 
 if __name__ == "__main__":

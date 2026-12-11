@@ -44,7 +44,9 @@ def qualify(image: str, version: str, revision: str, soak_seconds: int) -> None:
         assert evidence["network_mode"] == "none"
         assert evidence["failure"] == {"connected": False, "data_stale": True, "reason": "server_error", "status": 503}
         assert evidence["recovery"] == {"connected": True, "data_stale": False}
-        command("docker", "run", "--detach", "--name", name, "--read-only", "--cap-drop=ALL", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "--mount", f"type=volume,src={volume},dst=/var/lib/piphi/met-no", "-e", "PIPHI_INTEGRATION_INTERNAL_TOKEN=qualification", image)
+        # Exercise the image's normal CMD and healthcheck on a non-default port.
+        # Restored fixture data must never trigger a live-provider request.
+        command("docker", "run", "--detach", "--network=none", "--name", name, "--read-only", "--cap-drop=ALL", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "--mount", f"type=volume,src={volume},dst=/var/lib/piphi/met-no", "-e", "PORT=18091", "-e", "PIPHI_INTEGRATION_INTERNAL_TOKEN=qualification", image)
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             status = command("docker", "inspect", "--format", "{{.State.Health.Status}}", name).stdout.strip()
@@ -60,12 +62,12 @@ def qualify(image: str, version: str, revision: str, soak_seconds: int) -> None:
         assert command("docker", "inspect", "--format", "{{.HostConfig.ReadonlyRootfs}} {{json .HostConfig.CapDrop}}", name).stdout.strip() == "true [\"ALL\"]"
         unauthorized = command(
             "docker", "exec", name, "python", "-c",
-            "import urllib.error,urllib.request;\ntry: urllib.request.urlopen('http://127.0.0.1:8090/state')\nexcept urllib.error.HTTPError as e: print(e.code)",
+            "import urllib.error,urllib.request;\ntry: urllib.request.urlopen('http://127.0.0.1:18091/state')\nexcept urllib.error.HTTPError as e: print(e.code)",
         ).stdout.strip()
         assert unauthorized == "401"
         authenticated = json.loads(command(
             "docker", "exec", name, "python", "-c",
-            "import json,urllib.request;r=urllib.request.Request('http://127.0.0.1:8090/state',headers={'X-PiPhi-Integration-Token':'qualification'});print(json.dumps(json.load(urllib.request.urlopen(r))))",
+            "import json,urllib.request;r=urllib.request.Request('http://127.0.0.1:18091/state',headers={'X-PiPhi-Integration-Token':'qualification'});print(json.dumps(json.load(urllib.request.urlopen(r))))",
         ).stdout)
         restored = authenticated["entries"]["qualification-home"]["latest_state"]
         assert restored["connected"] is False and restored["data_stale"] is True

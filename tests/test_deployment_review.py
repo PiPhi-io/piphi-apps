@@ -58,7 +58,7 @@ class DeploymentReviewTests(unittest.TestCase):
         updates = self.policy["reviewed_package_updates"]
         self.assertEqual(len(updates), 20)
         revisions = {folder: revision for folder in folders}
-        revisions["piphi-network-reolink"] = "eac024ad723ab9548db3a9afc60554511f03ad3d"
+        revisions["piphi-network-reolink"] = "0e95e9331a862fee51d58ae172fc8bb4807a3a85"
         self.assertEqual(
             {folder: updates[folder]["source_revision"] for folder in folders}, revisions,
         )

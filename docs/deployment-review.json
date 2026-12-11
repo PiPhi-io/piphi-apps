@@ -17,7 +17,7 @@
     "legacy-declarations-preserved": 7,
     "reviewed-options": 20
   },
-  "policy_sha256": "b0e31e3c299e889c8642e8668bb8732c9a987880f53e03edbfde183e8cd10dad",
+  "policy_sha256": "2b018d29ac61e8f3f6546153d5f3e83fc35b3cb6e19151426504c8890dedba5d",
   "baseline_sha256": "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04",
   "reviewed_source_updates": {
     "apps/services/piphi-mqtt-broker/Dockerfile": {
@@ -75,8 +75,8 @@
     },
     "piphi-network-met-no": {
       "baseline_manifest_sha256": "d6029afda922b2ac73ab4d0721194b8f8b64c2f14137935b8b9befa776647af6",
-      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
-      "reason": "Review provider-deadline replay, owner-private Windows persistence, documentation and POSIX-only coverage accounting with the unchanged 85 percent threshold. Preserve deployment choices and admission gates; the unsigned executable was built but host App Control blocked its smoke."
+      "source_revision": "aa33bbaeddd45eaaf84f1319314f9e95cec09c1c",
+      "reason": "Review version-only 0.1.3 preparation on the merged selected-port and Core-compatible metadata fixes: align project, runtime, identifying User-Agent, image references, Docker default and unqualified native profile versions. Preserve forecast payloads, identities, provider policy, private state, dependency lock, deployment choices and admission gates. Historical 0.1.2 readiness evidence is not reassigned. Version regression failed first; no publication, new artifact, managed onboarding or signed-native qualification."
     },
     "piphi-network-waste-collection": {
       "baseline_manifest_sha256": "3398c41b4d7fa3e8b56216d58803cc92aacbb6e71b279f6e8cba15a77d841280",
@@ -105,8 +105,8 @@
     },
     "piphi-network-reolink": {
       "baseline_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
-      "source_revision": "eac024ad723ab9548db3a9afc60554511f03ad3d",
-      "reason": "Source-level implementation review and fixture evidence for validated IPv4 destination pinning across SDK HTTP/Baichuan, app-owned verified TLS with original hostname, secure default and explicit local HTTP opt-in, redirect/fallback rejection and cleanup. Preserve the SDK pin and all existing locked dependency versions; declare the existing aiohttp/yarl dependencies directly. IPv6-only targets fail closed at the pinned SDK boundary. No live camera, media, Docker Desktop or native qualification; preserve all runtime declarations, deployment options, versions and admission gates."
+      "source_revision": "0e95e9331a862fee51d58ae172fc8bb4807a3a85",
+      "reason": "Source-level implementation review and fixture evidence for validated IPv4 destination pinning across SDK HTTP/Baichuan, app-owned verified TLS with original hostname, secure default and explicit local HTTP opt-in, redirect/fallback rejection and cleanup. Follow-up self-review and 78 passing tests cover redirect responses with following disabled, cancelled subscriptions and idempotent teardown after logout followed by cancelled re-login; historical login success is not current authentication state. Preserve the SDK pin and all existing locked dependency versions; declare the existing aiohttp/yarl dependencies directly. IPv6-only targets fail closed at the pinned SDK boundary. No live camera, media, Docker Desktop or native qualification; preserve all runtime declarations, deployment options, versions and admission gates."
     },
     "piphi-network-sonoff-lan": {
       "baseline_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",
@@ -325,12 +325,12 @@
       "apps/integrations/piphi-network-matter/src/main.ts": "dd28bfb970a3045fe4d4ae5807b41099598d4725f078c02b77771b9cef74c4e8"
     },
     "piphi-network-met-no": {
-      "apps/integrations/piphi-network-met-no/Dockerfile": "c69929eaba46308980136c0e0dbe47b927f0456b72adccaf515f69f16259e16f",
-      "apps/integrations/piphi-network-met-no/README.md": "e1dfd7fda189a4518f82e47ede0f9959d1ca35a69fa28d62b2496d194a743fbc",
-      "apps/integrations/piphi-network-met-no/native-build.json": "09243c195309273a38ba2db35a06523b6923715854189bb0b111b056be7b21c8",
-      "apps/integrations/piphi-network-met-no/piphi-app.json": "dc2b00b53faeda6f74a49e8b84d495750010d18dd39146059c0c90841fd3d004",
-      "apps/integrations/piphi-network-met-no/pyproject.toml": "c88e0dfd0b286ed327461514bbe2b4168ba0ce1204be0e363bbca13d378b6ef7",
-      "apps/integrations/piphi-network-met-no/src/piphi_network_met_no/main.py": "f29b7241557f700a23aa1c09e31c10c23354834dafbd4da8733d0f8ed5584e73"
+      "apps/integrations/piphi-network-met-no/Dockerfile": "519878d17cd97f719e555bac9ce7aaef7611e21c35327b8ba66f4e4e889f5bb3",
+      "apps/integrations/piphi-network-met-no/README.md": "b79297ac8b2633a2e99b535a53f401e1b8e359692701e488de9f839555200c6e",
+      "apps/integrations/piphi-network-met-no/native-build.json": "85a66d915d006f09cf0f3c93d2b2a90e7590094ff0048c33bbd51d77fbca7507",
+      "apps/integrations/piphi-network-met-no/piphi-app.json": "cd163435dce9c3d73446a620e51ccb2874699b2c17ded7348c37dba33e0cd9b4",
+      "apps/integrations/piphi-network-met-no/pyproject.toml": "83a76655286c0896fbb706030f635cbcc02c690c97ca6d24f8f925ce4471165f",
+      "apps/integrations/piphi-network-met-no/src/piphi_network_met_no/main.py": "24e637cf3d9a2c6e6f3f74085e4554a320b53677996b3175b160e5ffbba812b9"
     },
     "piphi-network-midea-ac-lan": {
       "apps/integrations/piphi-network-midea-ac-lan/Dockerfile": "b9b6465e44cce6f099723b9b12e9e8a3fd039949c7a2e9aec9241762decaf988",
@@ -407,7 +407,7 @@
     },
     "piphi-network-reolink": {
       "apps/integrations/piphi-network-reolink/Dockerfile": "146cd36b14e815f0197259ec870556fb7d4fcad0f6a12978fb3846c29760c81e",
-      "apps/integrations/piphi-network-reolink/README.md": "234b4cb8663ecabeb06a71c36fdcb5a16ec6ac8a7e2747115983b1fb7f485644",
+      "apps/integrations/piphi-network-reolink/README.md": "5dad70425ceaf96e4402bc07b89a1d245ea0df056e7fa66e86715292b7d42651",
       "apps/integrations/piphi-network-reolink/native-build.json": "362e23037c9c16e3543a6e7cdfcd8b6d8780f042ff9f70b67fe1ff655c6304df",
       "apps/integrations/piphi-network-reolink/piphi-app.json": "69e7e41730b6c37e02a110f2eda1cafffb30d195a462f2b41d6d88bac66bc9e0",
       "apps/integrations/piphi-network-reolink/pyproject.toml": "eda5c812b6e7204a6ad3a11215977ad809ea00c5517070354e73ab3efd0ac1e5",
@@ -2217,10 +2217,10 @@
       "folder": "piphi-network-met-no",
       "id": "piphi-network-met-no",
       "kind": "integration",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "manifest": "apps/integrations/piphi-network-met-no/manifest.json",
       "schema_version": 1,
-      "source_revision": "27e6a66b2e42f45f764b117ace4f8696eb33b3ad",
+      "source_revision": "aa33bbaeddd45eaaf84f1319314f9e95cec09c1c",
       "recommendation": "native-preferred",
       "activation": "reviewed-options",
       "windows_backends": [
@@ -2875,7 +2875,7 @@
       "version": "0.3.1",
       "manifest": "apps/integrations/piphi-network-reolink/manifest.json",
       "schema_version": 1,
-      "source_revision": "eac024ad723ab9548db3a9afc60554511f03ad3d",
+      "source_revision": "0e95e9331a862fee51d58ae172fc8bb4807a3a85",
       "recommendation": "either",
       "activation": "reviewed-options",
       "windows_backends": [
