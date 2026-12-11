@@ -57,16 +57,21 @@ class DeploymentReviewTests(unittest.TestCase):
         }
         updates = self.policy["reviewed_package_updates"]
         self.assertEqual(len(updates), 20)
-        self.assertEqual({f for f, u in updates.items() if u["source_revision"] == revision}, folders)
+        revisions = {folder: revision for folder in folders}
+        revisions["piphi-network-reolink"] = "0e95e9331a862fee51d58ae172fc8bb4807a3a85"
+        self.assertEqual(
+            {folder: updates[folder]["source_revision"] for folder in folders}, revisions,
+        )
         report = json.loads((ROOT / "docs/deployment-review.json").read_text(encoding="utf-8"))
         self.assertEqual(report["reviewed_package_updates"], updates)
         for folder in folders:
             with self.subTest(folder=folder):
                 baseline = self.baseline["packages"][folder]
                 self.assertEqual(updates[folder]["baseline_manifest_sha256"], baseline["preserved_manifest_sha256"])
-                pinned = json.loads(review_deployments.git("show", f"{revision}:{baseline['manifest']}"))
+                pinned_revision = revisions[folder]
+                pinned = json.loads(review_deployments.git("show", f"{pinned_revision}:{baseline['manifest']}"))
                 manifest = json.loads((ROOT / baseline["manifest"]).read_text(encoding="utf-8"))
-                self.assertEqual(manifest["deployment_review"]["source_revision"], revision)
+                self.assertEqual(manifest["deployment_review"]["source_revision"], pinned_revision)
                 self.assertEqual(manifest["deployment_review"]["activation"], "reviewed-options")
                 self.assertEqual(manifest["deployment_review"]["evidence"], "source-review-only")
                 self.assertEqual(

@@ -88,8 +88,8 @@
     },
     "piphi-network-reolink": {
       "baseline_manifest_sha256": "a872374b0dc6f6329e27409852737c754b8ba8aa928daa42c8ff385833149ea6",
-      "source_revision": "cc8aa136bbc7be1032e634c300956c1fb44b8618",
-      "reason": "Source-only review of stale inventory persistence on refresh identity mismatch and explicit push configuration validation. DNS pinning and insecure SDK TLS remain unresolved; this is not TLS, media or camera certification. Preserve all runtime declarations, deployment options, versions and admission gates. No Docker Desktop or native qualification."
+      "source_revision": "0e95e9331a862fee51d58ae172fc8bb4807a3a85",
+      "reason": "Source-level implementation review and fixture evidence for validated IPv4 destination pinning across SDK HTTP/Baichuan, app-owned verified TLS with original hostname, secure default and explicit local HTTP opt-in, redirect/fallback rejection and cleanup. Follow-up self-review and 78 passing tests cover redirect responses with following disabled, cancelled subscriptions and idempotent teardown after logout followed by cancelled re-login; historical login success is not current authentication state. Preserve the SDK pin and all existing locked dependency versions; declare the existing aiohttp/yarl dependencies directly. IPv6-only targets fail closed at the pinned SDK boundary. No live camera, media, Docker Desktop or native qualification; preserve all runtime declarations, deployment options, versions and admission gates."
     },
     "piphi-network-sonoff-lan": {
       "baseline_manifest_sha256": "33edf1d5978bbbe3931e3af18c9c30e929633f21930fce6e505908c1ed337d79",

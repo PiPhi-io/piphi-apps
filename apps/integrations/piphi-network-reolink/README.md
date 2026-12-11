@@ -49,21 +49,54 @@ during an outage. An authentication failure reports that reauthentication is req
 Marketplace `offline_support` is therefore `partial`: cached inventory remains useful offline,
 while fresh camera state still requires local device reachability.
 
-**Transport qualification blockers:** setup validates hostname answers, but the pinned
-`reolink-aio==0.23.1` SDK independently resolves the hostname for Baichuan TCP/UDP.
-An aiohttp resolver alone cannot bind all SDK connections to the validated addresses.
-Hostname configuration remains available, but DNS rebinding protection is not complete.
-The strict expected-failure regression
-`test_dns_answer_change_cannot_escape_validated_camera_target` records this unresolved boundary.
-Resolving it requires supported SDK hooks that preserve the original hostname and TLS semantics,
-not global resolver patches or silently replacing hostname configuration with IP-only input.
+### Destination pinning and TLS
 
-The pinned SDK also creates its default HTTPS connector with certificate verification disabled;
-the integration's `tls_policy` helper records intent, not enforcement. Consequently the previous
-platform-trust-store claim was not established. HTTPS certificate/hostname verification needs
-separate correction and fixture evidence before secure transport qualification. This slice does
-not change TLS settings, host policy, or the dependency pin. Selecting HTTP remains an explicit
-local transport choice.
+All DNS answers must pass the LAN policy before setup. The adapter then supplies
+one validated IPv4 literal to the pinned `reolink-aio==0.23.1` SDK, covering HTTP,
+Baichuan TCP/UDP, push and reconnect without a second hostname lookup. The
+configured hostname stays unchanged in configuration and is used for the HTTP
+Host header and TLS SNI/certificate hostname checks. The pin lasts for that
+client's lifetime; creating a replacement client validates DNS again. Identity
+checks still reject a different physical camera/NVR.
+
+The SDK's unverified default HTTPS session is not used. An app-owned aiohttp
+session uses a default verified SSL context through the SDK's public session
+callback. It rejects destination/port changes, proxies, redirects and scheme
+changes; an SDK request cannot disable verification. Certificate failures do
+not enter the SDK's device-port-opening or plaintext fallback path. No SDK/global
+SSL context, resolver, event loop or host trust store is modified.
+
+The pinned SDK's public logout can skip a currently unauthenticated Baichuan
+connection even when an earlier login succeeded. After public logout/unsubscribe,
+one version-guarded, teardown-only adapter closes that existing connection; it never replaces a
+connection, changes its destination or initiates login. A different SDK version
+is rejected before setup and must be reviewed before upgrading the dependency.
+Failed/cancelled TCP and UDP setup and cancelled push subscription have offline
+cleanup regressions. Cancellation remains cancellation even if cleanup fails;
+connection details and credentials are not included in cleanup logs.
+Teardown does not trust historical login success: a logout followed by a
+cancelled re-login still closes the replacement connection, and repeated closure
+is idempotent.
+
+**Compatibility change:** omitted `use_https` now means verified HTTPS on port
+443, not automatic protocol/port discovery. A configured port remains explicit.
+An HTTP-only device must set `use_https=false` (default port 80); that is an
+unencrypted local-network choice, not HTTPS qualification. Self-signed cameras
+need an operator-managed trusted CA and a matching certificate identity. A
+container may mount its CA and set `SSL_CERT_FILE`; never disable verification,
+install the public test fixture into host trust, or silently fall back to HTTP.
+
+Dual-stack names prefer an already validated IPv4 answer. IPv4-mapped addresses
+are canonicalized. IPv6-only targets fail before SDK creation with
+`ipv6_transport_unsupported`: this SDK formats IPv6 HTTP URLs without brackets
+and its UDP path uses `AF_INET`. This slice does not claim IPv6 interoperability,
+live camera/model qualification, media delivery or desktop service admission.
+
+`test_dns_answer_change_cannot_escape_validated_camera_target` is now a passing
+requirement, not xfail. Transport fixtures exercise TCP/UDP destinations, actual
+loopback TLS trust/hostname rejection, no TLS fallback, redirect rejection,
+session recreation and failure/cancellation cleanup. The committed TLS key is a
+deliberately public fixture for an ephemeral loopback server, never a credential.
 
 The container must receive `PIPHI_INTEGRATION_INTERNAL_TOKEN`; every route except `/health`
 fails closed without it. `PIPHI_ALLOW_UNAUTHENTICATED=true` is for isolated development only.
