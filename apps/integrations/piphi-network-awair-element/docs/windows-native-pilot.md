@@ -119,6 +119,14 @@ publication alone is not catalog registration or installation.
 
 ## Qualification still required
 
+The **Awair Windows executable pilot** workflow validates the unsigned signing
+handoff on pull requests. A manual dispatch on `main` also retains
+`awair-windows-amd64-signing-input-<commit>` for 14 days. It contains the
+smoke-tested executable and `signing-input.json`, which records its SHA-256,
+package version, source commit, and the bundle configuration and manifest
+hashes. The handoff is input to production Authenticode signing; it is not a
+Chief artifact set or a public release.
+
 - Authenticode signing, SBOM/provenance and Chief admission.
 - Authenticated Core → Chief → worker calls and secret redaction.
 - Native Chief start/stop, crash reporting and whole-tree cleanup.

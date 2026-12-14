@@ -6,6 +6,9 @@ on:
     paths:
       - apps/integrations/piphi-network-awair-element/**
       - .github/workflows/awair-windows-binary.yml
+      - scripts/stage_windows_release.py
+      - scripts/verify_native_build_results.py
+      - tests/test_stage_windows_release.py
 
 permissions:
   contents: read
@@ -18,6 +21,8 @@ jobs:
         working-directory: apps/integrations/piphi-network-awair-element
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -25,9 +30,33 @@ jobs:
       - run: pdm install --check -G dev -G binary
       - run: pdm run pytest -q
       - run: pdm run python scripts/build_binary.py --clean
-      - run: pdm run python scripts/smoke_binary.py
+      - name: Verify and stage the exact executable exercised by the smoke test
+        run: |
+          $configPath = "native-bundle.windows-amd64.example.json"
+          $config = Get-Content -Raw $configPath | ConvertFrom-Json
+          $binary = $config.binary
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $commit -ne $env:GITHUB_SHA) {
+            throw "Unexpected checkout revision for the signing input"
+          }
+          if ((Get-AuthenticodeSignature -LiteralPath $binary).Status -ne 'NotSigned') {
+            throw "Expected an unsigned build input"
+          }
+          pdm run python scripts/smoke_binary.py --binary $binary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python ../../../scripts/stage_windows_release.py --app . --config $configPath `
+            --source-revision $commit --output (Join-Path $env:RUNNER_TEMP "awair-signing-input")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: awair-element-windows-amd64-unsigned
           path: apps/integrations/piphi-network-awair-element/dist/binary/*.exe
           if-no-files-found: error
+      - name: Retain the unsigned handoff from a reviewed main dispatch
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: awair-windows-amd64-signing-input-${{ github.sha }}
+          path: ${{ runner.temp }}/awair-signing-input/
+          if-no-files-found: error
+          retention-days: 14
