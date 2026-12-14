@@ -127,6 +127,12 @@ package version, source commit, and the bundle configuration and manifest
 hashes. The handoff is input to production Authenticode signing; it is not a
 Chief artifact set or a public release.
 
+The build embeds the manifest's product name and version in the Windows
+executable and CI checks both before staging it. This supports the metadata
+restrictions in the [SignPath Foundation free OSS program](https://signpath.org/terms).
+Awair is MIT-licensed; the Foundation still needs to approve the app and the
+exact Windows distribution scope before its certificate can be used.
+
 - Authenticode signing, SBOM/provenance and Chief admission.
 - Authenticated Core → Chief → worker calls and secret redaction.
 - Native Chief start/stop, crash reporting and whole-tree cleanup.

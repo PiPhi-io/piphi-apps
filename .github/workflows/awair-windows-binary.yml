@@ -42,6 +42,11 @@ jobs:
           if ((Get-AuthenticodeSignature -LiteralPath $binary).Status -ne 'NotSigned') {
             throw "Expected an unsigned build input"
           }
+          $manifest = Get-Content -Raw -Encoding UTF8 "src/manifest.json" | ConvertFrom-Json
+          $versionInfo = (Get-Item -LiteralPath $binary).VersionInfo
+          if ($versionInfo.ProductName -cne $manifest.name -or $versionInfo.ProductVersion -cne $manifest.version) {
+            throw "Executable product name and version must match the Awair manifest"
+          }
           pdm run python scripts/smoke_binary.py --binary $binary
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../../../scripts/stage_windows_release.py --app . --config $configPath `
