@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import argparse
+import json
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRYPOINT = ROOT / "scripts" / "binary_entry.py"
+MANIFEST = ROOT / "src" / "manifest.json"
 BASE_NAME = "awair-element-local-api"
 
 
@@ -32,7 +36,7 @@ def main() -> None:
         "--paths",
         str(ROOT / "src"),
         "--add-data",
-        f"{ROOT / 'src' / 'manifest.json'}:com_piphi_await_element",
+        f"{MANIFEST}:com_piphi_await_element",
         "--add-data",
         f"{ROOT / 'src' / 'behaviors.json'}:com_piphi_await_element",
         "--collect-all",
@@ -57,9 +61,46 @@ def main() -> None:
         "websockets",
         "--hidden-import",
         "com_piphi_await_element.app",
-        str(ENTRYPOINT),
     ]
-    subprocess.run(command, cwd=ROOT, check=True)
+    if platform.system() == "Windows":
+        with tempfile.TemporaryDirectory(prefix="awair-version-") as temporary:
+            version_file = Path(temporary) / "version.txt"
+            manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+            version_file.write_text(
+                windows_version_resource(manifest["name"], manifest["version"]),
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [*command, "--version-file", str(version_file), str(ENTRYPOINT)],
+                cwd=ROOT,
+                check=True,
+            )
+    else:
+        subprocess.run([*command, str(ENTRYPOINT)], cwd=ROOT, check=True)
+
+
+def windows_version_resource(product_name: str, version: str) -> str:
+    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][0-9A-Za-z.+-]+)?", version)
+    if not product_name.strip() or not match:
+        raise ValueError("Windows executable requires a product name and a three-part version")
+    components = tuple(int(component) for component in match.groups())
+    if any(component > 65535 for component in components):
+        raise ValueError("Windows version components must fit in 16 bits")
+    fixed_version = (*components, 0)
+    return f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={fixed_version}, prodvers={fixed_version},
+    mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904b0', [
+      StringStruct('FileDescription', {product_name!r}),
+      StringStruct('FileVersion', {version!r}),
+      StringStruct('ProductName', {product_name!r}),
+      StringStruct('ProductVersion', {version!r}),
+    ])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+  ],
+)
+"""
 
 
 def default_binary_name() -> str:
