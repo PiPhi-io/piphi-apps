@@ -20,7 +20,6 @@ from piphi_runtime_kit_python import (
 from .contract import CAPABILITIES, COMMANDS
 from .schemas import DeviceConfig
 from .security import redact
-from .sense_client import SenseEnergyClient
 from .service import SenseRuntimeService
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -43,22 +42,24 @@ capabilities = CAPABILITIES
 commands = COMMANDS
 
 
-def create_sense_client():
-    scenario = os.getenv("PIPHI_SENSE_FAKE_ACCOUNT", "").strip()
-    if scenario:
-        from .fake_account import DeterministicFakeSenseClient, QUALIFICATION_SCENARIO
+def runtime_authorized(context) -> bool:
+    expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
+    if not expected:
+        return False
+    container, token = context.auth.resolve()
+    return bool(container and token == expected)
 
-        if scenario != QUALIFICATION_SCENARIO:
-            raise RuntimeError("unknown deterministic Sense fixture scenario")
-        return DeterministicFakeSenseClient()
-    return SenseEnergyClient()
+
+def require_runtime_auth() -> None:
+    if not runtime_authorized(runtime):
+        raise HTTPException(status_code=503, detail="runtime authentication is not configured")
 
 
 sense_service = SenseRuntimeService(
     registry=registry,
     runtime=runtime,
     telemetry=telemetry,
-    client_factory=create_sense_client,
+    require_auth=require_runtime_auth,
 )
 
 _PACKAGED_BEHAVIORS = Path(__file__).with_name("behaviors.json")

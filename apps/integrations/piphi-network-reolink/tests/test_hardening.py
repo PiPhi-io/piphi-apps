@@ -207,7 +207,10 @@ async def test_last_good_inventory_restores_stale_without_secrets(monkeypatch, t
         return transport
 
     monkeypatch.setattr(state.runtime_data, "client_connector", connect)
-    await state.apply_config(DeviceConfig(id="restore-me", host="192.168.1.24", username="private-user", password="private-secret"))
+    await state.apply_config(DeviceConfig(
+        id="restore-me", container_id="camera-container", host="192.168.1.24",
+        username="private-user", password="private-secret",
+    ))
     raw = store.path.read_text(encoding="utf-8")
     assert "private-secret" not in raw
     assert "private-user" not in raw

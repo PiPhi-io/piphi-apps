@@ -10,10 +10,10 @@ from piphi_network_zwave.main import app
 from piphi_network_zwave.sidecar_client import SidecarError
 from piphi_network_zwave.state import runtime
 
-from conftest import FakeSidecarClient
+from conftest import FakeSidecarClient, NODE_2_HASH, NODE_5_HASH, peer_hash
 
-NODE_2 = f"zwave-{'b' * 64}-node-{'c' * 64}-endpoint-0"
-NODE_5 = f"zwave-{'b' * 64}-node-{'d' * 64}-endpoint-0"
+NODE_2 = f"zwave-{'b' * 64}-node-{NODE_2_HASH}-endpoint-0"
+NODE_5 = f"zwave-{'b' * 64}-node-{NODE_5_HASH}-endpoint-0"
 
 
 class RecoveringSidecarClient(FakeSidecarClient):
@@ -66,9 +66,9 @@ async def test_only_liveness_is_public_after_runtime_auth_is_bound() -> None:
 
 
 @pytest.mark.anyio
-async def test_snapshot_creates_real_metadata_negotiated_entities() -> None:
+async def test_snapshot_creates_real_metadata_negotiated_entities(core_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=core_headers) as client:
         try:
             response = await client.post(
                 "/config", json={"id": "home-network", "alias": "Home Z-Wave"}
@@ -85,7 +85,9 @@ async def test_snapshot_creates_real_metadata_negotiated_entities() -> None:
             assert kitchen["metadata"]["manufacturer_id"] == 900
             assert {
                 value["identity_hash"] for value in kitchen["metadata"]["values"]
-            } == {"1" * 64, "2" * 64, "3" * 64}
+            } == {peer_hash(NODE_2_HASH, 37, 0, "currentValue", ""),
+                  peer_hash(NODE_2_HASH, 37, 0, "targetValue", ""),
+                  peer_hash(NODE_2_HASH, 50, 0, "value", 65537)}
             assert {"temperature_c", "battery_percent"} <= set(hall["capabilities"])
 
             state = (await client.get("/state")).json()
@@ -130,9 +132,9 @@ async def test_commands_require_the_bound_runtime_identity() -> None:
 
 
 @pytest.mark.anyio
-async def test_set_switch_resolves_only_advertised_writable_value() -> None:
+async def test_set_switch_resolves_only_advertised_writable_value(core_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=core_headers) as client:
         try:
             await client.post("/config", json={"id": "home-network"})
             response = await client.post(
@@ -171,9 +173,9 @@ async def test_set_switch_resolves_only_advertised_writable_value() -> None:
 
 
 @pytest.mark.anyio
-async def test_set_switch_fails_closed_for_non_switch_entity() -> None:
+async def test_set_switch_fails_closed_for_non_switch_entity(core_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=core_headers) as client:
         try:
             await client.post("/config", json={"id": "home-network"})
             response = await client.post(
@@ -200,12 +202,13 @@ async def test_set_switch_fails_closed_for_non_switch_entity() -> None:
 @pytest.mark.anyio
 async def test_supervisor_recovers_after_initial_sidecar_unavailability(
     monkeypatch: pytest.MonkeyPatch,
+    core_headers,
 ) -> None:
     RecoveringSidecarClient.reset()
     RecoveringSidecarClient.failures_remaining = 1
     monkeypatch.setattr(runtime_state, "client_factory", RecoveringSidecarClient)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=core_headers) as client:
         try:
             response = await client.post(
                 "/config",
@@ -231,11 +234,12 @@ async def test_supervisor_recovers_after_initial_sidecar_unavailability(
 @pytest.mark.anyio
 async def test_replay_gap_forces_snapshot_resynchronization_without_skipping_pages(
     monkeypatch: pytest.MonkeyPatch,
+    core_headers,
 ) -> None:
     GapSidecarClient.reset()
     monkeypatch.setattr(runtime_state, "client_factory", GapSidecarClient)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=core_headers) as client:
         try:
             await client.post(
                 "/config",

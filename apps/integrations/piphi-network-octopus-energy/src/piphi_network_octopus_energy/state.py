@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 from fastapi import HTTPException
@@ -21,7 +23,10 @@ from piphi_runtime_kit_python import (
 from .contract import CAPABILITIES, COMMANDS
 from .persistence import RuntimeStore
 from .schemas import DeviceConfig
-from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
+from .settings import (
+    INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION,
+    CONTAINER_ID, INSTALLED_ID, config_identity, matches_scope, reject_legacy_provider, scope_ready,
+)
 from .tariffs import TariffRates, fetch_rates, normalize_codes
 
 logger = logging.getLogger(__name__)
@@ -29,6 +34,59 @@ MAX_CONFIGS = 32
 MAX_CONCURRENT_REFRESHES = 4
 MAX_BACKGROUND_TASKS = 32
 
+
+def _require_scope() -> None:
+    reject_legacy_provider()
+    if not scope_ready():
+        raise HTTPException(503, "runtime identity unavailable")
+
+
+class RefreshLedger(SQLiteAutomationIdempotencyStore):
+    """Older receipts lack installation identity or may contain simulated rates."""
+
+    def __init__(self, path):
+        super().__init__(path)
+        self._claims: WeakKeyDictionary[asyncio.Task, dict[str, str]] = WeakKeyDictionary()
+
+    @staticmethod
+    def _receipt(key: str) -> str:
+        _require_scope()
+        return json.dumps(["octopus-v3", INSTALLED_ID, CONTAINER_ID, key])
+
+    async def get(self, key):
+        reject_legacy_provider()
+        if not scope_ready():
+            return None
+        return await super().get(self._receipt(key))
+
+    async def claim(self, key):
+        receipt = self._receipt(key)
+        if not await super().claim(receipt):
+            return False
+        # The SDK finalizes in the dispatch task. Pin its original scope across awaits.
+        self._claims.setdefault(asyncio.current_task(), {})[key] = receipt
+        return True
+
+    def _take_claim(self, key: str) -> str:
+        receipt = self._claims.get(asyncio.current_task(), {}).pop(key, None)
+        if receipt is None:
+            raise RuntimeError("Cannot finalize an unclaimed refresh")
+        return receipt
+
+    async def put(self, key, result):
+        await super().put(self._take_claim(key), result)
+
+    async def release(self, key):
+        await super().release(self._take_claim(key))
+
+
+class RefreshActions(AutomationRegistry):
+    async def dispatch(self, request, *, idempotency_key=None):
+        _require_scope()
+        return await super().dispatch(request, idempotency_key=idempotency_key)
+
+
+reject_legacy_provider()
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID,
     integration_name=INTEGRATION_NAME,
@@ -38,8 +96,8 @@ runtime = starter.runtime
 registry = starter.registry
 telemetry = starter.telemetry_client
 config_sync = starter.config_sync
-automations = AutomationRegistry(
-    idempotency_store=SQLiteAutomationIdempotencyStore(
+automations = RefreshActions(
+    idempotency_store=RefreshLedger(
         os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3")
     )
 )
@@ -57,7 +115,9 @@ def _store() -> RuntimeStore:
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
-    identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
+    _require_scope()
+    config = config.model_copy(update={"container_id": CONTAINER_ID, "integration_id": INSTALLED_ID})
+    identity = build_runtime_identity(config, integration_id=INSTALLED_ID, container_id=CONTAINER_ID)
     _product, _tariff, region = normalize_codes(config.product_code, config.tariff_code)
     return {
         **identity,
@@ -73,6 +133,7 @@ def append_runtime_event(
     device: dict[str, Any],
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    reject_legacy_provider()
     event = build_local_event_record(
         event_type=event_type,
         device=device,
@@ -96,9 +157,12 @@ def _state_for(config_id: str) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _persist() -> None:
+def _persist(*, excluding: str | None = None) -> None:
+    reject_legacy_provider()
     entries: dict[str, Any] = {}
     for config_id, entry in registry.entries.items():
+        if config_id == excluding:
+            continue
         entries[config_id] = {
             "config": entry["config"],
             "state": _state_for(config_id),
@@ -108,12 +172,22 @@ def _persist() -> None:
 
 def restore_persisted_state() -> int:
     """Restore public configuration and last-good values without a network call."""
+    reject_legacy_provider()
+    if not scope_ready():
+        return 0
     restored = 0
     for config_id, saved in _store().load()["entries"].items():
         if not isinstance(saved, dict):
             continue
         try:
-            config = DeviceConfig.model_validate(saved.get("config"))
+            raw = saved.get("config")
+            if not isinstance(raw, dict):
+                raise ValueError("invalid persisted config")
+            # Older model dumps included null defaults for omitted optional IDs.
+            supplied = {k: v for k, v in raw.items() if v is not None}
+            if not matches_scope(supplied) or config_identity(supplied) != config_id:
+                raise ValueError("invalid persisted scope")
+            config = DeviceConfig.model_validate(raw)
             entry = make_entry(config)
         except (TypeError, ValueError):
             logger.warning("octopus_persisted_entry_rejected config_id=%s", config_id)
@@ -149,13 +223,9 @@ def _successful_state(rates: TariffRates, attempted_at: datetime) -> dict[str, A
 
 
 async def _fetch(config: DeviceConfig, attempted_at: datetime) -> TariffRates:
-    if os.getenv("PIPHI_OCTOPUS_FAKE_API") == "release-qualification-v1":
-        start = attempted_at.astimezone(UTC).replace(second=0, microsecond=0)
-        start = start.replace(minute=0 if start.minute < 30 else 30)
-        end = start + timedelta(minutes=30)
-        following = end + timedelta(minutes=30)
-        return TariffRates(12.5, 18.25, end.isoformat(), start.isoformat(), end.isoformat(), following.isoformat(), attempted_at.astimezone(UTC).isoformat())
+    reject_legacy_provider()
     async with _refresh_slots:
+        _require_scope()
         return await fetch_rates(config.product_code, config.tariff_code, now=attempted_at)
 
 
@@ -167,6 +237,9 @@ def _tariff_identity(config: DeviceConfig) -> tuple[str, str]:
 async def apply_config(config: DeviceConfig) -> None:
     """Validate upstream first, then atomically install or replace one config."""
     async with _config_lock:
+        _require_scope()
+        if not matches_scope(config.model_dump(exclude_none=True)):
+            raise HTTPException(403, "invalid runtime scope")
         config_id = str(config.config_id or config.id)
         for existing_id, existing in registry.entries.items():
             if existing_id == config_id:
@@ -183,6 +256,7 @@ async def apply_config(config: DeviceConfig) -> None:
             logger.warning("octopus_config_validation_failed error=%s", type(exc).__name__)
             raise HTTPException(status_code=502, detail="Octopus tariff validation failed") from exc
 
+        reject_legacy_provider()
         entry = make_entry(config)
         state = _successful_state(rates, attempted_at)
         entry["latest_metrics"] = dict(state)
@@ -199,6 +273,7 @@ async def apply_config(config: DeviceConfig) -> None:
 
 
 def _schedule_telemetry(entry: dict[str, Any], metrics: dict[str, Any]) -> None:
+    reject_legacy_provider()
     task = schedule_telemetry_delivery(
         process_state=runtime.process_state,
         telemetry_client=telemetry,
@@ -226,11 +301,13 @@ def _schedule_telemetry(entry: dict[str, Any], metrics: dict[str, Any]) -> None:
 
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    _require_scope()
     config = DeviceConfig.model_validate(entry["config"])
     attempted_at = UTC_NOW()
     try:
         rates = await _fetch(config, attempted_at)
     except (httpx.HTTPError, TypeError, ValueError) as exc:
+        _require_scope()
         logger.warning(
             "octopus_tariff_refresh_failed config_id=%s error=%s",
             entry["config_id"],
@@ -255,6 +332,7 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
         _persist()
         return state
+    _require_scope()
     state = _successful_state(rates, attempted_at)
     registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
     entry["latest_metrics"] = dict(state)
@@ -277,10 +355,13 @@ async def poll_tariffs() -> None:
 
 async def remove_config(config_id: str) -> bool:
     async with _config_lock:
-        entry = registry.remove(config_id)
+        _require_scope()
+        entry = registry.get(config_id)
         if entry is None:
             return False
-        _persist()
+        # A failed atomic replace must leave the entry and its last-good state retryable.
+        _persist(excluding=config_id)
+        registry.remove(config_id)
         append_runtime_event("runtime.config.removed", entry, {"region": entry.get("region")})
         return True
 

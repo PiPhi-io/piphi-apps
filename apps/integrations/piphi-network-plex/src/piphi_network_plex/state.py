@@ -45,7 +45,7 @@ commands = COMMANDS
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
-    identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
+    identity = build_runtime_identity(config, integration_id=config.integration_id or INTEGRATION_ID)
     return {
         **identity,
         "host": config.host or config.base_url or "plex.tv",

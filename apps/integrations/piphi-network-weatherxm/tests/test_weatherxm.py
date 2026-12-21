@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +11,8 @@ from piphi_network_weatherxm import weatherxm
 from piphi_network_weatherxm.schemas import DeviceConfig
 from piphi_network_weatherxm.weatherxm import (
     WeatherXMClient,
+    WeatherXMError,
+    device_quality,
     device_display_name,
     has_credentials,
     is_placeholder_secret,
@@ -24,8 +27,8 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def response(payload: Any, *, status_code: int = 200, url: str = "https://api.weatherxm.test") -> httpx.Response:
-    return httpx.Response(status_code, json=payload, request=httpx.Request("GET", url))
+def response(payload: Any, *, status_code: int = 200) -> httpx.Response:
+    return httpx.Response(status_code, json=payload)
 
 
 class FakeAsyncClient:
@@ -33,22 +36,11 @@ class FakeAsyncClient:
     post_responses: list[httpx.Response] = []
     calls: list[dict[str, Any]] = []
 
-    def __init__(self, *, timeout: float = 10.0) -> None:
-        self.timeout = timeout
-
-    async def __aenter__(self) -> FakeAsyncClient:
-        return self
-
-    async def __aexit__(self, *_exc: object) -> None:
-        return None
-
-    async def get(self, url: str, *, headers: dict[str, str]) -> httpx.Response:
-        self.calls.append({"method": "GET", "url": url, "headers": headers})
-        return self.get_responses.pop(0)
-
-    async def post(self, url: str, *, headers: dict[str, str], json: dict[str, str]) -> httpx.Response:
-        self.calls.append({"method": "POST", "url": url, "headers": headers, "json": json})
-        return self.post_responses.pop(0)
+    @classmethod
+    def handle(cls, request: httpx.Request) -> httpx.Response:
+        cls.calls.append({"method": request.method, "url": str(request.url),
+                          "json": json.loads(request.content) if request.content else None})
+        return (cls.post_responses if request.method == "POST" else cls.get_responses).pop(0)
 
 
 @pytest.fixture
@@ -56,7 +48,10 @@ def fake_httpx(monkeypatch: pytest.MonkeyPatch) -> type[FakeAsyncClient]:
     FakeAsyncClient.get_responses = []
     FakeAsyncClient.post_responses = []
     FakeAsyncClient.calls = []
-    monkeypatch.setattr(weatherxm.httpx, "AsyncClient", FakeAsyncClient)
+    client = httpx.AsyncClient
+    monkeypatch.setattr(weatherxm.httpx, "AsyncClient", lambda **kwargs: client(
+        transport=httpx.MockTransport(FakeAsyncClient.handle), **kwargs
+    ))
     return FakeAsyncClient
 
 
@@ -87,7 +82,8 @@ def test_normalize_current_weather_maps_full_weatherxm_payload() -> None:
     assert metrics["temperature_c"] == 21.5
     assert metrics["humidity_percent"] == 48
     assert metrics["wind_direction_deg"] == 270
-    assert metrics["qod_score"] == 0.97
+    assert "qod_score" not in metrics
+    assert device_quality(weather_payload()) == 0.97
     assert units["pressure_hpa"] == "hPa"
     assert units["solar_irradiance_w_m2"] == "W/m2"
 
@@ -160,15 +156,15 @@ def test_normalize_current_weather_ignores_non_numeric_weather_values(value: obj
 
 
 @pytest.mark.parametrize("qod_score", [0, 0.72, 1])
-def test_normalize_current_weather_maps_numeric_qod_scores(qod_score: float | int) -> None:
-    metrics, units, _timestamp = normalize_current_weather({"current_weather": {}, "metrics": {"qod_score": qod_score}})
-
-    assert metrics == {"qod_score": qod_score}
-    assert units == {"qod_score": "score"}
+def test_quality_is_local_and_not_a_weather_measurement(qod_score: float | int) -> None:
+    device = {"current_weather": {}, "metrics": {"qod_score": qod_score}}
+    assert normalize_current_weather(device) == ({}, {}, None)
+    assert device_quality(device) == qod_score
 
 
 @pytest.mark.parametrize("qod_score", [True, "0.72", None, []])
 def test_normalize_current_weather_ignores_non_numeric_qod_scores(qod_score: object) -> None:
+    assert device_quality({"metrics": {"qod_score": qod_score}}) is None
     metrics, units, _timestamp = normalize_current_weather({"current_weather": {}, "metrics": {"qod_score": qod_score}})
 
     assert "qod_score" not in metrics
@@ -231,9 +227,9 @@ def test_device_display_name_prefers_human_fields(device: dict[str, Any], expect
 
 
 def test_client_strips_base_url_trailing_slashes() -> None:
-    client = WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test/api/v1/")
+    client = WeatherXMClient(api_token="token", base_url="https://api.weatherxm.com/api/v1/")
 
-    assert client.base_url == "https://api.weatherxm.test/api/v1"
+    assert client.base_url == "https://api.weatherxm.com/api/v1"
 
 
 def test_client_treats_placeholder_credentials_as_missing() -> None:
@@ -248,7 +244,7 @@ def test_client_treats_placeholder_credentials_as_missing() -> None:
 async def test_client_devices_returns_list_payload(fake_httpx: type[FakeAsyncClient]) -> None:
     fake_httpx.get_responses = [response([{"id": "station-1"}])]
 
-    assert await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").devices() == [
+    assert await WeatherXMClient(api_token="token").devices() == [
         {"id": "station-1"}
     ]
 
@@ -257,14 +253,14 @@ async def test_client_devices_returns_list_payload(fake_httpx: type[FakeAsyncCli
 async def test_client_devices_returns_empty_list_for_unexpected_payload(fake_httpx: type[FakeAsyncClient]) -> None:
     fake_httpx.get_responses = [response({"id": "station-1"})]
 
-    assert await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").devices() == []
+    assert await WeatherXMClient(api_token="token").devices() == []
 
 
 @pytest.mark.anyio
 async def test_client_device_returns_device_payload(fake_httpx: type[FakeAsyncClient]) -> None:
     fake_httpx.get_responses = [response({"id": "station-1", "label": "Backyard"})]
 
-    result = await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").device("station-1")
+    result = await WeatherXMClient(api_token="token").device("station-1")
 
     assert result == {"id": "station-1", "label": "Backyard"}
 
@@ -275,7 +271,7 @@ async def test_client_device_falls_back_to_requested_station_id_for_unexpected_p
 ) -> None:
     fake_httpx.get_responses = [response([{"id": "wrong-shape"}])]
 
-    result = await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").device("station-1")
+    result = await WeatherXMClient(api_token="token").device("station-1")
 
     assert result == {"id": "station-1"}
 
@@ -284,28 +280,28 @@ async def test_client_device_falls_back_to_requested_station_id_for_unexpected_p
 async def test_client_resolve_device_uses_explicit_station_id(fake_httpx: type[FakeAsyncClient]) -> None:
     fake_httpx.get_responses = [response({"id": "station-2"})]
 
-    result = await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").resolve_device("station-2")
+    result = await WeatherXMClient(api_token="token").resolve_device("station-2")
 
     assert result["id"] == "station-2"
-    assert fake_httpx.calls[0]["url"] == "https://api.weatherxm.test/me/devices/station-2"
+    assert fake_httpx.calls[0]["url"] == "https://api.weatherxm.com/api/v1/me/devices/station-2"
 
 
 @pytest.mark.anyio
 async def test_client_resolve_device_requires_explicit_station(fake_httpx: type[FakeAsyncClient]) -> None:
     with pytest.raises(ValueError, match="station_id is required"):
-        await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").resolve_device()
+        await WeatherXMClient(api_token="token").resolve_device()
 
 
 @pytest.mark.anyio
-async def test_client_latest_reading_adds_connectivity_and_latency_metrics(fake_httpx: type[FakeAsyncClient]) -> None:
+async def test_client_keeps_poll_metadata_separate_from_weather(fake_httpx: type[FakeAsyncClient]) -> None:
     fake_httpx.get_responses = [response(weather_payload(temperature=22.2))]
 
-    reading = await WeatherXMClient(api_token="token", base_url="https://api.weatherxm.test").latest_reading("station-1")
+    reading = await WeatherXMClient(api_token="token").latest_reading("station-1")
 
-    assert reading.metrics["connected"] is True
+    assert not {"connected", "api_latency_ms", "qod_score"} & (reading.metrics.keys() | reading.units.keys())
     assert reading.metrics["temperature_c"] == 22.2
-    assert isinstance(reading.metrics["api_latency_ms"], int)
-    assert reading.units["connected"] == "bool"
+    assert isinstance(reading.latency_ms, int)
+    assert reading.qod_score == 0.97
     assert reading.latest_timestamp == "2026-05-11T10:00:00Z"
     assert reading.observed_at.tzinfo is not None
 
@@ -314,6 +310,13 @@ async def test_client_latest_reading_adds_connectivity_and_latency_metrics(fake_
 def test_parse_source_timestamp_rejects_malformed_or_naive_values(timestamp: str) -> None:
     with pytest.raises(WeatherXMError, match="provider_contract"):
         parse_source_timestamp(timestamp)
+
+
+@pytest.mark.parametrize("timestamp", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_timestamp_outside_utc_range_is_a_provider_error(timestamp: str) -> None:
+    with pytest.raises(WeatherXMError, match="provider_contract") as raised:
+        parse_source_timestamp(timestamp)
+    assert raised.value.category == "provider_contract"
 
 
 def test_parse_source_timestamp_rejects_future_value() -> None:
@@ -329,37 +332,37 @@ def test_parse_source_timestamp_normalizes_timezone_to_utc() -> None:
 
 @pytest.mark.anyio
 async def test_client_headers_use_existing_bearer_token() -> None:
-    headers = await WeatherXMClient(api_token="token")._headers(FakeAsyncClient())
+    headers = await WeatherXMClient(api_token="token")._headers()
 
     assert headers == {"accept": "application/json", "authorization": "Bearer token"}
 
 
 @pytest.mark.anyio
 async def test_client_headers_login_with_username_password_and_cache_token(fake_httpx: type[FakeAsyncClient]) -> None:
-    fake_httpx.post_responses = [response({"token": "jwt-token"}, url="https://api.weatherxm.test/auth/login")]
-    client = WeatherXMClient(username="user@example.com", password="secret", base_url="https://api.weatherxm.test")
+    fake_httpx.post_responses = [response({"token": "jwt-token"})]
+    client = WeatherXMClient(username="user@example.com", password="secret")
 
-    headers = await client._headers(FakeAsyncClient())
+    headers = await client._headers()
 
     assert headers["authorization"] == "Bearer jwt-token"
     assert client.api_token == "jwt-token"
     assert fake_httpx.calls[0]["method"] == "POST"
-    assert fake_httpx.calls[0]["url"] == "https://api.weatherxm.test/auth/login"
+    assert fake_httpx.calls[0]["url"] == "https://api.weatherxm.com/api/v1/auth/login"
     assert fake_httpx.calls[0]["json"] == {"username": "user@example.com", "password": "secret"}
 
 
 @pytest.mark.anyio
 async def test_client_login_rejects_response_without_token(fake_httpx: type[FakeAsyncClient]) -> None:
     fake_httpx.post_responses = [response({"refreshToken": "refresh"})]
-    client = WeatherXMClient(username="user@example.com", password="secret", base_url="https://api.weatherxm.test")
+    client = WeatherXMClient(username="user@example.com", password="secret")
 
     with pytest.raises(ValueError, match="did not include a token"):
-        await client._headers(FakeAsyncClient())
+        await client._headers()
 
 
 @pytest.mark.anyio
 async def test_client_login_requires_token_or_username_password() -> None:
-    client = WeatherXMClient(base_url="https://api.weatherxm.test")
+    client = WeatherXMClient()
 
     with pytest.raises(ValueError, match="require api_token"):
-        await client._headers(FakeAsyncClient())
+        await client._headers()

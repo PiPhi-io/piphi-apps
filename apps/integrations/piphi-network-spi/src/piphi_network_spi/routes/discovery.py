@@ -8,6 +8,7 @@ from piphi_runtime_kit_python import (
     normalize_discovery_inputs,
 )
 
+from .. import sensors
 from ..sensors import discover_devices, normalize_config
 from ..state import run_hardware_operation
 
@@ -16,9 +17,10 @@ router = APIRouter(tags=["discovery"])
 
 @router.post("/discover", response_model=IntegrationDiscoveryResponse)
 async def discover(payload: IntegrationDiscoveryRequest | None = None) -> IntegrationDiscoveryResponse:
+    sensors.require_backend()
     inputs = normalize_discovery_inputs(payload.inputs if payload else None)
     try:
-        config = normalize_config({**inputs, "adapter": inputs.get("adapter") or "mock"})
+        config = normalize_config(inputs)
         devices = await run_hardware_operation(config, discover_devices)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

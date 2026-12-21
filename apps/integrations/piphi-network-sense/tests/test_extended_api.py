@@ -65,7 +65,12 @@ async def test_extended_api_preserves_last_good_values_after_endpoint_failure(re
     failing = True
     second = await api.refresh()
 
-    assert second == first
+    assert first.observed == {"appliances", "always_on_power_w", "other_power_w", "timeline_events"}
+    assert not second.observed
+    assert second.appliances == first.appliances
+    assert second.timeline_events == first.timeline_events
+    assert second.always_on_power_w == first.always_on_power_w
+    assert second.other_power_w == first.other_power_w
 
 
 @pytest.mark.anyio

@@ -48,7 +48,7 @@ async def test_v1_routes_fail_closed_without_production_token(
 async def test_stale_claim_repair_is_authenticated_confirmed_and_fenced(
     tmp_path, monkeypatch
 ) -> None:
-    monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_SIDECAR_TOKEN", "repair-token")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "repair-token")
     store = CoordinatorClaimStore(tmp_path / "claims")
     monkeypatch.setattr(bridge, "claim_store", store)
     monkeypatch.setattr(bridge, "claim_owner_id", lambda: "stable-core-b")
@@ -94,7 +94,7 @@ async def test_stale_claim_repair_is_authenticated_confirmed_and_fenced(
 
 
 @pytest.mark.anyio
-async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch) -> None:
+async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch, provider_headers) -> None:
     bridge.sidecar_store.current_config = None
     bridge.sidecar_store.current_render = None
     bridge.sidecar_store.coordinator_identity = None
@@ -110,7 +110,9 @@ async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch) -> None:
     (tmp_path / "database.db").write_text("device")
     (tmp_path / "coordinator_backup.json").write_text("{}")
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=provider_headers
+    ) as client:
         render_response = await client.post(
             "/v1/config/render",
             json={
@@ -234,6 +236,7 @@ async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch) -> None:
                 "confirm_network_change": True,
             },
         )
+        original_owner = bridge.claim_owner_id
         monkeypatch.setattr(bridge, "claim_owner_id", lambda: "another-runtime")
         conflicting_owner_response = await client.post(
             "/v1/apply",
@@ -257,6 +260,7 @@ async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch) -> None:
             "/v1/apply",
             json=network_change,
         )
+        monkeypatch.setattr(bridge, "claim_owner_id", original_owner)
         restore_payload = {
             "data_path": str(tmp_path),
             "backup_path": backup["backup_path"],
@@ -340,7 +344,7 @@ async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch) -> None:
     assert "- 15" not in accepted_change_response.json()["rendered"]["yaml"]
     assert conflicting_owner_response.status_code == 409
     assert stop_response.status_code == 200
-    assert new_owner_response.status_code == 200
+    assert new_owner_response.status_code == 409
     assert unconfirmed_restore_response.status_code == 400
     assert restore_response.status_code == 200
     assert restore_response.json()["restored"] is True
@@ -349,6 +353,6 @@ async def test_bridge_routes_render_and_snapshot(tmp_path, monkeypatch) -> None:
     final_snapshot = final_snapshot_response.json()
     assert final_snapshot["coordinator_claimed"] is True
     assert final_snapshot["configured"] is False
-    assert final_snapshot["devices"]["status"] == "planned"
-    assert final_snapshot["network_map"]["status"] == "planned"
-    assert final_snapshot["permit_join"]["status"] == "planned"
+    assert final_snapshot["devices"] is None
+    assert final_snapshot["network_map"] is None
+    assert final_snapshot["permit_join"] is None

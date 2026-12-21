@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
+    AutomationActionResult,
     AutomationRegistry,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
@@ -22,7 +23,14 @@ from piphi_runtime_kit_python import (
 from pydantic import SecretStr
 
 from .contract import CAPABILITIES, COMMANDS
-from .midea_client import MideaLanClient, MideaSetupError
+from .midea_client import (
+    DeviceReadback,
+    MideaLanClient,
+    MideaSetupError,
+    WriteOutcomeUnknown,
+    expected_change,
+    require_readback,
+)
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -251,6 +259,11 @@ async def apply_config(config: DeviceConfig) -> None:
         snapshot = await candidate.refresh()
         if not snapshot.get("connected"):
             raise MideaSetupError("unavailable")
+    except asyncio.CancelledError:
+        # The lifespan cannot see this client until registration completes.
+        if candidate is not None:
+            await _close_client(candidate, config_id)
+        raise
     except MideaSetupError as exc:
         if candidate is not None:
             await _close_client(candidate, config_id)
@@ -320,7 +333,7 @@ async def apply_config(config: DeviceConfig) -> None:
                     else:
                         registry.state_snapshots[config_id] = previous_state
                     raise
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         await _close_client(candidate, config_id)
         raise
     if old_client is not None and old_client is not candidate:
@@ -409,21 +422,44 @@ async def execute_command(
     if command == "refresh":
         return await refresh_entry(entry)
     config_id = str(entry["config_id"])
-    config = runtime_data.configs.get(config_id)
-    if config is None or not config.controls_enabled:
-        raise ValueError("Midea controls are disabled for this configuration")
     async with runtime_data.locks.setdefault(config_id, asyncio.Lock()):
+        config = runtime_data.configs.get(config_id)
+        if config is None or not config.controls_enabled:
+            raise ValueError("Midea controls are disabled for this configuration")
+        if registry.get(config_id) is not entry:
+            raise ValueError("Midea target configuration changed")
+        expected = expected_change(command, args)
+        write_started = False
         try:
             client = await _client_for_locked(config_id, entry)
-            snapshot = await client.execute(command, args)
-            if not snapshot.get("connected"):
-                raise MideaSetupError("unavailable")
+            if client.hardware_id != entry["hardware_id"]:
+                raise MideaSetupError("device_identity_mismatch")
+            write_started = True
+            response = await client.execute(command, args)
+            try:
+                # A plain write acknowledgment is not evidence of device state.
+                snapshot = (
+                    response if isinstance(response, DeviceReadback) else await client.refresh()
+                )
+                if client.hardware_id != entry["hardware_id"] or any(
+                    key in snapshot and snapshot[key] != entry[key]
+                    for key in ("config_id", "device_id", "hardware_id")
+                ):
+                    raise MideaSetupError("device_identity_mismatch")
+                require_readback(snapshot, expected)
+            except Exception as exc:
+                raise WriteOutcomeUnknown("Midea readback unavailable") from exc
         except ValueError:
+            # The adapter validates before applying and wraps all post-apply errors.
             raise
         except Exception as exc:
             await _discard_client(config_id)
             category = _error_category(exc)
             _publish_unavailable(entry, category)
+            if write_started and not isinstance(exc, MideaSetupError):
+                raise WriteOutcomeUnknown(
+                    f"Midea write outcome unknown: readback unavailable ({category})"
+                ) from exc
             raise RuntimeError(f"Midea command failed: {category}") from exc
         return _publish_state(entry, snapshot)
 
@@ -450,6 +486,28 @@ async def close_clients() -> None:
         await _discard_client(config_id)
 
 
+def command_target(config_id: str, device_id: str, target: dict[str, Any]) -> dict[str, Any]:
+    entry = registry.get(config_id)
+    if entry is None:
+        raise ValueError("Unknown configured Midea air conditioner")
+    if (device_id and device_id != str(entry["device_id"])) or any(
+        key in target and str(target[key]).strip() != str(entry[key])
+        for key in ("config_id", "device_id", "hardware_id")
+    ):
+        raise ValueError("Midea target does not match the configured device")
+    return entry
+
+
+def write_binding(entry: dict[str, Any], command: str, args: dict[str, Any]) -> dict[str, Any]:
+    field, value = expected_change(command, args)
+    return {
+        "config_id": entry["config_id"],
+        "device_id": entry["device_id"],
+        "field": field,
+        "value": value,
+    }
+
+
 def _register_automation_actions() -> None:
     for command_name, command_definition in commands.items():
 
@@ -458,13 +516,20 @@ def _register_automation_actions() -> None:
             config_id = str(request.config_id or target.get("config_id") or "").strip()
             if not config_id:
                 raise ValueError("A configured Midea air conditioner target is required")
-            entry = registry.get(config_id)
-            if entry is None:
-                raise ValueError("Unknown configured Midea air conditioner")
             requested_device_id = str(request.device_id or target.get("device_id") or "").strip()
-            if requested_device_id and requested_device_id != str(entry["device_id"]):
-                raise ValueError("Midea target does not match the configured device")
-            metrics = await execute_command(entry, _command_name, request.args)
+            entry = command_target(config_id, requested_device_id, target)
+            try:
+                metrics = await execute_command(entry, _command_name, request.args)
+            except WriteOutcomeUnknown:
+                return AutomationActionResult.failure(
+                    "Midea write outcome unknown; refresh before issuing another command",
+                    retryable=False,
+                    metadata={
+                        "outcome": "unknown",
+                        "delivery_status": "ambiguous",
+                        "write_binding": write_binding(entry, _command_name, request.args),
+                    },
+                )
             if not metrics.get("connected"):
                 raise RuntimeError("Midea air conditioner is unavailable")
             event = append_runtime_event(
@@ -472,13 +537,20 @@ def _register_automation_actions() -> None:
                 entry,
                 {"command": _command_name},
             )
-            return {
+            result = {
                 "event": event,
                 "command": _command_name,
                 "device_id": entry["device_id"],
                 "config_id": config_id,
                 "state": metrics,
             }
+            if _command_name == "refresh":
+                return result
+            return AutomationActionResult(
+                status="success",
+                result=result,
+                metadata={"write_binding": write_binding(entry, _command_name, request.args)},
+            )
 
         automations.action(
             command_name,

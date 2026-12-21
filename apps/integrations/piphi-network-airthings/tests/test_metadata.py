@@ -202,6 +202,14 @@ def test_locked_build_pins_base_image_and_declares_read_only_runtime() -> None:
     assert "pdm==2.29.7" in dockerfile
     assert "--require-hashes" in dockerfile
     assert manifest["runtime"]["linux"]["container"]["read_only"] is True
+    container = manifest["runtime"]["linux"]["container"]
+    assert container["volumes"] == [
+        {"host": "piphi-network-airthings-data", "container": "/var/lib/piphi", "mode": "rw"}
+    ]
+    assert container["environment"]["PIPHI_CONFIG_SNAPSHOT_PATH"] == "/var/lib/piphi/configs.json"
+    assert container["environment"]["PIPHI_AUTOMATION_LEDGER_PATH"] == (
+        "/var/lib/piphi/automation-actions.sqlite3"
+    )
     assert '"--read-only"' in (root / "scripts" / "qualify_release_image.py").read_text()
 
 
@@ -296,7 +304,7 @@ def test_air_quality_experience_matches_integration_capabilities() -> None:
         {
             "schema_version": "1",
             "id": "airthings-air-quality-v1",
-            "source_card_types": ["sensor-card", "stat"],
+            "source_card_types": ["stat"],
             "source_capability_ids": [
                 "temperature_c",
                 "humidity_percent",

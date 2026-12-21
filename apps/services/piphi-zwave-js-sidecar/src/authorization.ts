@@ -2,25 +2,24 @@ import { timingSafeEqual } from "node:crypto";
 
 import type { FastifyInstance } from "fastify";
 
-const PUBLIC_PATHS = new Set(["/health"]);
+export function parentToken(): string {
+  const token = process.env.PIPHI_ZWAVE_SIDECAR_TOKEN ?? "";
+  const core = process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN?.trim();
+  return token === core || token === "replace-with-a-long-random-token" || /[^\x21-\x7e]|,/.test(token) ? "" : token;
+}
 
 export function registerSidecarAuthorization(app: FastifyInstance): void {
   app.addHook("onRequest", async (request, reply) => {
-    const path = request.url.split("?", 1)[0] ?? request.url;
-    if (PUBLIC_PATHS.has(path)) return;
+    if (request.method === "GET" && request.routeOptions.url === "/health") return;
 
-    const expected = String(
-      process.env.PIPHI_ZWAVE_SIDECAR_TOKEN
-      ?? process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN
-      ?? "",
-    ).trim();
+    const expected = parentToken();
     if (!expected) {
-      if (process.env.NODE_ENV === "test" && process.env.PIPHI_ALLOW_UNAUTHENTICATED_TESTS === "true") return;
       return reply.code(503).send({ ok: false, reason: "sidecar_authorization_not_configured" });
     }
-    const authorization = String(request.headers.authorization ?? "");
-    const [scheme, credential = ""] = authorization.split(" ", 2);
-    if (scheme.toLowerCase() !== "bearer" || !constantTimeEqual(credential, expected)) {
+    // Node may discard duplicate Authorization fields from the normalized headers.
+    const fields = request.raw.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === "authorization");
+    const credential = /^Bearer ([^\s,]+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    if (fields.length !== 1 || !credential || !constantTimeEqual(credential, expected)) {
       return reply.code(401).send({ ok: false, reason: "sidecar_authorization_failed" });
     }
   });

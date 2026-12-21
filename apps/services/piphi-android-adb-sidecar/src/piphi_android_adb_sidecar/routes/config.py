@@ -4,22 +4,22 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python import (
-    RuntimeConfig,
     RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
-    validate_typed_configs,
 )
 from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
 from ..schemas import DeviceConfig
 from ..state import (
     apply_config,
+    apply_snapshot,
     config_sync,
     registry,
     remove_config,
     runtime,
 )
+from ..transport import AdbTransportError
 
 router = APIRouter(tags=["config"])
 
@@ -29,7 +29,7 @@ async def configure(payload: DeviceConfig, request: Request):
     sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     try:
         await apply_config(payload)
-    except ValueError as exc:
+    except (ValueError, AdbTransportError, OSError) as exc:
         raise HTTPException(status_code=503, detail="ADB target is not ready") from exc
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
@@ -41,20 +41,12 @@ async def configure(payload: DeviceConfig, request: Request):
 @router.post("/config/sync")
 async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
     runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
-
-    async def apply_typed_config(config: RuntimeConfig) -> None:
-        if not isinstance(config, DeviceConfig):
-            raise TypeError("Expected Android ADB sidecar configuration")
-        await apply_config(config)
-
-    return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
-        active_config_ids=registry.ids(),
-        apply_config=apply_typed_config,
-        remove_config=remove_config,
-        get_active_config_ids=registry.ids,
-    )
+    try:
+        return await apply_snapshot(snapshot, config_sync)
+    except (AdbTransportError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="adb_cleanup_pending") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="ADB target is not ready") from exc
 
 
 @router.post("/deconfigure")
@@ -62,17 +54,15 @@ async def deconfigure(payload: dict[str, Any]):
     config_id = payload.get("config_id") or payload.get("configId")
     if not config_id:
         return {"ok": False, "reason": "missing config_id"}
-    removed = await remove_config(str(config_id))
-    return build_config_remove_response(
-        config_id=str(config_id),
-        removed=removed,
-        metadata={"remaining_configs": registry.ids()},
-    )
+    return await deconfigure_by_path(str(config_id))
 
 
 @router.post("/deconfigure/{config_id}")
 async def deconfigure_by_path(config_id: str):
-    removed = await remove_config(config_id)
+    try:
+        removed = await remove_config(config_id)
+    except (AdbTransportError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="adb_cleanup_pending") from exc
     return build_config_remove_response(
         config_id=config_id,
         removed=removed,

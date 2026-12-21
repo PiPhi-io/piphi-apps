@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -10,6 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
+    AutomationActionResult,
     AutomationRegistry,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
@@ -21,9 +23,8 @@ from piphi_runtime_kit_python import (
 from .contract import CAPABILITIES, COMMANDS
 from .mqtt_client import PrinterMqttSession
 from .report import normalize_print_report
-from .schemas import DeviceConfig
+from .schemas import DeviceConfig, check_legacy_selection
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
-from .simulator import SimulatedPrinterSession
 
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID,
@@ -43,8 +44,10 @@ automations = AutomationRegistry(
 capabilities = CAPABILITIES
 commands = COMMANDS
 MASKED_SECRETS = {"********", "••••••••"}
-_sessions: dict[str, PrinterMqttSession | SimulatedPrinterSession] = {}
+_sessions: dict[str, PrinterMqttSession] = {}
 _reports: dict[str, dict[str, Any]] = {}
+_operations: set[asyncio.Task[Any]] = set()
+_closing = False
 
 
 @dataclass(slots=True)
@@ -63,8 +66,7 @@ def _now() -> str:
 
 
 def _device_id(config: DeviceConfig) -> str:
-    identity = "simulation" if config.simulation_mode else str(config.serial)
-    digest = sha256(f"{INTEGRATION_ID}:{identity}".encode()).hexdigest()[:20]
+    digest = sha256(f"{INTEGRATION_ID}:{config.serial}".encode()).hexdigest()[:20]
     return f"{INTEGRATION_ID}:{digest}"
 
 
@@ -76,9 +78,9 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
         **identity,
         "device_id": _device_id(config),
         "serial_suffix": config.serial[-4:] if config.serial else None,
-        "model": config.model or "Simulator",
-        "alias": config.alias or ("Simulated Bambu printer" if config.simulation_mode else None),
-        "simulation_mode": config.simulation_mode,
+        "model": config.model,
+        "alias": config.alias or None,
+        "simulation_mode": False,
         "availability": "connecting",
         "consecutive_failures": 0,
         "last_error_category": None,
@@ -120,7 +122,7 @@ async def record_report(config_id: str, payload: dict[str, Any]) -> None:
     result = normalize_print_report(payload, _reports.get(config_id))
     if result is None:
         return
-    result["simulation_mode"] = bool(entry["simulation_mode"])
+    result["simulation_mode"] = False
     was_unavailable = entry.get("availability") in {"unavailable", "reauth_required"}
     entry.update(
         availability="online",
@@ -186,79 +188,126 @@ async def mark_offline(config_id: str, category: str | None = None) -> None:
         append_runtime_event("device.unavailable", entry, {"category": category})
 
 
-def _remember_failure(config_id: str, category: str) -> None:
-    runtime_data.failures[config_id] = category
+@asynccontextmanager
+async def _owner_operation():
+    if _closing:
+        raise HTTPException(503, "Runtime stopping")
+    task = asyncio.current_task()
+    assert task is not None
+    _operations.add(task)
+    try:
+        yield
+    finally:
+        _operations.discard(task)
 
 
-async def apply_config(config: DeviceConfig) -> None:
-    config_id_hint = str(config.config_id or config.id)
+def _check_binding(config_id: str, device_id: str) -> None:
+    current = registry.get(config_id)
+    if current is not None and current.get("device_id") != device_id:
+        raise HTTPException(status_code=409, detail={"error": "device_identity_mismatch"})
+    if any(
+        other_id != config_id and item.get("device_id") == device_id
+        for other_id, item in registry.entries.items()
+    ):
+        raise HTTPException(status_code=409, detail={"error": "device_already_configured"})
+
+
+def preflight_config(config: DeviceConfig) -> DeviceConfig | None:
+    """Return the source of masked credentials only for an unchanged LAN target."""
+    # model_copy(update=...) bypasses Pydantic validation.
+    check_legacy_selection(config.model_extra)
+    config_id = str(config.config_id or config.id)
+    _check_binding(config_id, _device_id(config))
     if config.access_code is not None and config.access_code.get_secret_value() in MASKED_SECRETS:
-        previous = runtime_data.configs.get(config_id_hint)
-        if previous is None or previous.access_code is None:
+        previous = runtime_data.configs.get(config_id)
+        if (
+            previous is None or previous.serial != config.serial or previous.host != config.host
+            or previous.container_id != config.container_id
+            or previous.integration_id != config.integration_id
+            or previous.access_code is None
+        ):
             raise HTTPException(status_code=422, detail={"error": "credentials_required"})
+        return previous
+    return None
+
+
+@_owner_operation()
+async def apply_config(config: DeviceConfig) -> None:
+    previous = preflight_config(config)
+    if previous is not None:
         config = config.model_copy(update={"access_code": previous.access_code})
     entry = make_entry(config)
     config_id = entry["config_id"]
     loop = asyncio.get_running_loop()
 
-    session: PrinterMqttSession | SimulatedPrinterSession
+    async def deliver(callback, *args) -> None:
+        # A callback queued by the MQTT thread can outlive its session.
+        if _sessions.get(config_id) is session:
+            await callback(config_id, *args)
+
+    def enqueue(callback, *args) -> None:
+        if _sessions.get(config_id) is session:
+            task = asyncio.create_task(deliver(callback, *args))
+            _operations.add(task)
+            task.add_done_callback(_operations.discard)
 
     def on_report(payload: dict[str, Any]) -> None:
-        loop.call_soon_threadsafe(
-            lambda: asyncio.create_task(record_report(config_id, payload))
-            if _sessions.get(config_id) is session else None
-        )
+        loop.call_soon_threadsafe(enqueue, record_report, payload)
 
     def on_offline() -> None:
-        loop.call_soon_threadsafe(
-            lambda: asyncio.create_task(mark_offline(config_id))
-            if _sessions.get(config_id) is session else None
-        )
+        loop.call_soon_threadsafe(enqueue, mark_offline)
 
     def on_failure(category: str) -> None:
-        loop.call_soon_threadsafe(_remember_failure, config_id, category)
+        def remember() -> None:
+            if _sessions.get(config_id) is session:
+                runtime_data.failures[config_id] = category
 
-    if config.simulation_mode:
-        session = SimulatedPrinterSession(
-            on_report=on_report, on_offline=on_offline, on_failure=on_failure
-        )
-    else:
-        if config.host is None or config.serial is None or config.access_code is None:
-            raise ValueError("validated real printer configuration is incomplete")
-        session = PrinterMqttSession(
-            host=config.host,
-            serial=config.serial,
-            access_code=config.access_code.get_secret_value(),
-            on_report=on_report,
-            on_offline=on_offline,
-            on_failure=on_failure,
-        )
+        loop.call_soon_threadsafe(remember)
+
+    if config.host is None or config.serial is None or config.access_code is None:
+        raise ValueError("validated real printer configuration is incomplete")
+    session = PrinterMqttSession(
+        host=config.host,
+        serial=config.serial,
+        access_code=config.access_code.get_secret_value(),
+        on_report=on_report,
+        on_offline=on_offline,
+        on_failure=on_failure,
+    )
     try:
         session.start()
         await session.wait_ready()
-    except Exception:
-        session.stop()
+        old_session = await _register_session(config, entry, session, previous)
+    except (Exception, asyncio.CancelledError):
+        # Until registration succeeds, shutdown cannot find this candidate.
+        with suppress(Exception):
+            session.stop()
         raise
-    old_session = None
+    append_runtime_event(
+        "runtime.config.applied", entry, {"reconfigured": old_session is not None}
+    )
+    if old_session is not None:
+        old_session.stop()
+
+
+async def _register_session(
+    config: DeviceConfig,
+    entry: dict[str, Any],
+    session: PrinterMqttSession,
+    credential_source: DeviceConfig | None,
+) -> PrinterMqttSession | None:
+    config_id = entry["config_id"]
     async with runtime_data.config_lock:
         lock = runtime_data.locks.setdefault(config_id, asyncio.Lock())
         async with lock:
-            duplicate = next(
-                (
-                    item
-                    for other_id, item in registry.entries.items()
-                    if other_id != config_id and item.get("device_id") == entry["device_id"]
-                ),
-                None,
-            )
+            # A different update may have completed while MQTT was connecting.
+            if _closing:
+                raise asyncio.CancelledError
+            _check_binding(config_id, entry["device_id"])
             previous_entry = registry.get(config_id)
-            if duplicate is not None:
-                session.stop()
-                raise HTTPException(status_code=409, detail={"error": "device_already_configured"})
-            if previous_entry is not None and previous_entry.get("device_id") != entry["device_id"]:
-                session.stop()
-                raise HTTPException(status_code=409, detail={"error": "device_identity_mismatch"})
             previous_config = runtime_data.configs.get(config_id)
+            if credential_source is not None and previous_config is not credential_source:
+                raise HTTPException(status_code=409, detail={"error": "configuration_changed"})
             previous_state = registry.state_snapshots.get(config_id)
             old_session = _sessions.get(config_id)
             try:
@@ -272,7 +321,7 @@ async def apply_config(config: DeviceConfig) -> None:
                         "connected": False,
                         "available": False,
                         "stale": True,
-                        "simulation_mode": config.simulation_mode,
+                        "simulation_mode": False,
                         "consecutive_failures": 0,
                     },
                     device_id=entry["device_id"],
@@ -294,15 +343,11 @@ async def apply_config(config: DeviceConfig) -> None:
                     registry.state_snapshots.pop(config_id, None)
                 else:
                     registry.state_snapshots[config_id] = previous_state
-                session.stop()
                 raise
-    append_runtime_event(
-        "runtime.config.applied", entry, {"reconfigured": old_session is not None}
-    )
-    if old_session is not None:
-        old_session.stop()
+            return old_session
 
 
+@_owner_operation()
 async def remove_config(config_id: str) -> bool:
     async with runtime_data.config_lock:
         lock = runtime_data.locks.setdefault(config_id, asyncio.Lock())
@@ -322,15 +367,39 @@ async def remove_config(config_id: str) -> bool:
 
 
 async def close_sessions() -> None:
-    _reports.clear()
+    global _closing
+    _closing = True
     sessions = list(_sessions.values())
     _sessions.clear()
-    runtime_data.failures.clear()
-    for session in sessions:
-        session.stop()
+    pending = (_operations | runtime.process_state.background_tasks) - {asyncio.current_task()}
+    try:
+        for task in pending:
+            task.cancel()
+        for session in sessions:
+            with suppress(Exception):
+                session.stop()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    finally:
+        _operations.clear()
+        runtime.process_state.background_tasks.clear()
+        _reports.clear()
+        runtime_data.configs.clear()
+        runtime_data.failures.clear()
+        runtime_data.locks.clear()
+        runtime_data.config_lock = asyncio.Lock()
+        registry.entries.clear()
+        registry.state_snapshots.clear()
+        registry.recent_events.clear()
+        runtime.set_current_generation(None)
+        runtime.auth.container_id = runtime.auth.internal_token = ""
+        _closing = False
 
 
-def request_refresh(config_id: str) -> bool:
+REFRESH_REFUSED = "printer_offline_or_refresh_rate_limited"
+
+
+def request_refresh(config_id: str) -> bool | None:
     session = _sessions.get(config_id)
     return session.request_full_status() if session is not None else False
 
@@ -347,14 +416,24 @@ def _register_automation_actions() -> None:
             ).strip()
             if requested_device_id and requested_device_id != str(entry["device_id"]):
                 raise ValueError("Printer target does not match the configured device")
-            requested = request_refresh(config_id)
-            return {
+            try:
+                requested = request_refresh(config_id)
+            except Exception:
+                requested = None
+            if requested is None:
+                return AutomationActionResult.failure(
+                    "Printer refresh delivery is uncertain", metadata={"delivery_status": "ambiguous"}
+                )
+            receipt = {
                 "command": _command_name,
                 "device_id": entry["device_id"],
                 "config_id": config_id,
                 "requested": requested,
-                "reason": None if requested else "printer_offline_or_refresh_rate_limited",
+                "reason": None if requested else REFRESH_REFUSED,
             }
+            if not requested:
+                return AutomationActionResult(status="failed", result=receipt, error=REFRESH_REFUSED)
+            return receipt
 
         automations.action(
             command_name,

@@ -11,6 +11,7 @@ from typing import Any, Protocol, cast
 from aiohttp import ClientError, ClientSession, ClientTimeout, DigestAuthMiddleware, TCPConnector
 from aiohttp.abc import AbstractResolver
 from aioshelly.const import NOTIFY_WS_CLOSED
+from aioshelly.exceptions import ShellyError
 from aioshelly.rpc_device.wsrpc import RPCSource, WsRPC
 from yarl import URL
 
@@ -28,6 +29,18 @@ class ShellyAuthError(ShellyClientError):
     pass
 
 
+class ShellyIdentityError(ShellyClientError):
+    """The target could not be verified before dispatch."""
+
+
+def device_mac(info: object) -> str:
+    raw = info.get("mac") if isinstance(info, dict) else None
+    mac = raw.replace(":", "").upper() if isinstance(raw, str) else ""
+    if len(mac) != 12 or any(char not in "0123456789ABCDEF" for char in mac):
+        raise ShellyIdentityError("Shelly.GetDeviceInfo returned an invalid MAC address")
+    return mac
+
+
 @dataclass(frozen=True)
 class ShellySnapshot:
     device_info: dict[str, Any]
@@ -39,7 +52,9 @@ class ShellySnapshot:
 class ShellyClientProtocol(Protocol):
     async def connect(self, callback: Callable[[str, dict[str, Any] | None], None]) -> None: ...
     async def snapshot(self) -> ShellySnapshot: ...
-    async def set_switch(self, channel: int, on: bool) -> None: ...
+    async def set_switch(
+        self, channel: int, on: bool, *, expected_mac: str, on_dispatch: Callable[[], None]
+    ) -> ShellySnapshot: ...
     async def close(self) -> None: ...
 
 
@@ -105,7 +120,7 @@ class PinnedResolver(AbstractResolver):
 
 
 class AioShellyClient:
-    """One inbound WebSocket plus independent HTTP snapshot reconciliation."""
+    """Verified WebSocket status and control with local HTTP identity and configuration."""
 
     def __init__(self, config: DeviceConfig) -> None:
         self.config = config
@@ -113,7 +128,6 @@ class AioShellyClient:
         self._rpc: WsRPC | None = None
         self._address: str | None = None
         self._device_info: dict[str, Any] | None = None
-        self._callback: Callable[[str, dict[str, Any] | None], None] | None = None
         self._ssl: ssl.SSLContext | bool = False
 
     async def _ensure_session(self) -> ClientSession:
@@ -165,7 +179,6 @@ class AioShellyClient:
 
     async def connect(self, callback: Callable[[str, dict[str, Any] | None], None]) -> None:
         await self.close()
-        self._callback = callback
         self._address = await resolve_local_host(self.config.host, self.config.port)
         self._ssl = build_ssl_context(self.config)
         self._device_info = await self._http_rpc("Shelly.GetDeviceInfo")
@@ -174,8 +187,8 @@ class AioShellyClient:
             raise ShellyClientError("only mains-powered Shelly Gen2, Gen3, and Gen4 are supported")
 
         def on_notification(_source: RPCSource, method: str, params: dict | None) -> None:
-            if self._callback:
-                self._callback(method, params)
+            if self._rpc is rpc:
+                callback(method, params)
 
         # aioshelly currently types verify_ssl as bool, while aiohttp accepts SSLContext.
         rpc = WsRPC(
@@ -185,28 +198,56 @@ class AioShellyClient:
             verify_ssl=cast(Any, self._ssl),
         )
         session = await self._ensure_session()
-        await rpc.connect(session)
-        if self._device_info.get("auth_en"):
-            password = self.config.password_value
-            if not password:
+        try:
+            await rpc.connect(session)
+            if self._device_info.get("auth_en"):
+                password = self.config.password_value
+                if not password:
+                    raise ShellyAuthError("device authentication is enabled but no password was supplied")
+                rpc.set_auth_data(
+                    str(self._device_info.get("auth_domain") or self._device_info["id"]),
+                    "admin",
+                    password,
+                )
+            info = await rpc.call("Shelly.GetDeviceInfo", timeout=3)
+            if not rpc.connected or device_mac(info) != device_mac(self._device_info):
+                raise ShellyIdentityError("Shelly WebSocket target changed")
+            self._rpc = rpc
+        except ShellyError as exc:
+            raise ShellyClientError("Shelly WebSocket connection failed") from exc
+        finally:
+            if self._rpc is not rpc:
                 await rpc.disconnect()
-                raise ShellyAuthError("device authentication is enabled but no password was supplied")
-            rpc.set_auth_data(
-                str(self._device_info.get("auth_domain") or self._device_info["id"]),
-                "admin",
-                password,
-            )
-        await rpc.call("Shelly.GetStatus", timeout=10)
-        self._rpc = rpc
 
     async def snapshot(self) -> ShellySnapshot:
-        if self._device_info is None:
+        rpc = self._rpc
+        if self._device_info is None or rpc is None or not rpc.connected:
             raise ShellyClientError("client is not connected")
-        status, config, methods_result = await asyncio.gather(
-            self._http_rpc("Shelly.GetStatus"),
+        info = await self._http_rpc("Shelly.GetDeviceInfo")
+        expected_mac = device_mac(info)
+        if expected_mac != device_mac(self._device_info):
+            raise ShellyIdentityError("resolved host now identifies a different Shelly device")
+        config, methods_result = await asyncio.gather(
             self._http_rpc("Shelly.GetConfig"),
             self._http_rpc("Shelly.ListMethods"),
         )
+        # HTTP requests may use different connections. Never attribute HTTP status
+        # to a peer checked on another connection, even between matching MAC reads.
+        try:
+            status = await rpc.call("Shelly.GetStatus", timeout=5)
+            peer = await rpc.call("Shelly.GetDeviceInfo", timeout=3)
+        except ShellyError as exc:
+            raise ShellyClientError("Shelly WebSocket snapshot failed") from exc
+        final = await self._http_rpc("Shelly.GetDeviceInfo")
+        if (
+            rpc is not self._rpc
+            or not rpc.connected
+            or device_mac(peer) != expected_mac
+            or device_mac(final) != expected_mac
+        ):
+            raise ShellyIdentityError("Shelly snapshot target changed")
+        if not isinstance(status, dict):
+            raise ShellyClientError("Shelly.GetStatus returned malformed data")
         methods = methods_result.get("methods")
         if not isinstance(methods, list) or any(not isinstance(item, str) for item in methods):
             raise ShellyClientError("Shelly.ListMethods returned malformed data")
@@ -214,12 +255,35 @@ class AioShellyClient:
         wakeup_period = system_status.get("wakeup_period", 0) if isinstance(system_status, dict) else 0
         if isinstance(wakeup_period, (int, float)) and wakeup_period > 0:
             raise ShellyClientError("battery-powered and sleeping Shelly devices are not supported")
-        return ShellySnapshot(dict(self._device_info), config, status, frozenset(methods))
+        return ShellySnapshot(info, config, status, frozenset(methods))
 
-    async def set_switch(self, channel: int, on: bool) -> None:
-        if self._rpc is None or not self._rpc.connected:
-            raise ShellyClientError("Shelly WebSocket is not connected")
-        await self._rpc.call("Switch.Set", {"id": channel, "on": on}, timeout=5)
+    async def set_switch(
+        self, channel: int, on: bool, *, expected_mac: str, on_dispatch: Callable[[], None]
+    ) -> ShellySnapshot:
+        rpc = self._rpc
+        if rpc is None or not rpc.connected:
+            raise ShellyIdentityError("Shelly WebSocket is not connected")
+        # HTTP and the command socket can have different peers after a lease change.
+        try:
+            async with asyncio.timeout(3):
+                info = await rpc.call("Shelly.GetDeviceInfo", timeout=3)
+        except (ShellyError, ClientError, RuntimeError, OSError, ValueError) as exc:
+            raise ShellyIdentityError("Shelly WebSocket identity unavailable") from exc
+        if rpc is not self._rpc or not rpc.connected or device_mac(info) != expected_mac:
+            raise ShellyIdentityError("Shelly WebSocket target changed")
+        # The command deadline can cancel this coroutine on either side of dispatch.
+        on_dispatch()
+        try:
+            await rpc.call("Switch.Set", {"id": channel, "on": on}, timeout=5)
+            if self._rpc is not rpc:
+                raise ShellyClientError("Shelly command socket changed")
+            snapshot = await self.snapshot()
+            if device_mac(snapshot.device_info) != expected_mac:
+                raise ShellyClientError("Shelly readback target changed")
+            return snapshot
+        except (ShellyError, ShellyIdentityError, ClientError) as exc:
+            # Identity failures after dispatch are unknown outcomes, not safe refusals.
+            raise ShellyClientError("Shelly switch outcome unknown") from exc
 
     async def close(self) -> None:
         rpc, self._rpc = self._rpc, None

@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from piphi_runtime_kit_python import build_discovery_response
 
 from ..contract import CONFIG_SCHEMA
-from ..state import registry, store
+from ..state import cached_state, get_store, registry
 
 router = APIRouter(tags=["runtime"])
 
@@ -10,9 +10,8 @@ router = APIRouter(tags=["runtime"])
 @router.get("/health")
 async def health():
     degraded = sum(
-        1
-        for snapshot in registry.state_snapshots.values()
-        if snapshot.get("state", {}).get("detector_status") != "healthy"
+        cached_state(key, snapshot.get("state", {})).get("detector_status") != "healthy"
+        for key, snapshot in registry.state_snapshots.items()
     )
     return {
         "ok": True,
@@ -26,7 +25,7 @@ async def health():
 async def diagnostics():
     return {
         "status": "ready",
-        "schema_version": store.schema_version(),
+        "schema_version": get_store().schema_version(),
         "active_config_count": len(registry.ids()),
         "recent_event_count": len(registry.recent_events),
     }

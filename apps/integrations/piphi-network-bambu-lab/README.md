@@ -2,7 +2,21 @@
 
 Draft, read-only Bambu printer monitor for explicitly enabled LAN Developer Mode. It subscribes to the printer's MQTT reports on port 8883 and exposes print status, progress, remaining minutes, layers, and nozzle/bed temperatures. It includes a compact read-only Widget SDK 0.5.1 dashboard widget. No print-control commands, cloud login, camera feed, or automatic printer discovery are implemented.
 
-This integration has automated contract and parser tests, but has **not** been validated against a physical Bambu printer. It remains draft and is not promoted to stable. An explicit simulator mode feeds synthetic reports through the same normalization and widget state path; the widget labels simulated data.
+This integration has automated contract and parser tests, but has **not** been validated against a physical Bambu printer. It remains draft and is not promoted to stable.
+
+## Restart and recovery
+
+On managed startup, the printer connects only after an authenticated Core
+configuration read for the installed integration and container. A mounted
+configuration is not a fallback. If Core is unavailable or denies the read,
+the helper waits for a later authenticated configuration sync.
+
+After a managed database restore, **Recovery required** means Core cannot
+verify the helper's action history. Keep the original helper volume intact.
+Starting with an empty SQLite file cannot recover prior command outcomes.
+For a repeated refresh key, the helper checks the saved configuration ID and
+any requested device ID before returning a cached success. A replay is a
+record of an earlier request, not evidence of a new printer connection.
 
 ## Before configuring
 
@@ -12,7 +26,7 @@ This integration has automated contract and parser tests, but has **not** been v
 
 The access code is represented as a secret and held only in the active configuration/session; recursive redaction protects diagnostic-shaped values, while registry entries, `/state`, events, and telemetry never include it. Job names, filenames, and other private report fields are not retained. On disconnect, the state keeps the last good monitoring values with `stale=true`, classifies the connection failure, and deduplicates unavailable/restored transitions.
 
-Only `/health` is public. Set `PIPHI_INTEGRATION_INTERNAL_TOKEN` and send it as `X-PiPhi-Integration-Token` for every operational route. `PIPHI_ALLOW_UNAUTHENTICATED=true` is a deliberate local-test escape hatch and must not be used in production.
+Only `GET /health` is public. Core provisions `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`. Send each once as `X-Container-Id` and `X-PiPhi-Integration-Token`, respectively. `PIPHI_ALLOW_UNAUTHENTICATED` does not bypass these checks.
 
 ## Run and verify
 
@@ -29,18 +43,10 @@ docker build -t piphi-network-bambu-lab:local .
 docker run --read-only --tmpfs /tmp:rw,noexec,nosuid --mount type=volume,dst=/var/lib/piphi -e PIPHI_INTEGRATION_INTERNAL_TOKEN=replace-me -p 4203:4203 piphi-network-bambu-lab:local
 ```
 
-Start the runtime with `pdm run uvicorn piphi_network_bambu_lab.main:app --port 4203`. Edit `examples/config.json` with real local values before posting it to `/config`. `/discover` deliberately returns no fabricated devices. The refresh command requests a full report at most once every five minutes, in line with the [OpenBambuAPI MQTT reference](https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md); delta reports arrive through the subscription.
+Start the runtime with `pdm run uvicorn piphi_network_bambu_lab.main:app --port 4203`. Use `examples/config.json` as a template for a private configuration. A masked code is valid only for the same active printer serial and LAN address. Supply a fresh code when the address changes. `/discover` deliberately returns no fabricated devices.
 
-For Core/widget testing without a printer, post `examples/simulator-config.json` to `/config`. It requires no credentials, makes no printer network connection, and updates progress every five seconds. Keep its simulation label visible when assessing the dashboard. Deconfigure it when finished.
+Use the IDs returned by `/entities` for refresh. Initial connections, reconnects and commands share a five-minute limit per printer within the running process, in line with the [OpenBambuAPI MQTT reference](https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md). Delta reports arrive through the subscription. See the [runtime contract](docs/contract.md) for authentication and refresh receipts.
 
-To attach that real runtime and its widget source to a running local Core, start the runtime on loopback, then from the Core checkout run:
-
-```bash
-pdm run python src/piphi_network_core/seed_simulated_integration.py \
-  --manifest-path ../piphi-network-bambu-lab/manifest.json \
-  --host 127.0.0.1 --port 4203 --config-profile bambu
-```
-
-The Core attach profile creates an explicitly simulated configuration and installs the locally built Widget SDK bundle. It does not change marketplace publication status. The generic integration-test lab profile is only a manifest-contract mock; use the `bambu` profile above when testing this runtime's actual state path.
+For printer-free Core tests, use the generic lab contract fixture. For driver tests, use the injected MQTT peer in `tests/conftest.py`. The Bambu lab profile is retired. Remove obsolete simulated configurations in Core before syncing: a single invalid entry rejects the whole batch. An existing `simulation_mode: false` is accepted only with a complete printer configuration.
 
 `capability-catalog.json` distinguishes implemented read-only fields from planned model-specific state and controls. Do not promote or publish this draft until a real X/P/A-series printer and Core widget loading have been tested.

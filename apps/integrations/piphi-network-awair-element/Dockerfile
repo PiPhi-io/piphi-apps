@@ -12,6 +12,7 @@ LABEL org.opencontainers.image.source="${SOURCE_REPOSITORY}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.version="${RELEASE_VERSION}"
 ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1 \
     PIPHI_AUTOMATION_LEDGER_PATH=/var/lib/piphi/automation-actions.sqlite3 \
     PIPHI_CONFIG_SNAPSHOT_PATH=/var/lib/piphi/configs.json
@@ -21,12 +22,11 @@ RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt
 COPY src ./src
 RUN groupadd --system --gid 10001 piphi \
     && useradd --system --uid 10001 --gid piphi --home-dir /app piphi \
-    && mkdir -p /var/lib/piphi \
-    && chown -R 10001:10001 /var/lib/piphi \
+    && install -d -o 10001 -g 10001 -m 0700 /var/lib/piphi \
     && chmod -R a-w /app
 VOLUME ["/var/lib/piphi"]
 USER 10001:10001
 EXPOSE 3665
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3665/health', timeout=2)"
-CMD ["uvicorn", "com_piphi_await_element.app:app", "--app-dir", "/app/src", "--host", "0.0.0.0", "--port", "3665"]
+  CMD python -c "import os, urllib.request; port=int(os.getenv('PORT', '3665')); urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{port}/health', timeout=2)"
+CMD ["python", "-m", "com_piphi_await_element.app"]

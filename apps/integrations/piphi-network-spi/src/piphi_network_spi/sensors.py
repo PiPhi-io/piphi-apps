@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-import os
-import random
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
 
 KNOWN_ADAPTERS = {"linux_spi", "ft232h", "mock"}
-SUPPORTED_ADAPTERS = {"mock"}
+SUPPORTED_ADAPTERS: tuple[str, ...] = ()
 SUPPORTED_MODELS = {"auto", "bme680", "bme280", "bmp280"}
 PHYSICAL_CONFIG_FIELDS = {"bus", "chip_select", "baudrate"}
 MIN_BAUDRATE = 10_000
@@ -26,7 +24,7 @@ class SensorConfig:
     # Physical settings are internal experimental constants in 0.1.6. Public
     # normalization rejects caller values for them while physical helpers remain
     # unreachable for future backend work.
-    adapter: str = "mock"
+    adapter: str = ""
     bus: int = 0
     chip_select: int = 0
     sensor_model: str = "auto"
@@ -43,7 +41,7 @@ def normalize_config(payload: dict[str, Any] | None) -> SensorConfig:
             f"Physical SPI settings are unavailable for mock-only 0.1.6: {', '.join(forbidden)}"
         )
     config = SensorConfig(
-        adapter=str(data.get("adapter") or "mock").strip().lower(),
+        adapter=str(data.get("adapter") or "").strip().lower(),
         bus=0,
         chip_select=0,
         sensor_model=str(data.get("sensor_model") or "auto").strip().lower(),
@@ -75,7 +73,7 @@ def validate_config(config: SensorConfig) -> None:
         )
     if config.adapter != "mock" and config.sensor_model == "auto":
         raise ValueError("Physical SPI targets require an explicit sensor_model for safe probing")
-    if config.adapter not in SUPPORTED_ADAPTERS:
+    if config.adapter != "mock":
         raise ValueError(
             f"Unsupported SPI backend: {config.adapter}; exact spidev/USB-node selection is not implemented"
         )
@@ -98,7 +96,9 @@ def exact_device_node(config: SensorConfig) -> str:
         return f"/dev/spidev{config.bus}.{config.chip_select}"
     if config.adapter == "ft232h":
         return f"usb://ft232h/{config.bus}.{config.chip_select}"
-    return "mock://spi"
+    if config.adapter == "mock":
+        return "mock://spi"
+    raise ValueError("Unsupported SPI adapter")
 
 
 def target_key(config: SensorConfig) -> tuple[str, ...]:
@@ -114,8 +114,10 @@ def operation_key(config: SensorConfig) -> tuple[str, ...]:
         adapter_node = f"/dev/spidev{config.bus}"
     elif config.adapter == "ft232h":
         adapter_node = "usb://ft232h"
-    else:
+    elif config.adapter == "mock":
         return ("mock", "mock://spi")
+    else:
+        raise ValueError("Unsupported SPI adapter")
     return (config.adapter, adapter_node, config.bus)
 
 
@@ -127,17 +129,19 @@ def run_serialized(config: SensorConfig, operation: Any) -> Any:
         return operation(config)
 
 
+class BackendUnavailable(RuntimeError):
+    pass
+
+
+def require_backend() -> None:
+    raise BackendUnavailable("Physical SPI access is not implemented")
+
+
 def discover_devices(config: SensorConfig) -> list[dict[str, Any]]:
-    if config.adapter == "mock":
-        require_mock_enabled()
-        model = "bme280" if config.sensor_model == "auto" else config.sensor_model
-        return [{
-            "id": f"spi-mock-{model}",
-            "name": f"SPI {model.upper()} mock sensor",
-            "device_id": f"spi-mock-{model}",
-            "adapter": config.adapter,
-            "model": model,
-        }]
+    raise BackendUnavailable("Physical SPI discovery is not implemented")
+
+
+def _experimental_discovery(config: SensorConfig) -> list[dict[str, Any]]:
     model = probe_sensor(config)
     return [{
         "id": f"spi-{model}-{config.bus}-{config.chip_select}",
@@ -152,12 +156,7 @@ def discover_devices(config: SensorConfig) -> list[dict[str, Any]]:
 
 
 def read_state(config: SensorConfig) -> dict[str, Any]:
-    if config.adapter == "mock":
-        require_mock_enabled()
-        return mock_state(config)
-    if config.sensor_model == "bme680":
-        return read_bme680(config)
-    return read_bme280(config)
+    raise BackendUnavailable("Physical SPI measurement is not implemented")
 
 
 def probe_sensor(config: SensorConfig) -> str:
@@ -185,42 +184,12 @@ def probe_sensor(config: SensorConfig) -> str:
         _deinit(spi)
 
 
-def mock_state(config: SensorConfig) -> dict[str, Any]:
-    seed = int(time.time() // max(config.poll_interval_seconds, 1))
-    rng = random.Random(seed)
-    return {
-        "connected": True,
-        "adapter": config.adapter,
-        "sensor_model": config.sensor_model,
-        "temperature_c": round(21 + rng.random() * 4, 2),
-        "humidity_percent": round(40 + rng.random() * 15, 2),
-        "pressure_hpa": round(1006 + rng.random() * 14, 2),
-        "gas_ohms": round(11000 + rng.random() * 6000, 2),
-        "updated_at": int(time.time()),
-    }
-
-
-def mock_hardware_allowed() -> bool:
-    return str(os.getenv("PIPHI_ALLOW_MOCK_HARDWARE") or "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
-
-def require_mock_enabled() -> None:
-    if not mock_hardware_allowed():
-        raise RuntimeError(
-            "Mock hardware is disabled. Set PIPHI_ALLOW_MOCK_HARDWARE=true to use adapter=mock."
-        )
-
-
 def hardware_diagnostics() -> dict[str, Any]:
     return {
-        "default_adapter": "mock",
-        "supported_adapters": ["mock"],
-        "mock_enabled": mock_hardware_allowed(),
+        "default_adapter": None,
+        "supported_adapters": list(SUPPORTED_ADAPTERS),
+        "mock_enabled": False,
+        "status": "implementation-blocked",
     }
 
 

@@ -102,20 +102,25 @@ async def test_publish_confirmation_distinguishes_acceptance_from_convergence(mo
     responses = iter(
         [
             {"sequence": 4, "messages": []},
-            {"sequence": 5, "messages": [{"sequence": 5, "payload": {"state": "ON"}}]},
+            {"sequence": 5, "messages": [
+                {"sequence": 5, "topic": "zigbee2mqtt/lamp", "payload": {"state": "ON"}}
+            ]},
         ]
     )
 
     async def messages(*_args, **_kwargs):
-        return next(responses)
+        return {**next(responses), "binding_generation": "one"}
 
     async def publish(*_args, **_kwargs):
-        return {"ok": True, "status": "published"}
+        return {"ok": True, "status": "published", "topic": "zigbee2mqtt/lamp/set",
+                "payload": {"state": "ON"}, "binding_generation": "one", "published_sequence": 4}
 
     monkeypatch.setattr(client, "mqtt_messages", messages)
     monkeypatch.setattr(client, "mqtt_publish", publish)
     result = await client.mqtt_publish_confirmed("zigbee2mqtt/lamp/set", {"state": "ON"})
-    assert result["outcome"] == "device_state_converged"
+    assert result["status"] == "published" and result["outcome"] == "unknown"
+    assert result["observed"] == {"state": "ON"}
+    assert result["retryable"] is False and result["confirmation_pending"] is True
 
 
 def test_capability_catalog_never_marks_planned_or_excluded_available() -> None:

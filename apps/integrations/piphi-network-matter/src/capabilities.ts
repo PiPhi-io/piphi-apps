@@ -1,6 +1,6 @@
 import type { JsonObject, ProjectedEntity, SidecarNode } from "./types.js";
 
-const COMMANDS = ["refresh", "turn_on", "turn_off", "toggle"] as const;
+const COMMANDS = ["refresh", "turn_on", "turn_off"] as const;
 export type Command = typeof COMMANDS[number];
 
 export function isCommand(value: string): value is Command {
@@ -24,7 +24,7 @@ export function projectNodes(
     if (hasCluster(node.attributes, endpointId, 6)) {
       if (typeof onOff === "boolean") state.switch_on = onOff;
       capabilities.add("switch_on");
-      commands.add("turn_on"); commands.add("turn_off"); commands.add("toggle");
+      commands.add("turn_on"); commands.add("turn_off");
     }
     const level = finiteNumber(node.attributes[`${endpointId}/8/0`]);
     if (level !== undefined && hasCluster(node.attributes, endpointId, 8)) {

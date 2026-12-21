@@ -11,6 +11,7 @@ import httpx
 
 from .cloud.client import DEFAULT_API_DOMAINS
 from .cloud.models import AqaraAuthTokens
+from .settings import reject_legacy_switches
 
 FLOW_TTL_SECONDS = 600.0
 MAX_FLOWS = 32
@@ -40,7 +41,7 @@ class AqaraOAuthSettings:
         }
         if not all(values.values()):
             raise AqaraOAuthError("provider_credentials_not_configured")
-        if not values["redirect_uri"].startswith("https://") and os.getenv("PIPHI_AQARA_FAKE_API") != "release-qualification-v1":
+        if not values["redirect_uri"].startswith("https://"):
             raise AqaraOAuthError("invalid_redirect_uri")
         return cls(**values)
 
@@ -142,6 +143,7 @@ class AqaraOAuthClient:
     timeout_seconds: float = 15.0
 
     async def exchange_code(self, code: str, flow: AqaraOAuthFlow) -> AqaraAuthTokens:
+        reject_legacy_switches()
         domain = DEFAULT_API_DOMAINS[flow.region]
         try:
             async with httpx.AsyncClient(transport=self.transport, timeout=self.timeout_seconds) as client:

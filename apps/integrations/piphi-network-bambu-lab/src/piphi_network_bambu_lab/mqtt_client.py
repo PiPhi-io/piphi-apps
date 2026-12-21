@@ -14,6 +14,21 @@ from typing import Any
 
 MAX_REPORT_BYTES = 65_536
 PUSHALL_MIN_INTERVAL_SECONDS = 300
+_refresh_lock = threading.Lock()
+_refresh_deadlines: dict[str, float] = {}
+
+
+def _reserve_refresh(serial: str) -> bool:
+    # Paho reconnects and HTTP requests can race across old and new sessions.
+    # Reserve before publish, including when its outcome will be uncertain.
+    with _refresh_lock:
+        now = monotonic()
+        if serial in _refresh_deadlines and now < _refresh_deadlines[serial]:
+            return False
+        for expired in [key for key, end in _refresh_deadlines.items() if end <= now]:
+            del _refresh_deadlines[expired]
+        _refresh_deadlines[serial] = now + PUSHALL_MIN_INTERVAL_SECONDS
+        return True
 
 
 def peer_names(certificate: dict[str, Any]) -> set[str]:
@@ -48,7 +63,6 @@ class PrinterMqttSession:
         self._on_failure = on_failure or (lambda _category: None)
         self._client: Any = None
         self.connected = False
-        self._last_pushall: float | None = None
         self._ready = threading.Event()
         self._startup_failure: str | None = None
 
@@ -108,8 +122,9 @@ class PrinterMqttSession:
             raise ConnectionError(f"printer MQTT setup failed: {self._startup_failure}")
 
     def _handle_connect(self, client: Any, _userdata: Any, _flags: Any, reason_code: Any, _properties: Any) -> None:
-        if reason_code != 0:
-            category = "invalid_auth" if int(reason_code) in {4, 5, 134, 135} else "mqtt_rejected"
+        code = getattr(reason_code, "value", reason_code)
+        if code != 0:
+            category = "invalid_auth" if code in {4, 5, 134, 135} else "mqtt_rejected"
             self._handle_disconnect(category)
             return
         self.connected = True
@@ -119,7 +134,7 @@ class PrinterMqttSession:
         self.request_full_status()
 
     def _handle_paho_disconnect(self, _client: Any, _userdata: Any, _flags: Any, reason_code: Any, _properties: Any) -> None:
-        category = "transport_lost" if int(reason_code) else "stopped"
+        category = "transport_lost" if getattr(reason_code, "value", reason_code) else "stopped"
         self._handle_disconnect(category)
 
     def _handle_disconnect(self, category: str = "transport_lost") -> None:
@@ -142,11 +157,11 @@ class PrinterMqttSession:
         if isinstance(payload, dict):
             self._on_report(payload)
 
-    def request_full_status(self) -> bool:
+    def request_full_status(self) -> bool | None:
+        """False means no publish attempted; None means delivery is uncertain."""
         if not self.connected or self._client is None:
             return False
-        now = monotonic()
-        if self._last_pushall is not None and now - self._last_pushall < PUSHALL_MIN_INTERVAL_SECONDS:
+        if not _reserve_refresh(self.serial):
             return False
         payload = {
             "pushing": {
@@ -156,8 +171,8 @@ class PrinterMqttSession:
                 "push_target": 1,
             }
         }
-        result = self._client.publish(self.request_topic, json.dumps(payload), qos=0)
-        if result.rc != 0:
-            return False
-        self._last_pushall = now
-        return True
+        try:
+            result = self._client.publish(self.request_topic, json.dumps(payload), qos=0)
+            return True if result.rc == 0 else None
+        except Exception:
+            return None

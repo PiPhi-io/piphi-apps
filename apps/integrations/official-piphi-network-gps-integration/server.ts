@@ -4,6 +4,8 @@ import expressWinston from "express-winston";
 import winston from "winston";
 
 import { requireRuntimeAuth } from "./lib/auth.js";
+import { GPSCleanupPending } from "./lib/gps.js";
+import { validSerialInput } from "./lib/runtime.js";
 import { restoreRuntimeConfigs } from "./lib/startup.js";
 import { router as healthRouter } from "./routes/health/health.routes.js";
 import { uischemaRouter } from "./routes/uischema/uischema.routes.js";
@@ -19,6 +21,25 @@ import { router as commandRouter } from "./routes/command/command.routes.js";
 export const app = express();
 app.use(express.json());
 app.use(requireRuntimeAuth);
+app.use((req, res, next) => {
+  const payload = req.body ?? {};
+  const applying = req.method === "POST" && /^\/config\/?$/i.test(req.path);
+  const removing = req.method === "POST" && /^\/deconfigure\/?$/i.test(req.path);
+  if ((removing && Object.keys(req.query).length > 0) ||
+      !validSerialInput(req.query) || !validSerialInput(payload, applying) ||
+      (payload.config !== undefined && !validSerialInput(payload.config, removing)) ||
+      (Array.isArray(payload.configs) && payload.configs.some((item: unknown) => !validSerialInput(item, true)))) {
+    res.status(400).json({
+      ok: false,
+      error: "Invalid GPS serial path or unsupported simulation option",
+      ...(applying && {
+        errors: [{ type: "field", location: "body", path: "path", msg: "Please select a device before continuing" }],
+      }),
+    });
+    return;
+  }
+  next();
+});
 
 export const logger = winston.createLogger({
   level: "info",
@@ -55,10 +76,21 @@ app.use(entitiesRouter);
 app.use(diagnosticsRouter);
 app.use(eventsRouter);
 app.use(commandRouter);
-
-const port = Number(process.env.PORT || 3080);
+app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (!(error instanceof GPSCleanupPending)) return next(error);
+  res.status(503).json({ ok: false, retryable: true, error: error.message });
+});
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await restoreRuntimeConfigs();
-  app.listen(port, () => logger.info(`Server started on port ${port}`));
+  const port = Number(process.env.PORT || 3080);
+  const managedHost = process.env.PIPHI_RUNTIME_MODE === "managed"
+    && process.env.PIPHI_RUNTIME_NETWORK_MODE === "host";
+  const server = managedHost ? app.listen(port, "127.0.0.1") : app.listen(port);
+  server.once("listening", () => {
+    const bound = server.address();
+    if (bound && typeof bound !== "string") {
+      logger.info(`Server started on ${bound.address}:${bound.port}`);
+    }
+  });
 }

@@ -59,6 +59,14 @@ def test_string_false_connection_is_not_truthy() -> None:
     assert point.connected is False
 
 
+def test_missing_connection_and_non_boolean_permission_fail_closed() -> None:
+    payload = provider_payload(settable="false")
+    del payload[0]["managementPoints"][0]["isCloudConnectionUp"]
+    point = normalize_devices("subject", payload)[0]
+    assert point.connected is False
+    assert point.target_settable is False
+
+
 def test_skips_non_climate_management_points() -> None:
     payload = ({"id": "gateway", "managementPoints": [{"embeddedId": "consumption"}]},)
     assert normalize_devices("subject", payload) == []

@@ -17,6 +17,7 @@ from piphi_network_airthings.app import runtime_port_from_environment
 
 
 def test_runtime_port_defaults_and_accepts_disposable_qualification_override(monkeypatch) -> None:
+    monkeypatch.delenv("PORT", raising=False)
     monkeypatch.delenv("PIPHI_RUNTIME_PORT", raising=False)
     assert runtime_port_from_environment() == 3669
 
@@ -26,6 +27,7 @@ def test_runtime_port_defaults_and_accepts_disposable_qualification_override(mon
 
 @pytest.mark.parametrize("value", ["0", "65536", "not-a-port"])
 def test_runtime_port_rejects_invalid_values(monkeypatch, value: str) -> None:
+    monkeypatch.delenv("PORT", raising=False)
     monkeypatch.setenv("PIPHI_RUNTIME_PORT", value)
 
     with pytest.raises(ValueError, match="between 1 and 65535"):
@@ -57,16 +59,16 @@ async def test_runtime_data_endpoints_require_complete_authentication(
 
 
 @pytest.mark.asyncio
-async def test_runtime_auth_bootstraps_once_and_rejects_takeover(
+async def test_runtime_auth_accepts_provisioned_identity_and_rejects_takeover(
     async_client,
     fake_cloud_client,
 ) -> None:
     fake_cloud_client.devices = {}
-    bootstrap = await async_client.post(
+    discovery = await async_client.post(
         "/discover",
         json={"inputs": {"client_id": "client-1", "client_secret": "secret-1", "account_id": "account-1"}},
     )
-    assert bootstrap.status_code == 200
+    assert discovery.status_code == 200
 
     takeover = await async_client.post(
         "/discover",
@@ -79,7 +81,7 @@ async def test_runtime_auth_bootstraps_once_and_rejects_takeover(
 
     assert takeover.status_code == 401
     assert takeover.json()["detail"] == "Invalid runtime authentication"
-    assert runtime_module.runtime.auth.resolve() == ("container-1", "runtime-token-1")
+    assert fake_cloud_client.list_devices_calls == ["client-1"]
 
 
 @pytest.mark.asyncio
@@ -236,7 +238,8 @@ async def test_discover_accepts_flat_core_payload(async_client, fake_cloud_clien
 
 
 @pytest.mark.asyncio
-async def test_config_sync_configures_and_refreshes_multiple_devices(async_client, fake_cloud_client) -> None:
+async def test_config_sync_configures_and_refreshes_multiple_devices(async_client, fake_cloud_client, monkeypatch) -> None:
+    monkeypatch.setattr(runtime_module, "_utc_now_iso", lambda: "2026-04-18T18:32:00+00:00")
     fake_cloud_client.devices = {
         "2930046980": {
             "serialNumber": "2930046980",
@@ -352,6 +355,7 @@ async def test_unchanged_cloud_sample_keeps_measurement_time_and_sends_fresh_pol
         }
     }
     sampled_at = "2026-04-18T18:30:00+00:00"
+    monkeypatch.setattr(runtime_module, "_utc_now_iso", lambda: "2026-04-18T18:31:00+00:00")
     fake_cloud_client.samples = {
         "2930046980": {
             "data": {
@@ -422,6 +426,7 @@ async def test_reapplying_config_preserves_measurement_deduplication(
     monkeypatch,
 ) -> None:
     sampled_at = "2026-09-09T18:19:38+00:00"
+    monkeypatch.setattr(runtime_module, "_utc_now_iso", lambda: "2026-09-09T18:20:00+00:00")
     fake_cloud_client.devices = {
         "2930046980": {
             "serialNumber": "2930046980",
@@ -639,6 +644,7 @@ async def test_failed_measurement_delivery_is_retried_on_next_poll(
     monkeypatch,
 ) -> None:
     sampled_at = "2026-09-09T10:00:00+00:00"
+    monkeypatch.setattr(runtime_module, "_utc_now_iso", lambda: "2026-09-09T10:01:00+00:00")
     fake_cloud_client.devices = {
         "2930046980": {
             "serialNumber": "2930046980",
@@ -751,7 +757,9 @@ async def test_config_apply_records_initial_read_error(async_client, fake_cloud_
 async def test_poll_events_emit_once_per_offline_and_recovery_transition(
     async_client,
     fake_cloud_client,
+    monkeypatch,
 ) -> None:
+    monkeypatch.setattr(runtime_module, "_utc_now_iso", lambda: "2026-09-29T12:01:00+00:00")
     serial_number = "2930046980"
     fake_cloud_client.devices = {
         serial_number: {
@@ -968,6 +976,59 @@ async def test_deconfigure_removes_secret_material_and_active_polling(
     assert runtime_module.registry.get("cfg-remove") is None
     assert runtime_module.runtime_secrets.get("cfg-remove") is None
     assert "cfg-remove" not in runtime_module.poll_tasks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["initial", "offline", "removed", "refresh"])
+async def test_rejected_read_does_not_report_success(
+    async_client, fake_cloud_client, monkeypatch, scenario,
+) -> None:
+    monkeypatch.setattr(runtime_module, "_utc_now_iso", lambda: "2026-11-16T12:00:00+00:00")
+    serial = "2930046980"
+    config_id = "cfg-rejected"
+    config = {
+        "id": config_id, "client_id": "client", "client_secret": "secret",
+        "account_id": "account-1", "serial_number": serial,
+    }
+    fake_cloud_client.devices[serial] = {
+        "serialNumber": serial, "name": "Office", "type": "WAVE_MINI", "sensors": ["temp"],
+    }
+    data = {"recorded": "2026-11-16T11:59:00+00:00", "temp": 22.0}
+    fake_cloud_client.samples[serial] = {"data": data}
+    if scenario != "initial":
+        assert (await async_client.post("/config", json=config)).status_code == 200
+    if scenario in {"offline", "removed"}:
+        error = AirthingsCloudDeviceRemovedError if scenario == "removed" else AirthingsCloudRequestError
+        fake_cloud_client.latest_sample_failures[serial] = error("provider failure")
+        await runtime_module.poll_once(config_id)
+        fake_cloud_client.latest_sample_failures.clear()
+
+    data.update(recorded="2026-11-16T10:00:00+00:00", temp=30.0)
+    command = {"command": "refresh", "entity_id": f"device:{config_id}"}
+    if scenario == "refresh":
+        response = await async_client.post("/command", json=command)
+        assert response.status_code == 503
+        assert "fresh" in response.json()["detail"]
+    else:
+        assert (await async_client.post("/config", json=config)).status_code == 200
+        entry = runtime_module.registry.get(config_id)
+        assert entry["poll_health"] == ("stale" if scenario == "initial" else scenario)
+    state = runtime_module.registry.state_snapshots[config_id]["state"]
+    assert state["stale"] and not state["available"]
+    assert state.get("temperature_c") == (None if scenario == "initial" else 22.0)
+    assert not any(e["event_type"].endswith(".recovered") for e in runtime_module.registry.recent_events)
+
+    data.update(recorded="2026-11-16T12:00:00+00:00", temp=23.0)
+    if scenario == "refresh":
+        assert (await async_client.post("/command", json=command)).status_code == 200
+    else:
+        await runtime_module.poll_once(config_id)
+    assert runtime_module.registry.get(config_id)["poll_health"] == "online"
+    assert runtime_module.registry.state_snapshots[config_id]["state"]["temperature_c"] == 23.0
+    if scenario in {"offline", "removed"}:
+        await runtime_module.poll_once(config_id)
+        events = [e["event_type"] for e in runtime_module.registry.recent_events]
+        assert events.count("airthings.cloud.sample.recovered") == 1
 
 
 @pytest.mark.asyncio

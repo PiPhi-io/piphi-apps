@@ -19,8 +19,10 @@ COPY src ./src
 RUN pip install --no-cache-dir --no-deps . \
     && groupadd --system --gid 10001 piphi \
     && useradd --system --uid 10001 --gid piphi --home-dir /app piphi \
-    && chown -R piphi:piphi /app
+    && chown -R piphi:piphi /app \
+    && install -d -m 0700 -o 10001 -g 10001 /app/data
 USER 10001:10001
 EXPOSE 4215
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4215/health', timeout=3).read()"]
-CMD ["uvicorn", "piphi_network_daikin_onecta.main:app", "--host", "0.0.0.0", "--port", "4215"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_daikin_onecta.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["python", "-m", "piphi_network_daikin_onecta.main"]

@@ -65,7 +65,10 @@ class Sessions:
 
 
 class AdbSessions:
+    cleanup = None
+
     def __init__(self) -> None:
+        self.pending_removals = set()
         self.configured = []
         self.refreshed = []
         self.keys = []
@@ -284,8 +287,13 @@ def test_adb_queue_full_is_normalized_without_retry(tmp_path: Path) -> None:
     assert exc.value.detail == "ADB target command queue is full"
     assert adb.keys == [("tv", "HOME", 1_000)]
 
-    assert asyncio.run(service.remove("tv")) is True
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(service.remove("tv"))
+    assert exc.value.status_code == 503
     assert registry.get("tv") is None
+    adb.error = None
+    assert asyncio.run(service.remove("tv")) is True
+    assert adb.removed == ["tv", "tv"]
 
 
 def test_refresh_failure_preserves_last_good_state_and_marks_offline(tmp_path: Path) -> None:

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import uuid
 from typing import Any
 
 FAKE_UPSD = r'''
@@ -98,9 +99,40 @@ def validate_image_metadata(args: argparse.Namespace) -> None:
             raise AssertionError(f"release image label {name} does not match")
 
 
+def qualify_storage(image: str) -> None:
+    root = Path(__file__).resolve().parents[1]
+    container = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["runtime"]["linux"]["container"]
+    mount, = container["volumes"]
+    destination = mount["container"]
+    name = f"nut-replay-{uuid.uuid4().hex}"
+    volume = f"{mount['host']}-{name}"
+    source = volume
+    run("docker", "volume", "create", volume)
+    try:
+        for phase in ("fresh", "replacement"):
+            run(
+                "docker", "run", "--pull=never", "--name", name, "--network=none", "--read-only", "--cap-drop=ALL",
+                "--mount", f"type=volume,src={source},dst={destination}",
+                "--mount", f"type=bind,src={root / 'scripts/container_state_probe.py'},dst=/qualification/probe.py,readonly",
+                "--mount", f"type=bind,src={root / 'tests/fixtures/upsd/snmp-ups-multi.json'},dst=/qualification/ups.json,readonly",
+                "-e", f"PIPHI_NUT_STATE_PATH={container['environment']['PIPHI_NUT_STATE_PATH']}",
+                "-e", "PIPHI_CONTAINER_ID=nut-release", "-e", "PIPHI_INTEGRATION_INTERNAL_TOKEN=qualification-token",
+                "--entrypoint", "python", image, "/qualification/probe.py", phase,
+            )
+            mounts = json.loads(run("docker", "inspect", name).stdout)[0]["Mounts"]
+            previous, = [item for item in mounts if item["Destination"] == destination]
+            assert previous["Type"] == "volume" and previous["RW"] and previous["Name"] == volume
+            source = previous["Name"]
+            run("docker", "rm", name)
+    finally:
+        run("docker", "rm", "--force", name, check=False)
+        run("docker", "volume", "rm", volume, check=False)
+
+
 def qualify(args: argparse.Namespace) -> dict[str, Any]:
     validate_image_metadata(args)
-    name = f"nut-release-{os.getpid()}"
+    qualify_storage(args.image)
+    name = f"nut-release-{uuid.uuid4().hex}"
     helper = f"nut-upsd-{os.getpid()}"
     network = f"nut-qualification-{os.getpid()}"
     temporary = tempfile.TemporaryDirectory(prefix="nut-qualification-")
@@ -130,8 +162,9 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         "--network", network,
         "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=16m",
-        "--tmpfs", "/data:rw,nosuid,nodev,noexec,uid=65532,gid=65532,size=16m",
+        "--mount", f"type=volume,src={name}-data,dst=/data",
         "--env", "PIPHI_NUT_STATE_PATH=/data/nut-state.json",
+        "--env", "PIPHI_CONTAINER_ID=nut-release", "--env", "PIPHI_INTEGRATION_INTERNAL_TOKEN=qualification-token",
         "--publish", "127.0.0.1::8090", args.image,
     )
     auth = {"x-container-id": "nut-release", "x-piphi-integration-token": "qualification-token"}
@@ -141,7 +174,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         wait_for(lambda: request(host_port, "GET", "/health")[0] == 200, timeout=30, description="healthy runtime")
         if request(host_port, "GET", "/diagnostics")[0] != 401:
             raise AssertionError("diagnostics did not fail closed")
-        if request(host_port, "GET", "/diagnostics", headers={**auth, "x-piphi-integration-token": "wrong"})[0] not in {401, 503}:
+        if request(host_port, "GET", "/diagnostics", headers={**auth, "x-piphi-integration-token": "wrong"})[0] != 401:
             raise AssertionError("unconfigured runtime accepted an invalid token")
         payload = {
             "id": "exact-image", "config_id": "exact-image", "device_id": "exact-image",
@@ -196,6 +229,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         }
     finally:
         run("docker", "rm", "--force", name, check=False)
+        run("docker", "volume", "rm", f"{name}-data", check=False)
         run("docker", "rm", "--force", helper, check=False)
         run("docker", "network", "rm", network, check=False)
         temporary.cleanup()

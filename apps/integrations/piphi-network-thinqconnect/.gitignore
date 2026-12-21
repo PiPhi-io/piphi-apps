@@ -16,7 +16,6 @@ eggs/
 .eggs/
 lib/
 !src/piphi_network_thinqconnect/lib/
-!src/piphi_network_thinqconnect/lib/simulator.py
 lib64/
 parts/
 sdist/

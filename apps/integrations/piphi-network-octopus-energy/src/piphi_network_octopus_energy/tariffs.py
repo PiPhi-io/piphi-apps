@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from .settings import reject_legacy_provider
+
 API_ORIGIN = "https://api.octopus.energy"
 CODE = re.compile(r"[A-Z0-9-]{3,80}\Z")
 SINGLE_REGISTER_TARIFF = re.compile(r"E-1R-(?P<product>[A-Z0-9-]+)-(?P<region>[A-P])\Z")
@@ -142,6 +144,7 @@ async def _get_with_retries(
     sleep: Sleep = asyncio.sleep,
 ) -> httpx.Response:
     for attempt in range(MAX_RETRIES):
+        reject_legacy_provider()
         try:
             response = await client.get(url, params=params)
         except (httpx.TimeoutException, httpx.NetworkError):
@@ -165,6 +168,7 @@ async def fetch_rates(
     transport: httpx.AsyncBaseTransport | None = None,
     sleep: Sleep = asyncio.sleep,
 ) -> TariffRates:
+    reject_legacy_provider()
     product, tariff, _region = normalize_codes(product_code, tariff_code)
     instant = now or datetime.now(UTC)
     if instant.tzinfo is None:

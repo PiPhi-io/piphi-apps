@@ -9,25 +9,31 @@ import random
 import sqlite3
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import wraps
 from typing import Any
+from weakref import WeakValueDictionary
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
     AutomationRegistry,
+    RuntimeConfigSnapshot,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
     build_runtime_identity,
+    build_sync_response,
     create_runtime_starter,
     schedule_telemetry_delivery,
 )
 
 from .contract import CAPABILITIES, COMMANDS
 from .composite_model import normalize_composites
-from .modbus_tcp import ModbusTCPClient, read_holding_register
+from .modbus_tcp import ModbusTCPClient, read_holding_register, validate_write_target, write_guard
 from .modbus_model import entity_response, normalize_snapshot
 from .profile_codec import profile_hash
+from .runtime_auth import managed_credentials
+from . import pulse_journal, removal_journal
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 from .sidecar_client import ModbusSidecarClient, SidecarError
@@ -61,74 +67,312 @@ tcp_clients: dict[str, ModbusTCPClient] = {}
 tcp_client_factory: Callable[..., ModbusTCPClient] = ModbusTCPClient
 
 
-def _pulse_journal_path() -> str:
-    return os.getenv(
-        "PIPHI_MODBUS_PULSE_JOURNAL_PATH", "./data/modbus-pulse-resets.sqlite3"
-    )
+pending_pulse_resets = pulse_journal.pending_pulse_resets
+_busy_targets: set[str] = set()
+# Fail closed even if the journal could not be written or disappears mid-attempt.
+_removal_holds: set[str] = set()
+_inflight_snapshots: dict[object, tuple[set[str], int]] = {}
 
 
-def _pulse_journal() -> sqlite3.Connection:
-    path = _pulse_journal_path()
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    connection = sqlite3.connect(path)
-    connection.execute(
-        """
-        CREATE TABLE IF NOT EXISTS pending_pulse_resets (
-            config_id TEXT NOT NULL,
-            command_id TEXT NOT NULL,
-            point_ids TEXT NOT NULL,
-            reset_values TEXT NOT NULL,
-            created_at REAL NOT NULL,
-            PRIMARY KEY (config_id, command_id)
+def _generation_floor(config_id: str) -> int | None:
+    generations = [generation for ids, generation in _inflight_snapshots.values() if config_id in ids]
+    current = config_sync.process_state.current_generation
+    if current is not None:
+        generations.append(current)
+    return max(generations, default=None)
+
+
+def pending_removal_ids() -> set[str]:
+    try:
+        return _removal_holds.union(removal_journal.pending())
+    except (OSError, sqlite3.Error, removal_journal.RemovalHeld):
+        raise HTTPException(503, detail={"error": "modbus_journal_unavailable", "retryable": True}) from None
+
+
+def snapshot_baseline():
+    try:
+        return removal_journal.owner_key(), dict(registry.entries), removal_journal.fences()
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, detail={"error": "modbus_journal_unavailable", "retryable": True}) from None
+
+
+# One runtime event loop. Only full inventories share this gate; commands
+# and individual configuration changes retain their per-target reservations.
+_snapshot_locks: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakValueDictionary()
+# A durable floor alone cannot distinguish a verified empty inventory from
+# an empty registry during boot. Only a completed inventory establishes this.
+_verified_inventory: tuple[str, int] | None = None
+
+
+def snapshot_lock() -> asyncio.Lock:
+    # A contended asyncio.Lock is bound to its runtime's loop.
+    return _snapshot_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
+
+async def reconcile_snapshot(snapshot: RuntimeConfigSnapshot):
+    owner = removal_journal.owner_key()
+    async with snapshot_lock():
+        if owner != removal_journal.owner_key():
+            raise TargetConflict("modbus_owner_changed")
+        return await reconcile_locked(snapshot)
+
+
+def _digest(data) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _review_digest(snapshot: RuntimeConfigSnapshot) -> str:
+    # Hash the typed profiles explicitly: the SDK base snapshot annotates
+    # them as RuntimeConfig, which can otherwise drop Modbus-specific fields.
+    data = snapshot.model_dump(mode="json", exclude={"configs"})
+    data["configs"] = [config.model_dump(mode="json") for config in snapshot.configs]
+    return _digest(data)
+
+
+def _restored_profile(config: DeviceConfig, fence: removal_journal.Fence | None) -> DeviceConfig:
+    # Core's push explicitly materializes the SDK's device_id fallback. A
+    # saved row may omit it. Only supply that same ID when the original
+    # authorization proves it, preserving older implicit-ID authorizations.
+    if config.device_id is None and fence and fence.authorized_profile:
+        explicit = config.model_copy(update={"device_id": config.id})
+        if removal_journal.fingerprint(explicit) == fence.authorized_profile:
+            return explicit
+    return config
+
+
+def _matches_profile(snapshot: RuntimeConfigSnapshot, config: DeviceConfig, entry: dict[str, Any]) -> bool:
+    expected = make_entry(config)
+    if any(entry.get(field) != expected[field] for field in (
+        "device_id", "container_id", "integration_id", "host",
+    )):
+        return False
+    actual = entry.get("config", {})
+    excluded = set()
+    if entry.get("restored_from_core"):
+        # The fixed Modbus client does not consume service discovery. Only
+        # allow the two mirrored Core injections to be absent on pull. Never
+        # project the original request used for the durable receipt digest.
+        names = {"services", "service_bindings"}
+        envelope = snapshot.model_extra or {}
+        bindings = envelope.get("services")
+        if (names.isdisjoint(actual) and isinstance(bindings, dict) and bindings
+                and all(obj.get(name) == bindings for obj in (envelope, config.model_extra or {})
+                        for name in names)):
+            excluded = names
+        if actual.get("device_id") is None and config.device_id == config.id:
+            config = config.model_copy(update={"device_id": None})
+    return (entry.get("verified_profile") == _digest(config.model_dump(mode="json", exclude=excluded))
+            and actual == config.model_dump(exclude=excluded | {"api_key"}))
+
+
+def _matches_inventory(snapshot: RuntimeConfigSnapshot, owner: str) -> bool:
+    ids = {config.id for config in snapshot.configs}
+    if (len(ids) != len(snapshot.configs) or ids != set(registry.ids())
+            or ids.intersection(snapshot.deleted_config_ids) or pending_removal_ids()):
+        return False
+    fences = removal_journal.fences()
+    if any(key not in ids and fence.authorized_profile for key, fence in fences.items()):
+        return False
+    for config in snapshot.configs:
+        key = config.id
+        entry = registry.get(key)
+        if (not entry or entry.get("owner_key") != owner or entry.get("config_id") != key
+                or not _matches_profile(snapshot, config, entry)):
+            return False
+        fence = fences.get(key)
+        if fence and fence.authorized_profile != removal_journal.fingerprint(config):
+            return False
+        if config.transport in {"rtu_sidecar", "ascii_sidecar"}:
+            client = sidecar_clients.get(key)
+            if not client or not fence or not fence.binding:
+                return False
+            try:
+                removal_journal.validate(removal_journal.Reservation(
+                    key, owner, fence.authorized_profile, fence.revision, fence.binding,
+                ), client)
+            except removal_journal.RemovalHeld:
+                return False
+        elif ((config.points and key not in tcp_clients)
+              or (entry.get("journaled") and not fence)
+              or (fence and fence.binding != removal_journal.LOCAL)):
+            return False
+    return True
+
+
+async def reconcile_locked(snapshot: RuntimeConfigSnapshot, *, startup=None):
+    global _verified_inventory
+    owner = removal_journal.owner_key()
+    try:
+        decision = removal_journal.snapshot_decision(owner)
+        durable = decision.generation if decision else None
+        current = config_sync.process_state.current_generation
+        if current is None:
+            _verified_inventory = None
+        if durable is not None and (current is None or durable > current):
+            current = config_sync.mark_generation(durable)
+        generation = snapshot.generation
+        if (startup is None and generation is not None and generation == current == durable
+                and _verified_inventory == (owner, generation)
+                and decision.fingerprint == _review_digest(snapshot)
+                and _matches_inventory(snapshot, owner)):
+            ids = [config.id for config in snapshot.configs]
+            return build_sync_response(
+                status="synced", container_id=snapshot.container_id, reason=snapshot.reason,
+                generation=generation, applied=ids, active_config_ids=ids, removed=[],
+                metadata={"current_generation": generation, "applied_count": len(ids),
+                          "removed_count": 0, "idempotent": True},
+            )
+        if ((generation is not None and current is not None and generation <= current)
+                or (startup is None and generation is None and durable is not None)):
+            return config_sync.build_stale_response(snapshot=snapshot, active_config_ids=registry.ids())
+
+        reviewed = _review_digest(snapshot) if generation is not None else None
+        if startup is not None:
+            _, _, fences = startup
+            snapshot = snapshot.model_copy(update={"configs": [
+                _restored_profile(config, fences.get(config.id)) for config in snapshot.configs
+            ]})
+        result = await _apply_inventory(snapshot, startup=startup)
+        if generation is not None:
+            try:
+                if (result.applied != [config.id for config in snapshot.configs]
+                        or not _matches_inventory(snapshot, owner)):
+                    reviewed = None
+                removal_journal.commit_snapshot(owner, generation, reviewed)
+                _verified_inventory = (owner, generation) if reviewed else None
+            except (HTTPException, OSError, sqlite3.Error, OverflowError, removal_journal.RemovalHeld):
+                # The SDK marks the generation before returning. No other
+                # snapshot can observe it until the durable commit succeeds.
+                config_sync.process_state.current_generation = current
+                raise
+        elif startup is not None and durable is not None:
+            _verified_inventory = (owner, durable) if _matches_inventory(snapshot, owner) else None
+        return result
+    except (OSError, sqlite3.Error, OverflowError, removal_journal.RemovalHeld):
+        raise HTTPException(503, "modbus_inventory_not_committed") from None
+
+
+async def _apply_inventory(snapshot: RuntimeConfigSnapshot, *, startup=None):
+    """Recheck each target after any preceding sibling may have yielded."""
+    owner, entries, fences = startup or snapshot_baseline()
+    if owner != removal_journal.owner_key():
+        raise TargetConflict("modbus_owner_changed")
+    pending = pending_removal_ids()
+    incoming = set()
+    accepted = []
+    published = {}
+    for config in snapshot.configs:
+        key = make_entry(config)["config_id"]
+        if key in incoming or config.id != key:
+            # The kit uses id for both its diff and its applied-ID receipt.
+            raise TargetConflict("ambiguous_modbus_target")
+        incoming.add(key)
+        if key in pending:
+            if startup is None:
+                raise TargetConflict("modbus_removal_pending")
+            continue
+        fence = fences.get(key)
+        if fence and fence.authorized_profile != removal_journal.fingerprint(config):
+            if (startup is not None or snapshot.generation is None or fence.generation is None
+                    or snapshot.generation <= fence.generation):
+                continue
+        accepted.append(config)
+
+    def unchanged(key):
+        return (owner == removal_journal.owner_key() and registry.get(key) is entries.get(key)
+                and removal_journal.fences().get(key) == fences.get(key))
+
+    async def apply_one(config):
+        key = make_entry(config)["config_id"]
+        try:
+            if not unchanged(key):
+                raise TargetConflict("stale_modbus_snapshot")
+            await apply_config(config)
+            published[key] = registry.get(key)
+            if startup is not None:
+                published[key]["restored_from_core"] = True
+        except (ValueError, HTTPException, SidecarError, OSError) as exc:
+            if startup is None:
+                if isinstance(exc, (SidecarError, OSError)):
+                    raise HTTPException(503, "modbus_activation_failed") from None
+                if isinstance(exc, ValueError):
+                    raise TargetConflict("modbus_activation_rejected") from None
+                raise
+            logger.warning("modbus_startup_target_held")
+
+    async def remove_one(key):
+        if not unchanged(key):
+            raise TargetConflict("stale_modbus_snapshot")
+        return await remove_config(key)
+
+    authorized = {key for key, fence in fences.items() if fence.authorized_profile is not None}
+    missing = (set(entries) | pending | authorized).difference(incoming)
+    marker = object()
+    if snapshot.generation is not None:
+        if any(
+            key in missing and key not in pending and fences[key].generation is not None
+            and snapshot.generation <= fences[key].generation
+            for key in authorized
+        ):
+            raise TargetConflict("conflicting_modbus_omission")
+        # A tombstone is still a participant in every later full inventory.
+        # Persist its omission before the kit advances generation or replies.
+        omitted = {
+            key: fence for key, fence in fences.items()
+            if key not in incoming and key not in missing
+            and (fence.generation is None or snapshot.generation > fence.generation)
+        }
+        if omitted:
+            try:
+                removal_journal.advance_omissions(owner, omitted, snapshot.generation)
+            except (OSError, sqlite3.Error, removal_journal.RemovalHeld):
+                raise HTTPException(503, "modbus_omission_not_committed") from None
+        _inflight_snapshots[marker] = (set(incoming) | missing, snapshot.generation)
+    try:
+        if startup is not None:
+            # A failed pending retry must not prevent unrelated Core devices
+            # from starting. A present stale row is never a retry instruction.
+            for key in sorted(missing):
+                try:
+                    await remove_one(key)
+                except (HTTPException, TargetConflict):
+                    logger.warning("modbus_startup_cleanup_held")
+            missing.clear()
+        result = await config_sync.apply_snapshot(
+            snapshot=snapshot.model_copy(update={"configs": accepted}),
+            active_config_ids=sorted(missing),
+            apply_config=apply_one,
+            remove_config=remove_one,
+            get_active_config_ids=registry.ids,
         )
-        """
-    )
-    return connection
+        # The kit records every returning callback. An earlier target may have
+        # been retired/replaced while a later sibling awaited its probe.
+        if startup is None:
+            result.applied = [
+                key for key, entry in published.items()
+                if entry is not None and registry.get(key) is entry and key not in _removal_holds
+            ]
+            result.metadata["applied_count"] = len(result.applied)
+        return result
+    finally:
+        _inflight_snapshots.pop(marker, None)
 
 
-def remember_pulse_reset(config_id: str, binding: Any) -> None:
-    with closing(_pulse_journal()) as connection, connection:
-        connection.execute(
-            """
-            INSERT OR REPLACE INTO pending_pulse_resets
-                (config_id, command_id, point_ids, reset_values, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                config_id,
-                binding.id,
-                json.dumps(list(binding.point_ids)),
-                json.dumps(list(binding.reset_values or [])),
-                time.time(),
-            ),
-        )
+class TargetConflict(ValueError):
+    """The requested registry entry is busy or no longer current."""
 
 
-def complete_pulse_reset(config_id: str, command_id: str) -> None:
-    with closing(_pulse_journal()) as connection, connection:
-        connection.execute(
-            "DELETE FROM pending_pulse_resets WHERE config_id = ? AND command_id = ?",
-            (config_id, command_id),
-        )
-
-
-def pending_pulse_resets(config_id: str) -> list[tuple[str, list[str], list[bool]]]:
-    if not os.path.exists(_pulse_journal_path()):
-        return []
-    with closing(_pulse_journal()) as connection, connection:
-        rows = connection.execute(
-            """
-            SELECT command_id, point_ids, reset_values
-            FROM pending_pulse_resets WHERE config_id = ? ORDER BY created_at
-            """,
-            (config_id,),
-        ).fetchall()
-    return [
-        (str(command_id), list(json.loads(point_ids)), list(json.loads(reset_values)))
-        for command_id, point_ids, reset_values in rows
-    ]
+@contextmanager
+def _exclusive_target(config_id: str):
+    # Recovery, configuration changes and pulses all run on the runtime loop.
+    # Never queue a pulse behind a change to its sidecar mapping.
+    if config_id in _busy_targets:
+        raise TargetConflict("modbus_target_busy")
+    _busy_targets.add(config_id)
+    try:
+        yield
+    finally:
+        _busy_targets.remove(config_id)
 
 
 def configured_poll_groups(config: DeviceConfig) -> list[dict[str, Any]]:
@@ -218,6 +462,30 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    if not config.container_id:
+        config = config.model_copy(update={"container_id": managed_credentials()[0] or None})
+    entry = make_entry(config)
+    config_id = str(entry["config_id"])
+    with _exclusive_target(config_id):
+        if config_id in pending_removal_ids():
+            raise TargetConflict("modbus_removal_pending")
+        entry["owner_key"] = removal_journal.owner_key()
+        fence = removal_journal.fences().get(config_id)
+        serial = config.transport in {"rtu_sidecar", "ascii_sidecar"}
+        if not serial and (
+            config_id in sidecar_clients or
+            (fence and fence.authorized_profile and fence.binding != removal_journal.LOCAL)
+        ):
+            raise TargetConflict("explicit_serial_removal_required")
+        entry["journaled"] = serial or fence is not None
+        try:
+            if await _apply_config(config, entry, fence):
+                entry["verified_profile"] = _digest(config.model_dump(mode="json"))
+        except (sqlite3.Error, removal_journal.RemovalHeld):
+            raise HTTPException(503, "modbus_activation_held") from None
+
+
+def verify_config_profile(config: DeviceConfig) -> None:
     if config.points:
         digest = profile_hash(
             profile_id=config.profile_id,
@@ -234,37 +502,60 @@ async def apply_config(config: DeviceConfig) -> None:
             declared_digest=config.profile_sha256,
             signature=config.profile_signature,
         )
-    entry = make_entry(config)
+
+
+def _detach(config_id: str) -> None:
+    point_models.pop(config_id, None)
+    composite_models.pop(config_id, None)
+    sidecar_clients.pop(config_id, None)
+    sidecar_replay.pop(config_id, None)
+    registry.remove(config_id)
+
+
+async def _activate_serial(config, entry, client):
+    """A crash at any point before authorization leaves a cleanup obligation."""
+    key = entry["config_id"]
+    payload = sidecar_config_payload(config)
+    if entry["owner_key"] != removal_journal.owner_key():
+        raise removal_journal.RemovalHeld()
+    attempt = removal_journal.begin_activation(key, config, client, _generation_floor(key))
+    _detach(key)
+    _removal_holds.add(key)
+    try:
+        receipt = await client.configure(payload)
+        if (not isinstance(receipt, dict) or receipt.get("status") != "configured"
+                or receipt.get("config_id") != key or receipt.get("ok", True) is not True):
+            raise SidecarError("invalid_serial_configuration_acknowledgement")
+        snapshot = await client.snapshot(key)
+        if (not isinstance(snapshot, dict) or snapshot.get("connected") is not True
+                or snapshot.get("config_id", key) != key):
+            raise ValueError("serial_configuration_probe_failed")
+    except BaseException:
+        # Only a verified cleanup may discharge the reservation after an
+        # ambiguous provider outcome. Never authorize a failed probe.
+        try:
+            removal_journal.validate(attempt, client)
+            await client.deconfigure(key)
+            removal_journal.complete(attempt, client, _generation_floor(key))
+            _removal_holds.discard(key)
+        except (OSError, sqlite3.Error, SidecarError, removal_journal.RemovalHeld):
+            logger.warning("modbus_activation_cleanup_pending config_id=%s", key)
+        raise
+    removal_journal.validate(attempt, client)
+    removal_journal.authorize(key, config, attempt, _generation_floor(key))
+    _removal_holds.discard(key)
+    registry.set(key, entry)
+    sidecar_clients[key] = client
+    return snapshot
+
+
+async def _apply_config(config: DeviceConfig, entry: dict[str, Any], fence: removal_journal.Fence | None) -> bool:
+    """Return whether the published profile was verified for receipt replay."""
+    verify_config_profile(config)
     config_id = str(entry["config_id"])
     if config.transport in {"rtu_sidecar", "ascii_sidecar"}:
         client = sidecar_client_factory()
-        sidecar_payload = sidecar_config_payload(config)
-        previous_entry = registry.get(config_id)
-        try:
-            await client.configure(sidecar_payload)
-            snapshot = await client.snapshot(config_id)
-            if not snapshot.get("connected"):
-                raise ValueError("serial_configuration_probe_failed")
-            if await recover_sidecar_pulses(config_id, client):
-                snapshot = await client.snapshot(config_id)
-        except BaseException:
-            previous_config = (
-                DeviceConfig.model_validate(previous_entry["config"])
-                if previous_entry is not None
-                else None
-            )
-            try:
-                if previous_config is not None and previous_config.transport in {
-                    "rtu_sidecar", "ascii_sidecar"
-                }:
-                    await client.configure(sidecar_config_payload(previous_config))
-                elif previous_entry is None:
-                    await client.deconfigure(config_id)
-            except SidecarError:
-                logger.error("modbus_sidecar_rollback_failed config_id=%s", config_id)
-            raise
-        registry.set(config_id, entry)
-        sidecar_clients[config_id] = client
+        snapshot = await _activate_serial(config, entry, client)
         await sync_sidecar_entry(entry, client, snapshot=snapshot)
         sidecar_replay[config_id] = {
             "cursor": int(snapshot.get("latest_sequence") or 0),
@@ -280,7 +571,14 @@ async def apply_config(config: DeviceConfig) -> None:
             {"transport": config.transport, "alias": config.alias},
         )
         initialize_poll_schedule(entry, config)
-        return
+        return True
+
+    def authorize_local():
+        if entry["owner_key"] != removal_journal.owner_key():
+            raise removal_journal.RemovalHeld()
+        if fence:
+            removal_journal.authorize(config_id, config, fence, _generation_floor(config_id))
+
     if config.points:
         client = tcp_client_factory(
             config.host,
@@ -296,26 +594,16 @@ async def apply_config(config: DeviceConfig) -> None:
                 point.get("quality") == "good" for point in snapshot.get("points", [])
             ):
                 raise ValueError("network_configuration_probe_failed")
+            authorize_local()
         except BaseException:
             await client.close()
             raise
         previous_tcp = tcp_clients.get(config_id)
-        previous_sidecar = sidecar_clients.get(config_id)
-        if previous_sidecar is not None:
-            try:
-                await previous_sidecar.deconfigure(config_id)
-            except BaseException:
-                await client.close()
-                raise
-        if await recover_tcp_pulses(config_id, client, config):
-            snapshot = await client.snapshot(config.points)
         registry.set(config_id, entry)
         tcp_clients[config_id] = client
         _store_tcp_snapshot(entry, snapshot)
         if previous_tcp is not None:
             await previous_tcp.close()
-        sidecar_clients.pop(config_id, None)
-        sidecar_replay.pop(config_id, None)
         append_runtime_event(
             "runtime.config.applied",
             entry,
@@ -326,15 +614,17 @@ async def apply_config(config: DeviceConfig) -> None:
             },
         )
         initialize_poll_schedule(entry, config)
-        return
+        return True
+    reading = None
+    if fence and config.register_address is not None:
+        reading = await read_holding_register(
+            config.host, config.register_address, config.unit_id if config.unit_id is not None else 1,
+        )
+    authorize_local()
     registry.set(config_id, entry)
     previous_tcp = tcp_clients.pop(config_id, None)
     if previous_tcp is not None:
         await previous_tcp.close()
-    previous_sidecar = sidecar_clients.pop(config_id, None)
-    if previous_sidecar is not None:
-        await previous_sidecar.deconfigure(config_id)
-    sidecar_replay.pop(config_id, None)
     registry.update_state(
         config_id,
         {
@@ -345,17 +635,35 @@ async def apply_config(config: DeviceConfig) -> None:
         },
         device_id=entry["device_id"],
     )
-    if config.register_address is not None:
-        await refresh_entry(entry)
+    verified = True
+    if reading is not None:
+        _publish_register(entry, reading.value)
+    elif config.register_address is not None:
+        # apply_config already owns this target.
+        verified = (await _refresh_entry_locked(entry)).get("connected") is True
     append_runtime_event(
         "runtime.config.applied",
         entry,
         {"host": config.host, "alias": config.alias},
     )
     initialize_poll_schedule(entry, config)
+    return verified
 
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    with _exclusive_target(str(entry["config_id"])):
+        return await _refresh_entry_locked(entry)
+
+
+def _require_current_entry(entry: dict[str, Any]) -> None:
+    if registry.get(str(entry["config_id"])) is not entry:
+        raise TargetConflict("stale_modbus_entry")
+
+
+async def _refresh_entry_locked(entry: dict[str, Any]) -> dict[str, Any]:
+    _require_current_entry(entry)
+    if entry["config_id"] in pending_removal_ids():
+        raise TargetConflict("modbus_removal_pending")
     config = DeviceConfig.model_validate(entry["config"])
     if config.transport in {"rtu_sidecar", "ascii_sidecar"}:
         client = sidecar_clients.get(str(entry["config_id"]))
@@ -367,10 +675,11 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             await client.refresh(str(entry["config_id"]))
             return await sync_sidecar_entry(entry, client)
         except (SidecarError, TypeError, ValueError) as exc:
+            # A failed refresh may have yielded; never rebind a replaced entry.
+            _require_current_entry(entry)
             try:
-                await client.configure(sidecar_config_payload(config))
-                snapshot = await client.snapshot(str(entry["config_id"]))
-                recovered_state = await sync_sidecar_entry(entry, client)
+                snapshot = await _activate_serial(config, entry, client)
+                recovered_state = await sync_sidecar_entry(entry, client, snapshot=snapshot)
                 sidecar_replay[str(entry["config_id"])] = {
                     "cursor": int(snapshot.get("latest_sequence") or 0),
                     "stream_id": str(snapshot.get("stream_id") or ""),
@@ -382,8 +691,9 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
                     {"reason": "configuration_reapplied"},
                 )
                 return recovered_state
-            except (SidecarError, TypeError, ValueError):
-                pass
+            except (SidecarError, TypeError, ValueError, sqlite3.Error, removal_journal.RemovalHeld):
+                if registry.get(entry["config_id"]) is not entry:
+                    return {"connected": False, "quality": "unavailable", "transport": config.transport}
             state = {
                 "connected": False,
                 "transport": config.transport,
@@ -425,7 +735,11 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         state = {"connected": False, "reason": "register_read_failed"}
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
         return state
-    metrics = {"connected": True, "holding_register_value": reading.value}
+    return _publish_register(entry, reading.value)
+
+
+def _publish_register(entry: dict[str, Any], value: int) -> dict[str, Any]:
+    metrics = {"connected": True, "holding_register_value": value}
     registry.update_state(entry["config_id"], metrics, device_id=entry["device_id"])
     task = schedule_telemetry_delivery(
         process_state=runtime.process_state,
@@ -466,6 +780,9 @@ async def poll_due_groups(*, now: float | None = None) -> None:
     for _, entry, group in sorted(
         due, key=lambda item: (item[0], str(item[1]["config_id"]), item[2]["id"])
     ):
+        config_id = str(entry["config_id"])
+        if registry.get(config_id) is not entry or config_id in _busy_targets or config_id in _removal_holds:
+            continue
         await poll_group(entry, group, now=current)
 
 
@@ -503,6 +820,8 @@ async def poll_group(
         else:
             state = await refresh_entry(entry)
     except (SidecarError, TimeoutError, OSError, ValueError) as exc:
+        if registry.get(config_id) is not entry:
+            return {"connected": False, "poll_outcome": "failed"}
         logger.warning(
             "modbus_poll_group_failed config_id=%s group_id=%s error=%s",
             config_id,
@@ -548,19 +867,51 @@ async def poll_group(
 
 
 async def remove_config(config_id: str) -> bool:
-    point_models.pop(config_id, None)
-    composite_models.pop(config_id, None)
-    sidecar_client = sidecar_clients.pop(config_id, None)
-    if sidecar_client is not None:
+    with _exclusive_target(config_id):
         try:
-            await sidecar_client.deconfigure(config_id)
-        except SidecarError:
-            logger.warning("modbus_sidecar_deconfigure_failed config_id=%s", config_id)
-    sidecar_replay.pop(config_id, None)
+            return await _remove_config(config_id)
+        except (OSError, sqlite3.Error, removal_journal.RemovalHeld, SidecarError):
+            _removal_holds.add(config_id)
+            logger.warning("modbus_removal_held config_id=%s", config_id)
+            raise HTTPException(503, detail={
+                "error": "modbus_sidecar_removal_pending", "config_id": config_id, "retryable": True,
+            }) from None
+
+
+async def _remove_config(config_id: str) -> bool:
+    entry = registry.get(config_id)
+    # A cold registry is not proof of absence. Only never-journaled local
+    # clients can be closed without accessing the lifecycle store.
+    tracked = entry is None or entry.get("journaled", False)
+    if tracked and entry is not None and entry["owner_key"] != removal_journal.owner_key():
+        raise removal_journal.RemovalHeld()
+    row = removal_journal.pending().get(config_id) if tracked else None
+    fence = removal_journal.fences().get(config_id) if tracked else None
+    client = sidecar_clients.get(config_id)
+    if row is not None:
+        client = client or sidecar_client_factory()
+        removal_journal.promote(row, client, _generation_floor(config_id))
+    elif fence and fence.authorized_profile:
+        if fence.binding == removal_journal.LOCAL:
+            removal_journal.retire_local(config_id, fence, _generation_floor(config_id))
+            _removal_holds.discard(config_id)
+        else:
+            client = client or sidecar_client_factory()
+            row = removal_journal.begin_cleanup(config_id, fence, client, _generation_floor(config_id))
+    elif config_id in _removal_holds or (tracked and entry is not None):
+        raise removal_journal.RemovalHeld()
+    if row is not None:
+        _removal_holds.add(config_id)
+    _detach(config_id)
     tcp_client = tcp_clients.pop(config_id, None)
     if tcp_client is not None:
         await tcp_client.close()
-    entry = registry.remove(config_id)
+    if row is not None:
+        await client.deconfigure(config_id)
+        removal_journal.complete(row, client, _generation_floor(config_id))
+        _removal_holds.discard(config_id)
+    if entry is None and (row or (fence and fence.authorized_profile)):
+        entry = {"config_id": config_id, "container_id": managed_credentials()[0], "integration_id": INTEGRATION_ID}
     if entry is None:
         return False
     append_runtime_event(
@@ -685,6 +1036,8 @@ async def sync_tcp_entry(
     config = DeviceConfig.model_validate(entry["config"])
     selected_points = config.points if points is None else points
     snapshot = await client.snapshot(selected_points)
+    _require_current_entry(entry)
+    validate_write_target()
     return _store_tcp_snapshot(entry, snapshot, points=points)
 
 
@@ -789,6 +1142,8 @@ async def sync_sidecar_entry(
     config_id = str(entry["config_id"])
     if snapshot is None:
         snapshot = await client.snapshot(config_id)
+    _require_current_entry(entry)
+    validate_write_target()
     config = DeviceConfig.model_validate(entry["config"])
     if not config.writes_enabled:
         for raw_point in snapshot.get("points", []):
@@ -869,6 +1224,8 @@ def sidecar_config_payload(config: DeviceConfig) -> dict[str, Any]:
         exclude={
             "api_key",
             "base_url",
+            "services",
+            "service_bindings",
             "composites",
             "coil_commands",
             "poll_groups",
@@ -970,6 +1327,7 @@ def polling_diagnostics() -> dict[str, Any]:
         config = DeviceConfig.model_validate(entry["config"])
         schedule = entry.get("poll_schedule", {})
         diagnostics[config_id] = {
+            "unresolved_pulse": pulse_journal.has_pending(config_id),
             "transport": config.transport,
             "profile_id": config.profile_id,
             "poll_health": entry.get("poll_health", "unknown"),
@@ -1042,31 +1400,86 @@ def resolve_coil_command(config: DeviceConfig, args: dict[str, Any]):
     return command, [point_by_id[point_id] for point_id in command.point_ids]
 
 
-async def recover_sidecar_pulses(
-    config_id: str, client: ModbusSidecarClient
-) -> bool:
-    pending = pending_pulse_resets(config_id)
-    for command_id, point_ids, reset_values in pending:
-        await client.write_coils(config_id, point_ids, reset_values)
-        complete_pulse_reset(config_id, command_id)
-    return bool(pending)
+def _exclusive_command(execute):
+    @wraps(execute)
+    async def guarded(*, config_id, device_id, command, args):
+        if config_id in _busy_targets and command != "refresh" and pulse_journal.has_pending(config_id):
+            raise ValueError("unresolved_pulse")
+        # Resolve the entry, client, bindings and write permissions only after
+        # acquiring the target. Hold it through transport waits and read-back.
+        with _exclusive_target(config_id):
+            entry = registry.get(config_id)
+            if entry is None:
+                return await execute(config_id=config_id, device_id=device_id, command=command, args=args)
+            config = DeviceConfig.model_validate(entry["config"])
+            clients = sidecar_clients if config.transport in {"rtu_sidecar", "ascii_sidecar"} else tcp_clients
+            client = clients.get(config_id)
+            owner = removal_journal.owner_key()
+
+            def validate():
+                _require_current_entry(entry)
+                if config_id in pending_removal_ids():
+                    raise TargetConflict("modbus_removal_pending")
+                if (
+                    clients.get(config_id) is not client
+                    or removal_journal.owner_key() != owner or entry["owner_key"] != owner
+                    or (config.container_id and config.container_id != managed_credentials()[0])
+                    or DeviceConfig.model_validate(entry["config"]) != config
+                ):
+                    raise TargetConflict("modbus_target_changed")
+
+            validate()
+            token = write_guard.set(validate)
+            try:
+                result = await execute(config_id=config_id, device_id=device_id, command=command, args=args)
+                validate()
+                return result
+            finally:
+                write_guard.reset(token)
+    return guarded
 
 
-async def recover_tcp_pulses(
-    config_id: str, client: ModbusTCPClient, config: DeviceConfig
-) -> bool:
-    points_by_id = {point.id: point for point in config.points}
-    pending = pending_pulse_resets(config_id)
-    for command_id, point_ids, reset_values in pending:
-        try:
-            points = [points_by_id[point_id] for point_id in point_ids]
-        except KeyError as exc:
-            raise ValueError("pending_pulse_profile_mismatch") from exc
-        await client.write_coils(points, reset_values)
-        complete_pulse_reset(config_id, command_id)
-    return bool(pending)
+async def _run_coils(config_id, config, binding, client, write):
+    if binding.pulse_seconds is None:
+        return await write(binding.values)
+
+    async def confirmed(values):
+        result = await write(values)
+        if config.transport in {"rtu_sidecar", "ascii_sidecar"}:
+            if (
+                not isinstance(result, dict)
+                or result.get("ok") is not True
+                or result.get("point_ids") != binding.point_ids
+                or result.get("config_id", config_id) != config_id
+            ):
+                raise ValueError("pulse_confirmation_mismatch")
+            actual = result.get("values")
+        else:
+            actual = result
+        if not isinstance(actual, list) or actual != values or any(type(value) is not bool for value in actual):
+            raise ValueError("pulse_confirmation_mismatch")
+        return result
+
+    # The command already owns the target, including for the reset.
+    entry = get_entry_or_404(config_id)
+    attempt = pulse_journal.begin(config_id, config, binding, client)
+    await confirmed(binding.values)
+    try:
+        await asyncio.sleep(binding.pulse_seconds)
+    finally:
+        _require_current_entry(entry)
+        clients = sidecar_clients if config.transport in {"rtu_sidecar", "ascii_sidecar"} else tcp_clients
+        if clients.get(config_id) is not client or config_id in pending_removal_ids():
+            raise TargetConflict("pulse_target_changed")
+        current = DeviceConfig.model_validate(entry["config"])
+        pulse_journal.claim_reset(attempt, current, client)
+        result = await confirmed(binding.reset_values)
+        validate_write_target()
+        pulse_journal.complete(attempt)
+    return result
 
 
+@_exclusive_command
 async def execute_sidecar_command(
     *, config_id: str, device_id: str, command: str, args: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1077,21 +1490,14 @@ async def execute_sidecar_command(
     config = DeviceConfig.model_validate(entry["config"])
     if command != "refresh" and not config.writes_enabled:
         raise ValueError("writes_disabled")
+    if command != "refresh" and pulse_journal.has_pending(config_id):
+        raise ValueError("unresolved_pulse")
     if command == "run_coil_command":
         binding, _ = resolve_coil_command(config, args)
-        if binding.pulse_seconds is not None:
-            remember_pulse_reset(config_id, binding)
-        result = await client.write_coils(
-            config_id, binding.point_ids, binding.values
+        result = await _run_coils(
+            config_id, config, binding, client,
+            lambda values: client.write_coils(config_id, binding.point_ids, values),
         )
-        if binding.pulse_seconds is not None:
-            try:
-                await asyncio.sleep(binding.pulse_seconds)
-            finally:
-                result = await client.write_coils(
-                    config_id, binding.point_ids, binding.reset_values or []
-                )
-            complete_pulse_reset(config_id, binding.id)
         await sync_sidecar_entry(entry, client)
         append_runtime_event(
             "modbus.coil_command.executed",
@@ -1129,6 +1535,7 @@ async def execute_sidecar_command(
     return result
 
 
+@_exclusive_command
 async def execute_tcp_command(
     *, config_id: str, device_id: str, command: str, args: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1139,17 +1546,13 @@ async def execute_tcp_command(
     config = DeviceConfig.model_validate(entry["config"])
     if command != "refresh" and not config.writes_enabled:
         raise ValueError("writes_disabled")
+    if command != "refresh" and pulse_journal.has_pending(config_id):
+        raise ValueError("unresolved_pulse")
     if command == "run_coil_command":
         binding, points = resolve_coil_command(config, args)
-        if binding.pulse_seconds is not None:
-            remember_pulse_reset(config_id, binding)
-        values = await client.write_coils(points, binding.values)
-        if binding.pulse_seconds is not None:
-            try:
-                await asyncio.sleep(binding.pulse_seconds)
-            finally:
-                values = await client.write_coils(points, binding.reset_values or [])
-            complete_pulse_reset(config_id, binding.id)
+        values = await _run_coils(
+            config_id, config, binding, client, lambda requested: client.write_coils(points, requested)
+        )
         await sync_tcp_entry(entry, client)
         append_runtime_event(
             "modbus.coil_command.executed",

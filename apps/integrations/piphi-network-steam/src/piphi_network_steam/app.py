@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import hmac
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .lifespan import lifespan
 from .runtime import router
+from .runtime_auth import authenticate
 
 
 def create_app() -> FastAPI:
@@ -20,17 +19,10 @@ def create_app() -> FastAPI:
     async def require_runtime_auth(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        if request.url.path == "/health":
-            return await call_next(request)
-        expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-        if not expected and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() != "true":
-            return JSONResponse(
-                status_code=503,
-                content={"detail": "runtime authentication is not configured"},
-            )
-        supplied = request.headers.get("X-PiPhi-Integration-Token", "")
-        if expected and not hmac.compare_digest(supplied, expected):
-            return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+        if request.scope["path"] != "/health":
+            denied = await authenticate(request)
+            if denied is not None:
+                return denied
         return await call_next(request)
 
     widget_dir = Path(os.getenv("PIPHI_WIDGET_DIR", Path.cwd() / "widgets"))

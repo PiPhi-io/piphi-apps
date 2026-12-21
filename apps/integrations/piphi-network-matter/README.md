@@ -7,36 +7,42 @@ This package is the Core-facing parent for the managed Matter sidecar. The paren
 - Commissioned endpoints project only clusters present in the authenticated snapshot: connectivity, On/Off, level, temperature, humidity, battery, contact, occupancy, and raw Matter illuminance. Only On/Off has mutating commands in this release.
 - Stable entity IDs in the form `matter:<controller-identity-hash>:<encoded-node-id>:<endpoint-id>` so replacing a fabric cannot collide with the previous controller.
 - `GET/POST /config`, `GET /entities`, `GET /state`, `POST /telemetry`, and `POST /command`.
+- Authenticated `GET /ui-config` supplies Core's form for an already commissioned endpoint. Submit its read-only `controller_identity_hash` with the string `node_id` and integer `endpoint_id` from entity metadata. `POST /config` verifies all three against a fresh sidecar snapshot before saving the optional string `alias` and boolean `enabled`. Disabling removes the endpoint from `/entities` and signals `device.state_changed` with `current: { connected: false, removed: true }`. The same identity can re-enable it. Commissioning uses the separate routes below.
 - Redacted `GET /diagnostics` and typed `GET /repairs` contracts for future PiPhi Core support workflows.
 - Authenticated `GET /preflight` proxies controller, selected-interface, and IPv6 readiness without exposing addresses or credentials.
 - Network-only commissioning plus an experimental, preflight-gated BLE/Wi-Fi provisioning API.
-- Confirmed node-scoped decommissioning removes parent endpoint configuration only after the sidecar removes fabric membership.
+- Node removal revokes endpoint control durably before dispatch. Controller absence does not prove physical fabric removal.
 - Confirmed backup quiesce/resume APIs let Core snapshot the sidecar volume while its exclusive fabric lease remains held.
 - Authenticated sidecar snapshot and event polling.
 - Cursor-expiry recovery by fetching a complete snapshot before resuming at the sidecar's latest cursor.
 - Optional Core REST telemetry delivery using the Runtime/TestKit-compatible headers and payload.
 - New and changed normalized entity state is pushed to Core automatically after snapshot reconciliation; delivery failures are reported separately from sidecar availability.
-- Actual state transitions also emit the advertised `device.state_changed` Runtime SDK event; initial discovery emits telemetry but not a false transition.
+- Core's authenticated `/config` replay binds each endpoint to its saved integration and configuration UUIDs. Draft IDs never route events. A failed removal keeps its event ID across retries on subsequent polls so Core can deduplicate it.
+- Authenticated `POST /deconfigure` accepts Core's `{ "config": ... }` wrapper and clears that endpoint's preferences, event binding and control. It requests endpoint-only cleanup via `DELETE /v1/configs/:nodeId/:endpointId`. Discovery remains visible without commands, including after restart. Explicit configuration restores control.
 - A two-process regression harness proves authenticated parent-to-sidecar commands, Core telemetry delivery, explicit event-gap recovery, sidecar stream restart detection, and stable entity identity.
 
 ## Runtime configuration
 
 | Variable | Purpose |
 |---|---|
-| `PIPHI_MATTER_SIDECAR_URL` | Required sidecar base URL (for example `http://127.0.0.1:8710`). |
-| `PIPHI_MATTER_SIDECAR_TOKEN` | Required in production; sent only as a sidecar Bearer token. |
+| `PIPHI_MATTER_SIDECAR_URL` | Required literal loopback HTTP origin with port, e.g. `http://127.0.0.1:8710`. |
+| `PIPHI_MATTER_SIDECAR_TOKEN` | Required dedicated service credential; sent only as a sidecar Bearer token. |
 | `PIPHI_MATTER_CONFIG_PATH` | Alias/config persistence path. |
 | `PIPHI_MATTER_RECONCILE_INTERVAL_MS` | Event poll interval (minimum 250 ms). |
 | `PIPHI_MATTER_ALLOW_CONTROL` | Opt in to negotiated On/Off mutations; disabled by default. |
 | `PIPHI_TELEMETRY_ENDPOINT` | Optional PiPhi Core telemetry endpoint. |
-| `PIPHI_EVENTS_ENDPOINT` | Optional PiPhi Core event-ingest endpoint. |
-| `PIPHI_CONTAINER_ID` | Container identity header for Core delivery. |
-| `PIPHI_CONFIG_ID` | Core routing identity used in transition events. |
-| `PIPHI_INTEGRATION_INTERNAL_TOKEN` | Optional Core delivery token; sidecar fallback only when its dedicated token is absent. |
+| `PIPHI_EVENTS_ENDPOINT` | Optional override for `PIPHI_CORE_BASE_URL/api/v2/events/ingest`. |
+| `PIPHI_CONTAINER_ID` | Required Core container UUID; must match the `X-Container-Id` header and saved bindings. |
+| `PIPHI_INTEGRATION_ID` | Required Core installation UUID; must match saved bindings. |
+| `PIPHI_INTEGRATION_INTERNAL_TOKEN` | Required Core runtime credential, distinct from the service token. |
 
 Tokens and the sidecar URL are intentionally absent from public API responses. `/config` reports only whether authenticated sidecar access is configured.
-Managed installation generates one high-entropy sidecar token and injects the same value into the
-parent and sidecar; a missing token fails closed in every runtime mode.
+Managed installation must provision the same high-entropy service credential to both processes.
+Except for `/health`, the parent requires one `X-Container-Id` and one `X-PiPhi-Integration-Token`;
+it rejects `Authorization`. Core delivery uses a separate loopback HTTP origin. Neither client follows redirects.
+Draft `/config` requests validate only. Only Core's saved replay can persist a binding or enable commands.
+Missing or foreign restored bindings stop startup before polling. Restore matching Core identities
+and saved configuration before restarting; retain pending departure records.
 Aliases and endpoint enablement are persisted against the hashed controller identity as well as
 the node and endpoint IDs, preventing stale configuration from attaching to a replacement fabric.
 
@@ -51,9 +57,12 @@ SSID, and password are write-only and discarded after the request.
 Thread commissioning returns `410` and is deliberately outside this release. Thread credentials,
 border-router selection, routing qualification, and physical profiles require a separate workstream.
 
-Removing fabric membership is intentionally node-scoped. `POST /nodes/:nodeId/decommission`
-requires `confirm_node_id` to exactly match the URL. Successful removal also deletes the parent
-aliases for that node. It is not equivalent to disabling one endpoint.
+`POST /nodes/:nodeId/decommission` requires the reviewed `controller_identity_hash`,
+matching `confirm_node_id`, and `confirm_enrollment_id` if `GET /registry` shows an enrollment.
+All endpoints must have matching Core records with one verified owner. An uncertain outcome
+blocks reconfiguration across restarts. Repeating the request while pending checks inventory
+only. A connected controller reporting absence yields `controller_absent: true` and
+`physical_fabric_removal_confirmed: false`: upstream may have deleted only its local record.
 
 Disabling or uninstalling the parent integration must not delete the sidecar volume or silently
 decommission devices. To retire the controller, decommission reachable nodes first, take a final
@@ -69,8 +78,11 @@ path. A restore targets an empty volume and must never run concurrently with its
 
 - **Condition:** `switch_on == true|false`, using reconciled state no older than 60 seconds.
 - **Trigger:** `device.state_changed`, emitted only for an actual post-discovery state transition.
-- **Actions:** read-only `refresh`, plus opt-in `turn_on`, `turn_off`, and `toggle`; the parent rejects
-  commands not negotiated for the selected endpoint, and `toggle` requires an idempotency key.
+- **Actions:** read-only `refresh`, plus opt-in `turn_on` and `turn_off`. Toggle is disabled.
+  The parent rejects conflicting targets and commands not negotiated for the selected endpoint.
+  Confirmation requires a fresh sidecar readback and a subsequent connected snapshot agreeing on
+  the same controller, node, endpoint, and boolean OnOff value. A missing or conflicting observation
+  returns HTTP 422 `matter_write_unconfirmed` with `retryable: false`. Inspect state before acting again.
 
 Example command body:
 

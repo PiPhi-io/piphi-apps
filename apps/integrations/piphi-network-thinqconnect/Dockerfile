@@ -51,7 +51,7 @@ VOLUME ["/var/lib/piphi"]
 EXPOSE 3667
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import json, urllib.request; json.load(urllib.request.urlopen('http://127.0.0.1:3667/health', timeout=3))" || exit 1
+  CMD python -c "import json, os, urllib.request; port = int(os.getenv('PORT', '3667')); json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3))" || exit 1
 
 COPY --from=piphi-widget /widget/dist /app/widgets/thinqconnect-overview/dist
 COPY widgets/thinqconnect-overview/widget.manifest.json /app/widgets/thinqconnect-overview/widget.manifest.json

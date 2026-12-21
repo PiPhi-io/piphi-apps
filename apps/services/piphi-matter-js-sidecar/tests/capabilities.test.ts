@@ -12,7 +12,7 @@ test("normalizes negotiated Matter clusters without a global capability superset
     "battery_percent", "brightness_percent", "connected", "humidity_percent",
     "occupancy_detected", "switch_on", "temperature_c",
   ]);
-  assert.deepEqual(endpoint.commandBindings, ["refresh", "toggle", "turn_off", "turn_on"]);
+  assert.deepEqual(endpoint.commandBindings, ["refresh", "turn_off", "turn_on"]);
   assert.deepEqual(endpoint.state, {
     connected: true, switch_on: true, brightness_percent: 50, temperature_c: 22.45,
     humidity_percent: 41.5, occupancy_detected: true, battery_percent: 85,

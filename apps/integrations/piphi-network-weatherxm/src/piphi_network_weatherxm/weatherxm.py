@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from math import isfinite
 from time import perf_counter
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from pydantic import SecretStr
 
-from .settings import DEFAULT_WEATHERXM_BASE_URL
+from .settings import DEFAULT_WEATHERXM_BASE_URL, require_mobile_endpoint
 
 PLACEHOLDER_SECRETS = {"", "change-me", "your-api-token", "your-password", "your-email@example.com"}
 
@@ -37,6 +39,8 @@ class WeatherXMReading:
     latency_ms: int
     device: dict[str, Any]
     observed_at: datetime
+    fetched_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    qod_score: float | int | None = None
 
 
 class WeatherXMError(RuntimeError):
@@ -55,12 +59,16 @@ class WeatherXMClient:
         base_url: str | None = None,
         timeout: float = 10.0,
     ) -> None:
+        require_mobile_endpoint(base_url)
         self.api_token = None if is_placeholder_secret(api_token) else secret_value(api_token)
         self.username = None if is_placeholder_secret(username) else secret_value(username)
         self.password = None if is_placeholder_secret(password) else secret_value(password)
-        self.base_url = (base_url or DEFAULT_WEATHERXM_BASE_URL).rstrip("/")
         self.timeout = timeout
-        self._session = httpx.AsyncClient(timeout=timeout)
+        self._session = httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False)
+
+    @property
+    def base_url(self) -> str:
+        return DEFAULT_WEATHERXM_BASE_URL
 
     async def close(self) -> None:
         await self._session.aclose()
@@ -70,19 +78,18 @@ class WeatherXMClient:
         return payload if isinstance(payload, list) else []
 
     async def device(self, station_id: str) -> dict[str, Any]:
-        payload = await self._get_json(f"/me/devices/{station_id}")
+        if station_id in {"", ".", ".."}:
+            raise ValueError("explicit WeatherXM station_id is required")
+        payload = await self._get_json(f"/me/devices/{quote(station_id, safe='')}")
         return payload if isinstance(payload, dict) else {"id": station_id}
 
     async def latest_reading(self, station_id: str) -> WeatherXMReading:
         started = perf_counter()
         device = await self.resolve_device(station_id)
+        fetched_at = datetime.now(UTC)
         latency_ms = int((perf_counter() - started) * 1000)
         metrics, units, latest_timestamp = normalize_current_weather(device)
-        observed_at = parse_source_timestamp(latest_timestamp)
-        metrics["connected"] = True
-        metrics["api_latency_ms"] = latency_ms
-        units["connected"] = "bool"
-        units["api_latency_ms"] = "ms"
+        observed_at = parse_source_timestamp(latest_timestamp, now=fetched_at)
         return WeatherXMReading(
             metrics=metrics,
             units=units,
@@ -91,6 +98,8 @@ class WeatherXMClient:
             latency_ms=latency_ms,
             device=device,
             observed_at=observed_at,
+            fetched_at=fetched_at,
+            qod_score=device_quality(device),
         )
 
     async def resolve_device(self, station_id: str | None = None) -> dict[str, Any]:
@@ -102,7 +111,7 @@ class WeatherXMClient:
         try:
             response = await self._session.get(
                 f"{self.base_url}{path}",
-                headers=await self._headers(self._session),
+                headers=await self._headers(),
             )
             response.raise_for_status()
             return response.json()
@@ -115,17 +124,17 @@ class WeatherXMClient:
         except (ValueError, TypeError):
             raise WeatherXMError("provider_contract") from None
 
-    async def _headers(self, client: httpx.AsyncClient) -> dict[str, str]:
-        token = self.api_token or await self._login(client)
+    async def _headers(self) -> dict[str, str]:
+        token = self.api_token or await self._login()
         return {
             "accept": "application/json",
             "authorization": f"Bearer {token}",
         }
 
-    async def _login(self, client: httpx.AsyncClient) -> str:
+    async def _login(self) -> str:
         if not self.username or not self.password:
             raise ValueError("WeatherXM credentials require api_token or username/password")
-        response = await client.post(
+        response = await self._session.post(
             f"{self.base_url}/auth/login",
             headers={"accept": "application/json"},
             json={"username": self.username, "password": self.password},
@@ -152,26 +161,36 @@ def normalize_current_weather(device: dict[str, Any]) -> tuple[dict[str, float |
             metrics[capability_id] = value
             units[capability_id] = unit
 
-    metrics_payload = device.get("metrics")
-    if isinstance(metrics_payload, dict):
-        qod_score = metrics_payload.get("qod_score")
-        if is_number(qod_score):
-            metrics["qod_score"] = qod_score
-            units["qod_score"] = "score"
-
+    validate_metrics(metrics)
     timestamp = weather.get("timestamp")
     return metrics, units, timestamp if isinstance(timestamp, str) else None
+
+
+def device_quality(device: dict[str, Any]) -> float | int | None:
+    """Device-level quality has no verified observation clock."""
+    payload = device.get("metrics")
+    score = payload.get("qod_score") if isinstance(payload, dict) else None
+    if not is_number(score):
+        return None
+    validate_metrics({"qod_score": score})
+    return score
+
+
+def validate_metrics(metrics: dict[str, float | int | bool]) -> None:
+    # JSON decoders can produce infinity even for valid number tokens such as 1e999.
+    if any(isinstance(value, float) and not isfinite(value) for value in metrics.values()):
+        raise WeatherXMError("provider_contract")
 
 
 def parse_source_timestamp(value: str | None, *, now: datetime | None = None) -> datetime:
     try:
         parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            raise WeatherXMError("provider_contract")
+        parsed = parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
         raise WeatherXMError("provider_contract") from None
-    if parsed.tzinfo is None:
-        raise WeatherXMError("provider_contract")
-    parsed = parsed.astimezone(UTC)
-    if parsed > (now or datetime.now(UTC)) + timedelta(minutes=5):
+    if parsed > (now or datetime.now(UTC)):
         raise WeatherXMError("provider_contract")
     return parsed
 

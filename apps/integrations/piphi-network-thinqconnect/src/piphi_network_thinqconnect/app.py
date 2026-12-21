@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from piphi_runtime_kit_python import IntegrationEventRequest
 
 from piphi_network_thinqconnect.contract.command.router import router as command_router
 from piphi_network_thinqconnect.contract.config.routes import config_router
@@ -25,7 +27,15 @@ from piphi_network_thinqconnect.contract.ui_schema.router import (
     router as ui_schema_router,
 )
 from piphi_network_thinqconnect.lib.lifespan import lifespan
-from piphi_network_thinqconnect.lib.runtime_auth import authorize_runtime_request
+from piphi_network_thinqconnect.lib.privacy import REDACTED
+from piphi_network_thinqconnect.lib.runtime_auth import authorize_runtime_request, check_request_scope
+from piphi_network_thinqconnect.lib.schemas import (
+    CommandRequest,
+    DeconfigureConfig,
+    RuntimeConfigSnapshot,
+    ThinQDeviceConfig,
+    ThinQDiscoveryRequest,
+)
 
 
 def _mount_widget_assets(application: FastAPI) -> None:
@@ -40,6 +50,40 @@ def _mount_widget_assets(application: FastAPI) -> None:
 
 app = FastAPI(lifespan=lifespan)
 
+_VALIDATION_NAMES = frozenset({
+    "body", "query", "path", "header", "cookie",
+    "refresh", "refresh_request_id", "simulation_mode",
+    *CommandRequest.model_fields,
+    *DeconfigureConfig.model_fields,
+    *IntegrationEventRequest.model_fields,
+    *RuntimeConfigSnapshot.model_fields,
+    *ThinQDeviceConfig.model_fields,
+    *ThinQDiscoveryRequest.model_fields,
+})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Missing fields can carry the entire config, including its PAT, as input.
+    messages = {
+        "missing": "Field required",
+        "extra_forbidden": "Extra inputs are not permitted",
+        "json_invalid": "Invalid JSON",
+    }
+    detail = [
+        {
+            "loc": [
+                part if type(part) is int or (isinstance(part, str) and part in _VALIDATION_NAMES)
+                else REDACTED
+                for part in error["loc"]
+            ],
+            "type": error["type"],
+            "msg": messages.get(error["type"], "Invalid value"),
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
 
 @app.middleware("http")
 async def require_runtime_auth(request: Request, call_next):
@@ -48,18 +92,10 @@ async def require_runtime_auth(request: Request, call_next):
     if path == "/health" or path.startswith("/widgets/"):
         return await call_next(request)
     try:
-        authorize_runtime_request(
-            request,
-            allow_bootstrap=request.method == "POST"
-            and path
-            in {"/config", "/config/sync", "/configs/sync", "/discover", "/discovery"},
-        )
-    except Exception as exc:
-        from fastapi import HTTPException
-
-        if isinstance(exc, HTTPException):
-            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-        raise
+        container = authorize_runtime_request(request)
+        await check_request_scope(request, container)
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     return await call_next(request)
 
 
@@ -119,4 +155,11 @@ if __name__ == "__main__":
         "root": {"handlers": ["default"], "level": "INFO"},
     }
     multiprocessing.freeze_support()
-    uvicorn.run(app, host="0.0.0.0", port=3667, log_config=config)
+    managed_host = (
+        os.getenv("PIPHI_RUNTIME_MODE") == "managed"
+        and os.getenv("PIPHI_RUNTIME_NETWORK_MODE") == "host"
+    )
+    port = int(os.getenv("PORT", "3667"))
+    if not 1 <= port <= 65535:
+        raise ValueError("PORT must be between 1 and 65535")
+    uvicorn.run(app, host="127.0.0.1" if managed_host else "0.0.0.0", port=port, log_config=config)

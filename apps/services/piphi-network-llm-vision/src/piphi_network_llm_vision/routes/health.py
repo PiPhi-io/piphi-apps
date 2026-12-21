@@ -24,7 +24,13 @@ async def deconfigure(config_id: str | None = None): return {"ok": True, "remove
 @router.get("/state")
 async def state(): return {"states": [], "summary": {"active_config_count": 0}, "availability": QUARANTINE}
 @router.get("/contract")
-async def contract(): return {"integration_id": INTEGRATION_ID, "name": INTEGRATION_NAME, "version": INTEGRATION_VERSION, "kind": PROJECT_KIND, "preset": PROJECT_PRESET, "domain": PROJECT_DOMAIN, "endpoints": ENDPOINTS, "required": REQUIRED_ENDPOINTS, "installable": False}
+async def contract():
+    return {
+        "integration_id": INTEGRATION_ID, "name": INTEGRATION_NAME, "version": INTEGRATION_VERSION,
+        "kind": PROJECT_KIND, "preset": PROJECT_PRESET, "domain": PROJECT_DOMAIN,
+        "endpoints": ENDPOINTS, "required": REQUIRED_ENDPOINTS,
+        "installable": False, "ready": False, "reviewed_analysis": None,
+    }
 @router.get("/entities")
 async def entities(): return {"entities": [], "capabilities": CAPABILITIES, "commands": COMMANDS}
 @router.get("/events")

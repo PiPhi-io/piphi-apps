@@ -3,9 +3,9 @@
   "name": "Zigbee network map",
   "description": "Interactive topology, device-role, route and link-quality map for Zigbee2MQTT networks.",
   "version": "0.1.0",
-  "entry": "./dist/widget.js",
+  "entry": "./assets/zigbee2mqtt-network-map.mjs",
   "styles": [
-    "./dist/widget.css"
+    "./themes/network-map.css"
   ],
   "binding_modes": [
     "read-write"
@@ -18,7 +18,8 @@
     "zigbee_network_topology"
   ],
   "sdk_compatibility": {
-    "minimum": "0.8.1"
+    "minimum": "0.6.1",
+    "maximum": "0.6.1"
   },
   "presentation": {
     "contract_version": "1",
@@ -199,7 +200,7 @@
       {
         "capability": "zigbee_network_topology",
         "host_protocol": "piphi.widget.host/1",
-        "widget_sdk": ">=0.8.1"
+        "widget_sdk": "==0.6.1"
       }
     ],
     "documentation_url": "https://github.com/PiPhi-io/piphi-widget-zigbee2mqtt-network-map",
@@ -220,5 +221,5 @@
     "release_asset": "zigbee2mqtt-network-map-0.1.0.zip",
     "integrity": null
   },
-  "integrity": "sha256-kxQxY2lvFQXVeX2fr6oDJZ0iaYHH/TtS+PjHL1VVtAU="
+  "integrity": "sha256-JbH2fPCsTmQKj39wBRl3R+EWZZ1M33kBJATH0Wsw7MQ="
 }

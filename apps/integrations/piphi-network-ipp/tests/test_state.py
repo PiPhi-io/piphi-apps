@@ -112,7 +112,8 @@ async def test_stale_recovery_and_controlled_clock(monkeypatch: pytest.MonkeyPat
 def test_restart_restores_private_config_and_stale_last_good(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     path = tmp_path / "state.json"
     monkeypatch.setenv("PIPHI_IPP_STATE_PATH", str(path))
-    config = DeviceConfig(id="restored", uri="ipps://printer.local:631/ipp/print", username="user", password="canary")
+    config = DeviceConfig(id="restored", container_id="ipp-container", integration_id="piphi-network-ipp",
+                          uri="ipps://printer.local:631/ipp/print", username="user", password="canary")
     RuntimeStore(path).save({"restored": {"config": state._config_for_storage(config), "uuid": snapshot().uuid, "state": {"printer_state": "idle", "available": True, "stale": False}}})
     assert path.stat().st_mode & 0o077 == 0
     assert state.restore_persisted_state() == 1
@@ -220,7 +221,7 @@ async def test_reconfigure_waits_for_inflight_refresh_before_closing_client(
 
 
 @pytest.mark.anyio
-async def test_shutdown_waits_for_inflight_refresh_and_detaches_client(
+async def test_shutdown_cancels_inflight_refresh_before_closing_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     initial = ipp_fixture("full.json")
@@ -230,17 +231,16 @@ async def test_shutdown_waits_for_inflight_refresh_and_detaches_client(
         DeviceConfig(id="shutdown", uri="ipp://printer.local:631/ipp/print")
     )
 
-    refresh = asyncio.create_task(state.refresh_entry(state.registry.get("shutdown")))
-    await client.started.wait()
-    stopping = asyncio.create_task(state.shutdown())
-    await asyncio.sleep(0)
-    assert not stopping.done()
-
-    client.release.set()
-    await refresh
-    await stopping
+    entry = state.registry.get("shutdown")
+    async with asyncio.timeout(2):
+        refresh = asyncio.create_task(state.refresh_entry(entry))
+        await client.started.wait()
+        await state.shutdown()
+    assert refresh.cancelled()
+    assert client.closed
     assert client.closed_during_fetch is False
-    assert state.registry.get("shutdown")["client"] is None
+    assert state.registry.get("shutdown") is None
+    assert not entry.get("client") and not entry.get("config_private")
 
 
 def test_poll_task_death_marks_last_good_state_stale(
@@ -249,6 +249,8 @@ def test_poll_task_death_marks_last_good_state_stale(
     start = datetime(2026, 1, 1, tzinfo=UTC)
     config = DeviceConfig(
         id="dead-task",
+        container_id="ipp-container",
+        integration_id="piphi-network-ipp",
         uri="ipp://printer.local:631/ipp/print",
         stale_after_seconds=60,
     )

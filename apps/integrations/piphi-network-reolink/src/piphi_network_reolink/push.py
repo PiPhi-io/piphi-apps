@@ -24,6 +24,10 @@ class BoundedPushQueue:
         self.dropped = 0
         self.duplicates = 0
 
+    def fresh(self) -> BoundedPushQueue:
+        """Keep queue limits, not the prior owner's signals or deduplication history."""
+        return BoundedPushQueue(maxsize=self.queue.maxsize, dedupe_size=self._dedupe_size)
+
     def offer(self, signal: PushSignal) -> bool:
         key = f"{signal.config_id}:{signal.event_id}"
         if key in self._seen:

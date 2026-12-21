@@ -28,7 +28,7 @@ async def diagnostics():
             "kind": PROJECT_KIND,
             "presence": {config_id: coordinator.engine.diagnostics() | {
                 "gateway_available": coordinator.gateway_available,
-                "last_error": coordinator.last_error,
+                "last_error": "gateway unavailable" if coordinator.last_error else None,
                 "cursor": coordinator.cursor,
             } for config_id, coordinator in coordinators.items()},
             "contract": {

@@ -67,7 +67,7 @@ def test_recursive_redaction_removes_secrets_and_raw_identity() -> None:
 
 
 @pytest.mark.anyio
-async def test_encrypted_bthome_is_decrypted_per_consumer_without_key_leak(tmp_path: Path) -> None:
+async def test_encrypted_bthome_is_decrypted_per_consumer_without_key_leak(tmp_path: Path, provision_consumers) -> None:
     address = "A4:C1:38:12:34:56"
     bind_key = bytes.fromhex("00112233445566778899aabbccddeeff")
     plaintext = bytes.fromhex("400001016402c409")
@@ -78,6 +78,7 @@ async def test_encrypted_bthome_is_decrypted_per_consumer_without_key_leak(tmp_p
     )
     await gateway.start()
     handle = gateway._handle(address)
+    provision_consumers(handle, encrypted="e" * 16)
     consumer = await gateway.register(
         "encrypted", "e" * 16,
         Matcher(device_handles=frozenset({handle}), service_uuids=frozenset({BTHOME_UUID})),
@@ -92,6 +93,15 @@ async def test_encrypted_bthome_is_decrypted_per_consumer_without_key_leak(tmp_p
     checkpoint = (tmp_path / "checkpoint.json").read_text()
     assert bind_key.hex() not in diagnostics + checkpoint
     assert address not in diagnostics + checkpoint
+    assert plaintext.hex() not in checkpoint and encrypted.hex() not in checkpoint
+    replaced = await gateway.register("encrypted", "e" * 16, consumer.matcher, "passive", 4,
+                                      bind_keys={handle: b"z" * 16})
+    assert not replaced.latest and not replaced.queue
+    assert not consumer.queue and not consumer.latest and not consumer.bind_keys
+    await gateway.stop()
+    await gateway.start()
+    restored = await gateway.register("encrypted", "e" * 16, consumer.matcher, "passive", 4)
+    assert not restored.latest and not restored.queue
 
 
 @pytest.mark.anyio
@@ -116,7 +126,7 @@ async def test_core_restart_restores_sidecar_config_and_generation(monkeypatch) 
     config = DeviceConfig(id="gateway", alias="BLE gateway")
 
     async def fake_rehydrate(**kwargs) -> None:
-        snapshot = RuntimeConfigSnapshot(container_id="container", generation=23).model_copy(
+        snapshot = RuntimeConfigSnapshot(container_id="test-container", generation=23).model_copy(
             update={"configs": [config]}
         )
         await kwargs["apply_snapshot"](snapshot)

@@ -7,11 +7,13 @@ import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
+    AutomationActionResult,
     AutomationRegistry,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
@@ -21,6 +23,7 @@ from piphi_runtime_kit_python import (
 
 from .contract import CAPABILITIES, COMMANDS
 from .protocol import KnxClient, KnxNotSentError, KnxOutcomeUnknownError, XknxClient
+from .runtime_auth import identity, scoped_json
 from .schemas import DatapointConfig, DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -33,11 +36,6 @@ runtime = starter.runtime
 registry = starter.registry
 telemetry = starter.telemetry_client
 config_sync = starter.config_sync
-automations = AutomationRegistry(
-    idempotency_store=SQLiteAutomationIdempotencyStore(
-        os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3")
-    )
-)
 
 capabilities = CAPABILITIES
 commands = COMMANDS
@@ -75,6 +73,10 @@ class KnxSessionManager:
         self.persistence_path = Path(os.getenv("PIPHI_KNX_CONFIG_PATH", "./data/knx-configs.json"))
 
     async def apply(self, config: DeviceConfig, *, persist: bool = True) -> None:
+        owner, _ = identity()
+        if config.container_id is not None and config.container_id != owner:
+            raise PermissionError("foreign KNX configuration")
+        config = config.model_copy(update={"container_id": owner})
         endpoint = (config.host, config.port)
         async with self._lock:
             if config.id in self._pending_config_ids:
@@ -143,11 +145,13 @@ class KnxSessionManager:
                 self._publish_state(candidate)
                 self._pending_endpoints.discard(endpoint)
                 self._pending_config_ids.discard(config.id)
-        except OSError as exc:
+        except (OSError, asyncio.CancelledError) as exc:
             async with self._lock:
                 self._pending_endpoints.discard(endpoint)
                 self._pending_config_ids.discard(config.id)
             await client.stop()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise HTTPException(
                 status_code=500,
                 detail={"error": "config_persistence_failed"},
@@ -201,17 +205,20 @@ class KnxSessionManager:
         return True
 
     async def stop_all(self) -> None:
+        self.startup_complete = False
         await self.stop_staleness_monitor()
         sessions = list(self.sessions.values())
         self.sessions.clear()
+        self._pending_endpoints.clear()
+        self._pending_config_ids.clear()
+        _registry_for_owner.cache_clear()
         await asyncio.gather(*(item.client.stop() for item in sessions), return_exceptions=True)
-        self.startup_complete = False
 
     async def restore(self) -> None:
         if not self.persistence_path.exists():
             return
         try:
-            payload = json.loads(self.persistence_path.read_text(encoding="utf-8"))
+            payload = scoped_json(self.persistence_path.read_bytes(), *identity())
             configs = [DeviceConfig.model_validate(item) for item in payload.get("configs", [])]
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             return
@@ -262,6 +269,8 @@ class KnxSessionManager:
         session = self.sessions.get(config_id)
         if session is None:
             raise HTTPException(status_code=404, detail=f"unknown config_id={config_id}")
+        if session.config.container_id != identity()[0]:
+            raise HTTPException(status_code=403, detail="invalid session scope")
         return session
 
     async def read(self, config_id: str, datapoint_id: str) -> dict[str, Any]:
@@ -446,7 +455,8 @@ class KnxSessionManager:
         temporary = self.persistence_path.with_suffix(".tmp")
         payload = {
             "schema_version": 1,
-            "configs": [config.model_dump(mode="json") for config in configs],
+            "container_id": identity()[0],
+            "configs": [config.model_dump(mode="json", exclude_none=True) for config in configs],
         }
         temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
         temporary.chmod(0o600)
@@ -508,7 +518,43 @@ async def remove_config(config_id: str) -> bool:
     return await manager.remove(config_id)
 
 
-def _register_automation_actions() -> None:
+class OwnerLedger(SQLiteAutomationIdempotencyStore):
+    """Never namespace away an earlier physical write claim, even across upgrades."""
+
+    def __init__(self, path: str, owner: str) -> None:
+        super().__init__(path)
+        self.owner = owner
+
+    async def get(self, key: str) -> AutomationActionResult | None:
+        result = await super().get(key)
+        if result is None:
+            return None
+        metadata = result.metadata.copy()
+        # A dispatching claim, a legacy receipt, and a foreign result all fence
+        # the original key. None grants permission to disclose or resend.
+        if metadata.pop("knx_ledger_owner", None) != self.owner:
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "manual_review_required", "retryable": False},
+            )
+        return result.model_copy(update={"metadata": metadata})
+
+    async def put(self, key: str, result: AutomationActionResult) -> None:
+        metadata = {**result.metadata, "knx_ledger_owner": self.owner}
+        await super().put(key, result.model_copy(update={"metadata": metadata}))
+
+
+def automation_registry() -> AutomationRegistry:
+    # Opening the durable ledger creates files; never do this at ASGI import.
+    owner, _ = identity()
+    path = os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3")
+    return _registry_for_owner(owner, str(Path(path).expanduser().resolve()))
+
+
+@lru_cache(maxsize=1)
+def _registry_for_owner(owner: str, path: str) -> AutomationRegistry:
+    automations = AutomationRegistry(idempotency_store=OwnerLedger(path, owner))
+
     async def read_handler(request: Any) -> dict[str, Any]:
         target = request.target if isinstance(request.target, dict) else {}
         config_id = str(request.config_id or target.get("config_id") or "")
@@ -525,6 +571,4 @@ def _register_automation_actions() -> None:
 
     automations.action("read_datapoint", label="Read datapoint")(read_handler)
     automations.action("write_datapoint", label="Write datapoint")(write_handler)
-
-
-_register_automation_actions()
+    return automations

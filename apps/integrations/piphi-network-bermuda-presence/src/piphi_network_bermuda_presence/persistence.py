@@ -8,10 +8,37 @@ from typing import Any
 
 SCHEMA_VERSION = 1
 DEFAULT_PATH = "./data/bermuda-presence-state.json"
+STORAGE_ERROR = (
+    "bermuda.storage_unavailable: stop the runtime, back up and repair the original "
+    "checkpoint and ledger mount for UID 10001 before retrying."
+)
 
 
 def state_path() -> Path:
     return Path(os.getenv("PIPHI_BERMUDA_STATE_PATH", DEFAULT_PATH))
+
+
+def verify_managed_storage(path: Path | None = None) -> None:
+    if os.getenv("PIPHI_RUNTIME_MODE") != "managed":
+        return
+    path = path or state_path()
+    try:
+        if path.exists():
+            with path.open("r+b"):
+                pass
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".bermuda-write-") as probe:
+            probe.write(b"ok")
+            probe.flush()
+            os.fsync(probe.fileno())
+    except OSError as exc:
+        raise RuntimeError(STORAGE_ERROR) from exc
+
+
+def ledger_path() -> Path:
+    path = Path(os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3"))
+    # The SDK creates missing parents; fail before it can mask a missing mount.
+    verify_managed_storage(path)
+    return path
 
 
 def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -49,8 +76,8 @@ def load_state(path: Path | None = None) -> dict[str, dict[str, Any]]:
 
 def save_state(entries: dict[str, dict[str, Any]], path: Path | None = None) -> None:
     destination = path or state_path()
-    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    destination.parent.chmod(0o700)
+    if os.getenv("PIPHI_RUNTIME_MODE") != "managed":
+        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     safe_entries = {
         str(config_id): {
             "devices": {
@@ -80,7 +107,6 @@ def save_state(entries: dict[str, dict[str, Any]], path: Path | None = None) -> 
             os.fsync(temporary.fileno())
         os.chmod(temporary_name, 0o600)
         os.replace(temporary_name, destination)
-        os.chmod(destination, 0o600)
     finally:
         if temporary_name:
             try:

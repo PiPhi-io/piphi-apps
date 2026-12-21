@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from time import perf_counter
 from typing import Any
@@ -51,6 +52,8 @@ class KaiterraReading:
     latency_ms: int
     observed_at: datetime
     rate_limit_remaining: int | None = None
+    metric_times: dict[str, datetime] = field(default_factory=dict)
+    fetched_at: datetime | None = None
 
 
 class KaiterraError(RuntimeError):
@@ -80,6 +83,12 @@ class KaiterraSelectionError(KaiterraError):
     pass
 
 
+def approved_base_url(value: object) -> str:
+    if value is None or (isinstance(value, str) and value.rstrip("/") == DEFAULT_BASE_URL):
+        return DEFAULT_BASE_URL
+    raise ValueError("base_url is fixed to the official Kaiterra API endpoint")
+
+
 class KaiterraClient:
     def __init__(
         self,
@@ -88,27 +97,26 @@ class KaiterraClient:
         base_url: str | None = None,
         timeout: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
-        http_client: httpx.AsyncClient | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[float], float] | None = None,
         max_attempts: int = MAX_ATTEMPTS,
     ) -> None:
         self._api_key = api_key
-        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        self.base_url = approved_base_url(base_url)
         self.timeout = timeout
         self._sleep = sleep
         self._jitter = jitter or (lambda delay: random.uniform(0.0, min(delay * 0.1, 5.0)))
         self._max_attempts = max(1, int(max_attempts))
-        self._owns_client = http_client is None
-        self._session = http_client or httpx.AsyncClient(
+        self._session = httpx.AsyncClient(
+            trust_env=False,
+            follow_redirects=False,
             timeout=httpx.Timeout(timeout, connect=min(timeout, 5.0)),
             headers={"accept": "application/json", "accept-encoding": "gzip"},
             transport=transport,
         )
 
     async def close(self) -> None:
-        if self._owns_client:
-            await self._session.aclose()
+        await self._session.aclose()
 
     async def device_metadata(self, device_udid: str) -> KaiterraDeviceMetadata:
         payload, _headers = await self._get_json(f"/devices/{device_udid}")
@@ -121,11 +129,12 @@ class KaiterraClient:
     async def latest_reading(self, device_udid: str) -> KaiterraReading:
         started = perf_counter()
         payload, headers = await self._get_json(f"/devices/{device_udid}/top")
+        fetched_at = datetime.now(UTC)
         latency_ms = int((perf_counter() - started) * 1000)
-        metrics, units, latest_timestamp = normalize_latest_reading(payload)
+        metrics, units, latest_timestamp, metric_times = _normalize_channels(payload, now=fetched_at)
         if not metrics or latest_timestamp is None:
             raise KaiterraContractError("provider_contract")
-        observed_at = parse_source_timestamp(latest_timestamp)
+        observed_at = max(metric_times.values())
         metrics["connected"] = True
         metrics["api_latency_ms"] = latency_ms
         units["api_latency_ms"] = "ms"
@@ -140,6 +149,8 @@ class KaiterraClient:
             latency_ms=latency_ms,
             observed_at=observed_at,
             rate_limit_remaining=remaining,
+            metric_times=metric_times,
+            fetched_at=fetched_at,
         )
 
     async def _get_json(self, path: str) -> tuple[dict[str, Any], httpx.Headers]:
@@ -147,8 +158,9 @@ class KaiterraClient:
         for attempt in range(1, self._max_attempts + 1):
             try:
                 response = await self._session.get(
-                    f"{self.base_url}{path}",
+                    f"{approved_base_url(self.base_url)}{path}",
                     params={"key": self._api_key},
+                    follow_redirects=False,
                 )
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 last_network_error = exc
@@ -180,6 +192,8 @@ class KaiterraClient:
                 raise KaiterraSelectionError("device_not_found")
             if response.status_code >= 400:
                 raise KaiterraSelectionError("request_rejected")
+            if not response.is_success:
+                raise KaiterraContractError("provider_contract")
             try:
                 payload = response.json()
             except (ValueError, TypeError):
@@ -196,10 +210,18 @@ class KaiterraClient:
 
 
 def normalize_latest_reading(payload: dict[str, Any]) -> tuple[dict[str, float | int], dict[str, str], str | None]:
-    metrics: dict[str, float | int] = {}
+    metrics, units, timestamp, _ = _normalize_channels(payload)
+    return metrics, units, timestamp
+
+
+def _normalize_channels(
+    payload: dict[str, Any], *, now: datetime | None = None,
+) -> tuple[dict[str, float | int], dict[str, str], str | None, dict[str, datetime]]:
+    now = now or datetime.now(UTC)
+    # Coalesce across series and aliases. A conflict at the newest instant
+    # invalidates that channel until a strictly newer observation supersedes it.
+    newest: dict[str, tuple[datetime, str, float | int | None]] = {}
     units: dict[str, str] = {}
-    latest_timestamp: str | None = None
-    latest_observed_at: datetime | None = None
     series_items = payload.get("data")
     if not isinstance(series_items, list):
         raise KaiterraContractError("provider_contract")
@@ -212,38 +234,40 @@ def normalize_latest_reading(payload: dict[str, Any]) -> tuple[dict[str, float |
         points = series.get("points")
         if not isinstance(points, list) or not points:
             continue
-        candidates: list[tuple[datetime, dict[str, Any]]] = []
+        key, unit = capability
+        units[key] = unit
         for point in points:
             if not isinstance(point, dict) or not isinstance(point.get("ts"), str):
                 continue
             try:
-                candidates.append((parse_source_timestamp(point["ts"]), point))
+                observed = parse_source_timestamp(point["ts"], now=now)
             except KaiterraError:
                 continue
-        if not candidates:
-            continue
-        observed_at, point = max(candidates, key=lambda item: item[0])
-        value = point.get("value")
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        capability_id, default_unit = capability
-        metrics[capability_id] = value
-        units[capability_id] = default_unit
-        if latest_observed_at is None or observed_at > latest_observed_at:
-            latest_timestamp = str(point["ts"])
-            latest_observed_at = observed_at
-    return metrics, units, latest_timestamp
+            previous = newest.get(key)
+            if previous and observed < previous[0]:
+                continue
+            value = point.get("value")
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or isinstance(value, float) and not math.isfinite(value)):
+                value = None
+            if previous and observed == previous[0] and value != previous[2]:
+                value = None
+            newest[key] = observed, point["ts"], value
+    metrics = {key: value for key, (_, _, value) in newest.items() if value is not None}
+    times = {key: newest[key][0] for key in metrics}
+    latest = newest[max(times, key=times.__getitem__)][1] if times else None
+    return metrics, {key: units[key] for key in metrics}, latest, times
 
 
 def parse_source_timestamp(value: str | None, *, now: datetime | None = None) -> datetime:
     try:
-        parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
-    except ValueError:
+        parsed = datetime.fromisoformat(value or "")
+        if parsed.tzinfo is None:
+            raise KaiterraContractError("provider_contract")
+        parsed = parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
         raise KaiterraContractError("provider_contract") from None
-    if parsed.tzinfo is None:
-        raise KaiterraContractError("provider_contract")
-    parsed = parsed.astimezone(UTC)
-    if parsed > (now or datetime.now(UTC)) + timedelta(minutes=5):
+    if parsed > (now or datetime.now(UTC)):
         raise KaiterraContractError("provider_contract")
     return parsed
 

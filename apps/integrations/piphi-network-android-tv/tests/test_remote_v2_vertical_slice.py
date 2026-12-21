@@ -160,7 +160,9 @@ async def test_pair_configure_observe_control_remove_and_forget(
             json={
                 "contract_version": "automation.runtime.command.v1",
                 "command": "send_key",
-                "target": {"config_id": config_id},
+                "device_id": entities[0]["device_id"],
+                "entity_id": entities[0]["id"],
+                "target": {"config_id": config_id, "device_id": entities[0]["device_id"]},
                 "params": {"key": "HOME"},
                 "capability": "device.send_key",
             },

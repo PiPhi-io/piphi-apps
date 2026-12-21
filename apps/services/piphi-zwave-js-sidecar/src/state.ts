@@ -1,6 +1,7 @@
 import {
   AutomationRegistry,
   FileAutomationIdempotencyStore,
+  bootstrapRuntimeAuthFromEnv,
   buildLocalEventRecord,
   createRuntimeStarter,
   scheduleEventDelivery,
@@ -11,10 +12,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { parentToken } from "./authorization.js";
 import { commands } from "./contract.js";
-import { createZWaveJsDriverSession } from "./driver-session.js";
-import { integrationId, integrationName, integrationVersion } from "./settings.js";
-import { BoundedEventBuffer, SerialCommandQueue } from "./transport.js";
+import { CommissioningInputError, createZWaveJsDriverSession } from "./driver-session.js";
+import { integrationId, integrationName, integrationVersion, requireStateDirectory, stateDirectory } from "./settings.js";
+import { BoundedEventBuffer, sanitizeZWaveValue, SerialCommandQueue } from "./transport.js";
+import { writeOnce, writeResult } from "./write-intent.js";
 import type {
   DeviceConfig,
   DeviceEntry,
@@ -35,6 +38,7 @@ export const starter = createRuntimeStarter({
 });
 
 export const runtime = starter.runtime;
+bootstrapRuntimeAuthFromEnv(runtime);
 export const registry = starter.registry as unknown as RuntimeRegistry<
   DeviceState,
   DeviceEntry,
@@ -42,23 +46,35 @@ export const registry = starter.registry as unknown as RuntimeRegistry<
 >;
 export const telemetry = starter.telemetryClient;
 export const configSync = starter.configSync;
-export const automations = new AutomationRegistry({
-  idempotencyStore: new FileAutomationIdempotencyStore(
-    process.env.PIPHI_AUTOMATION_LEDGER_DIR ?? "./data/automation-actions",
-  ),
-});
+export const automations = new AutomationRegistry(stateDirectory ? {
+  idempotencyStore: new FileAutomationIdempotencyStore(join(stateDirectory, "automation-actions")),
+} : {});
 
 let sessionFactory: DriverSessionFactory = createZWaveJsDriverSession;
 let activeSession: DriverSession | undefined;
 let activeConfigId: string | undefined;
 let eventBuffer = new BoundedEventBuffer();
 let commandQueue = new SerialCommandQueue();
-let administrationActive = false;
-let administrationMode: "inclusion" | "exclusion" | undefined;
-let commissioningTimer: NodeJS.Timeout | undefined;
+let exclusive = false;
+type Mode = "inclusion" | "exclusion" | "replacement";
+type Administration = {
+  mode: Mode;
+  session: DriverSession;
+  generation: number;
+  identity: string;
+  phase: "starting" | "active" | "uncertain";
+  startPending: boolean;
+  terminal: boolean;
+  stopping: boolean;
+  lateStopQueued: boolean;
+  unwatch?: () => void;
+  interrupt: () => void;
+  timer: NodeJS.Timeout;
+  expired: boolean;
+};
+let administration: Administration | undefined;
 
-const stateDir = process.env.PIPHI_ZWAVE_STATE_DIR ?? `/tmp/opencode/piphi-zwave-js-sidecar-${process.pid}`;
-const persistedConfigPath = join(stateDir, "controller-config.json");
+const persistedConfigPath = () => join(requireStateDirectory(), "controller-config.json");
 
 export function setDriverSessionFactory(factory: DriverSessionFactory): void {
   if (activeSession) throw new Error("cannot replace driver factory while a controller is active");
@@ -83,7 +99,12 @@ export function buildEntry(config: DeviceConfig): DeviceEntry {
 }
 
 export async function applyConfig(config: DeviceConfig): Promise<void> {
+  return withExclusive(() => replaceController(config));
+}
+
+async function replaceController(config: DeviceConfig): Promise<void> {
   validateConfig(config);
+  requireStateDirectory();
   const entry = buildEntry(config);
   if (activeConfigId && activeConfigId !== entry.configId) {
     throw new Error("only_one_controller_configuration_is_supported");
@@ -93,7 +114,9 @@ export async function applyConfig(config: DeviceConfig): Promise<void> {
   const nextCommandQueue = new SerialCommandQueue(config.command_queue_capacity ?? 100);
   const session = sessionFactory({
     config,
-    onEvent: (event) => receiveZWaveEvent(entry, event),
+    onEvent: (event) => {
+      if (eventBuffer === nextEventBuffer && activeConfigId === entry.configId) receiveZWaveEvent(entry, event);
+    },
   });
   const previousSession = activeSession;
   const previousConfigId = activeConfigId;
@@ -148,13 +171,14 @@ export async function applyConfig(config: DeviceConfig): Promise<void> {
 }
 
 export async function removeConfig(configId: string): Promise<boolean> {
+  return withExclusive(() => detachController(configId));
+}
+
+async function detachController(configId: string): Promise<boolean> {
   const entry = registry.get(configId);
   if (!entry) return false;
-  await rm(persistedConfigPath, { force: true });
+  await rm(persistedConfigPath(), { force: true });
   if (activeConfigId === configId && activeSession) await activeSession.stop();
-  if (commissioningTimer) clearTimeout(commissioningTimer);
-  commissioningTimer = undefined;
-  administrationMode = undefined;
   activeSession = undefined;
   activeConfigId = undefined;
   registry.remove(configId);
@@ -166,74 +190,56 @@ export async function removeConfig(configId: string): Promise<boolean> {
 }
 
 export async function restorePersistedConfig(): Promise<boolean> {
+  if (!parentToken() || !stateDirectory) return false;
   if (activeSession) return true;
+  let saved: string;
   try {
-    const config = JSON.parse(await readFile(persistedConfigPath, "utf8")) as DeviceConfig;
-    await applyConfig(config);
-    return true;
+    saved = await readFile(persistedConfigPath(), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
+  await applyConfig(JSON.parse(saved) as DeviceConfig);
+  return true;
 }
 
 export async function beginCommissioning(options: { dsk: string; security_classes: string[]; timeout_seconds: number }) {
-  return withAdministration(async (session) => {
-    const started = await session.beginInclusion({ dsk: options.dsk, securityClasses: options.security_classes });
-    if (!started) throw new Error("inclusion_not_started");
-    administrationMode = "inclusion";
-    scheduleAdministrationTimeout("inclusion", options.timeout_seconds, () => session.stopInclusion());
-    return { started: true, expires_in_seconds: options.timeout_seconds };
-  });
+  return startAdministration("inclusion", options.timeout_seconds, (session) =>
+    session.beginInclusion({ dsk: options.dsk, securityClasses: options.security_classes }));
 }
 
 export async function cancelCommissioning() {
-  if (commissioningTimer) clearTimeout(commissioningTimer);
-  commissioningTimer = undefined;
-  try {
-    return await withAdministration(async (session) => ({ stopped: await session.stopInclusion() }), "inclusion");
-  } finally {
-    administrationMode = undefined;
-  }
+  return stopAdministration("inclusion");
 }
 
 export async function beginExclusion(timeoutSeconds: number) {
-  return withAdministration(async (session) => {
-    const started = await session.beginExclusion();
-    if (!started) throw new Error("exclusion_not_started");
-    administrationMode = "exclusion";
-    scheduleAdministrationTimeout("exclusion", timeoutSeconds, () => session.stopExclusion());
-    return { started: true, expires_in_seconds: timeoutSeconds };
-  });
+  return startAdministration("exclusion", timeoutSeconds, (session) => session.beginExclusion());
 }
 
 export async function cancelExclusion() {
-  if (commissioningTimer) clearTimeout(commissioningTimer);
-  commissioningTimer = undefined;
-  try {
-    return await withAdministration(async (session) => ({ stopped: await session.stopExclusion() }), "exclusion");
-  } finally {
-    administrationMode = undefined;
-  }
+  return stopAdministration("exclusion");
 }
 
-export async function reconcileFailedNode(operation: "remove" | "replace", nodeId: number, options?: { dsk: string; security_classes: string[] }) {
-  return withAdministration(async (session) => {
-    if (operation === "remove") await session.removeFailedNode(nodeId);
-    else if (!options || !await session.replaceFailedNode(nodeId, { dsk: options.dsk, securityClasses: options.security_classes })) {
-      throw new Error("replacement_not_started");
-    }
+export async function reconcileFailedNode(operation: "remove" | "replace", nodeId: number, options?: { dsk: string; security_classes: string[]; timeout_seconds: number }) {
+  if (operation === "remove") {
+    await withAdministration((session) => session.removeFailedNode(nodeId));
     return { accepted: true, operation, node_id: nodeId };
-  });
+  }
+  if (!options) throw new Error("replacement_not_started");
+  await startAdministration("replacement", options.timeout_seconds, (session) =>
+    session.replaceFailedNode(nodeId, { dsk: options.dsk, securityClasses: options.security_classes }));
+  return { accepted: true, operation, node_id: nodeId, stop_attempt_after_seconds: options.timeout_seconds };
 }
 
 export async function createNVMBackup() {
-  return withAdministration(async (session) => {
+  return withAdministration(async (session, generation) => {
     const identity = requireControllerIdentity(session);
     const data = await session.backupNVM();
+    if (!data.byteLength || session.snapshot().reconnectCount !== generation ||
+        requireControllerIdentity(session) !== identity) throw new Error("backup_unconfirmed");
     const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID()}`;
     const digest = createHash("sha256").update(data).digest("hex");
-    const directory = join(stateDir, "nvm-backups");
+    const directory = join(requireStateDirectory(), "nvm-backups");
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await atomicWrite(join(directory, `${id}.bin`), data);
     await atomicWrite(join(directory, `${id}.json`), Buffer.from(`${JSON.stringify({ id, digest, size: data.byteLength, controller_identity_hash: identity, created_at: new Date().toISOString() })}\n`));
@@ -241,42 +247,72 @@ export async function createNVMBackup() {
   });
 }
 
-export async function restoreNVMBackup(backupId: string, confirmation: string) {
-  return withAdministration(async (session) => {
-    const identity = requireControllerIdentity(session);
-    if (confirmation !== `restore:${backupId}:${identity}`) throw new Error("nvm_restore_confirmation_required");
-    const directory = join(stateDir, "nvm-backups");
-    const metadata = JSON.parse(await readFile(join(directory, `${backupId}.json`), "utf8")) as { digest: string; controller_identity_hash: string };
-    const data = await readFile(join(directory, `${backupId}.bin`));
-    if (metadata.controller_identity_hash !== identity || createHash("sha256").update(data).digest("hex") !== metadata.digest) {
-      throw new Error("nvm_backup_identity_or_digest_mismatch");
-    }
-    const rollback = await session.backupNVM();
-    try { await session.restoreNVM(data); } catch (error) {
-      try { await session.restoreNVM(rollback); } catch { throw new Error("nvm_restore_and_rollback_failed"); }
-      throw error;
-    }
-    const restoredIdentity = requireControllerIdentity(session);
-    if (restoredIdentity !== identity) throw new Error("nvm_restore_postcondition_failed");
-    return { restored: true, id: backupId, controller_identity_hash: identity };
-  });
-}
-
 export async function executeDriverCommand(
   configId: string,
   commandName: keyof typeof commands | "set_value",
   args: Record<string, unknown>,
+  write?: { key: string; deviceId: string },
 ): Promise<Record<string, unknown>> {
+  if (exclusive || currentAdministration()) busy();
   const entry = registry.get(configId);
-  if (!entry || activeConfigId !== configId || !activeSession) throw new Error("controller_not_configured");
+  const session = activeSession;
+  if (!entry || activeConfigId !== configId || !session) throw new Error("controller_not_configured");
   const command = parseDriverCommand(commandName, args);
-  const result = await commandQueue.submit(() => activeSession!.execute(command));
-  updateControllerState(entry);
-  appendRuntimeEvent("runtime.command.completed", entry, {
-    command: commandName,
-    node_id: "nodeId" in command ? command.nodeId : null,
+  const initial = session.snapshot();
+  const checkSession = (after = false) => {
+    const current = session.snapshot();
+    if (session !== activeSession || activeConfigId !== configId ||
+        current.networkIdentityHash !== initial.networkIdentityHash ||
+        current.controllerIdentityHash !== initial.controllerIdentityHash ||
+        (!(after && command.name === "reconnect_driver") && current.reconnectCount !== initial.reconnectCount) ||
+        (command.name !== "reconnect_driver" && current.lifecycle !== "ready")) {
+      throw Object.assign(new Error("controller_session_changed"), { statusCode: 409 });
+    }
+  };
+  if (command.name === "set_value" && (!write?.key || !initial.networkIdentityHash || !initial.controllerIdentityHash)) {
+    throw Object.assign(new Error("write_authority_missing"), { statusCode: 400 });
+  }
+  let expired = false;
+  const operation = commandQueue.submit(async () => {
+    checkSession();
+    const execute = async () => {
+      checkSession();
+      if (expired) throw new Error("write_timeout");
+      const result = await session.execute(command);
+      if (expired) throw new Error("write_timeout");
+      checkSession(true);
+      return result;
+    };
+    let result: Record<string, unknown>;
+    if (command.name === "set_value" && write) {
+      const receipt = await writeOnce(write.key, {
+        configId, deviceId: write.deviceId, controller: initial.controllerIdentityHash,
+        network: initial.networkIdentityHash, command,
+      }, async () => { await execute(); }).catch(() => writeResult("unknown"));
+      result = receipt.ok ? {
+        ...receipt, node_id: command.nodeId, value_id: command.valueId,
+        accepted_value: sanitizeZWaveValue(command.value),
+      } : receipt;
+    } else {
+      result = await execute();
+    }
+    if (expired || result.replayed || result.ok === false) return result;
+    checkSession(true);
+    updateControllerState(entry);
+    appendRuntimeEvent("runtime.command.completed", entry, {
+      command: commandName,
+      node_id: "nodeId" in command ? command.nodeId : null,
+    });
+    return result;
   });
-  return result;
+  if (command.name !== "set_value") return operation;
+  // The parent waits 10s. Keep the serial queue occupied until the real
+  // operation settles, even when the HTTP caller has already received unknown.
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<ReturnType<typeof writeResult>>((resolve) => {
+    timer = setTimeout(() => { expired = true; resolve(writeResult("unknown")); }, 8_000);
+  });
+  try { return await Promise.race([operation, deadline]); } finally { clearTimeout(timer); }
 }
 
 export function readZWaveEvents(after = 0, limit = 100) {
@@ -299,7 +335,13 @@ export function zwaveNetworkSnapshot(): ZWaveNetworkSnapshot {
 }
 
 export function controllerDiagnostics(): Record<string, unknown> {
+  const owner = currentAdministration();
   return {
+    administration: owner ? {
+      mode: owner.mode, phase: owner.phase, expired: owner.expired,
+      start_pending: owner.startPending, stop_pending: owner.stopping,
+      ...(owner.phase === "uncertain" ? { recovery: "manual_controller_verification_required" } : {}),
+    } : null,
     snapshot: activeSession?.snapshot() ?? null,
     event_queue: {
       depth: eventBuffer.depth,
@@ -315,12 +357,11 @@ export function controllerDiagnostics(): Record<string, unknown> {
 }
 
 export async function shutdownRuntime(): Promise<void> {
-  if (commissioningTimer) clearTimeout(commissioningTimer);
-  commissioningTimer = undefined;
-  administrationMode = undefined;
-  if (activeSession) await activeSession.stop();
+  if (administration) retireAdministration(administration);
+  const session = activeSession;
   activeSession = undefined;
   activeConfigId = undefined;
+  if (session) await session.stop();
   await shutdownBackgroundTasks(runtime.processState, { gracePeriodMs: 3_000 });
 }
 
@@ -347,6 +388,7 @@ function receiveZWaveEvent(
   entry: DeviceEntry,
   event: Omit<ZWaveTransportEvent, "sequence">,
 ): void {
+  if (event.event_type === "driver.ready") currentAdministration();
   const buffered = eventBuffer.append(event);
   appendRuntimeEvent("zwave.transport.event", entry, { event: buffered });
   updateControllerState(entry);
@@ -388,44 +430,54 @@ function updateControllerState(entry: DeviceEntry): void {
   registry.updateState(entry.configId, state, entry.deviceId);
 }
 
+function invalidId(): never {
+  throw Object.assign(new Error("invalid_or_conflicting_id"), { statusCode: 400 });
+}
+
+function alias(input: Record<string, unknown>, name: string, alternate: string) {
+  if (name in input && alternate in input && input[name] !== input[alternate]) invalidId();
+  return name in input ? input[name] : input[alternate];
+}
+
+function integerId(value: unknown, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) invalidId();
+  return value;
+}
+
+export function commandNodeId(args: Record<string, unknown>): number {
+  if (!args || typeof args !== "object" || Array.isArray(args)) invalidId();
+  return integerId(alias(args, "node_id", "nodeId"), 1, 4_000);
+}
+
 function parseDriverCommand(commandName: keyof typeof commands | "set_value", args: Record<string, unknown>): DriverCommand {
   if (commandName === "refresh_controller_information") return { name: commandName };
   if (commandName === "reconnect_driver") return { name: commandName };
-  const nodeId = Number(args.node_id ?? args.nodeId);
-  if (!Number.isInteger(nodeId) || nodeId < 1 || nodeId > 4_000) throw new Error("node_id must be an integer between 1 and 4000");
+  const nodeId = commandNodeId(args);
   if (commandName === "set_value") {
-    const rawValueId = args.value_id ?? args.valueId;
-    if (!rawValueId || typeof rawValueId !== "object" || Array.isArray(rawValueId)) {
-      throw new Error("value_id is required");
-    }
-    if (!("value" in args)) throw new Error("value is required");
+    if (Object.keys(args).some((key) => !["node_id", "value_id", "value"].includes(key))) invalidId();
+    const valueId = parseValueId(args.value_id);
+    if (!["boolean", "number", "string"].includes(typeof args.value) ||
+        (typeof args.value === "number" && !Number.isFinite(args.value))) throw new Error("value is required");
     return {
       name: commandName,
       nodeId,
-      valueId: parseValueId(rawValueId as Record<string, unknown>),
+      valueId,
       value: args.value,
     };
   }
   return { name: commandName, nodeId } as DriverCommand;
 }
 
-function parseValueId(input: Record<string, unknown>): ZWaveValueId {
-  const commandClass = Number(input.command_class ?? input.commandClass);
-  const endpoint = Number(input.endpoint ?? 0);
+function parseValueId(raw: unknown): ZWaveValueId {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) invalidId();
+  const input = raw as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !["command_class", "endpoint", "property", "property_key"].includes(key))) invalidId();
+  const commandClass = integerId(input.command_class, 0, 0xffff);
+  const endpoint = integerId("endpoint" in input ? input.endpoint : 0, 0, 127);
   const property = input.property;
-  if (!Number.isInteger(commandClass) || commandClass < 0 || commandClass > 0xffff) {
-    throw new Error("value_id.command_class is invalid");
-  }
-  if (!Number.isInteger(endpoint) || endpoint < 0 || endpoint > 127) {
-    throw new Error("value_id.endpoint is invalid");
-  }
-  if (typeof property !== "string" && typeof property !== "number") {
-    throw new Error("value_id.property is invalid");
-  }
-  const propertyKey = input.property_key ?? input.propertyKey;
-  if (propertyKey != null && typeof propertyKey !== "string" && typeof propertyKey !== "number") {
-    throw new Error("value_id.property_key is invalid");
-  }
+  if (typeof property !== "string" && typeof property !== "number") invalidId();
+  const propertyKey = input.property_key;
+  if (propertyKey != null && typeof propertyKey !== "string" && typeof propertyKey !== "number") invalidId();
   return {
     command_class: commandClass,
     endpoint,
@@ -436,7 +488,8 @@ function parseValueId(input: Record<string, unknown>): ZWaveValueId {
 
 function validateConfig(config: DeviceConfig): void {
   if (!config || typeof config !== "object") throw new Error("configuration is required");
-  if (!String(config.id ?? "").trim()) throw new Error("id is required");
+  if (typeof config.id !== "string" || !config.id.trim() ||
+      [config.configId, config.deviceId].some((id) => id != null && typeof id !== "string")) throw new Error("id is required");
   if (!String(config.controller_path ?? "").trim()) throw new Error("controller_path is required");
 }
 
@@ -446,8 +499,8 @@ function controllerPathSuffix(path: string): string {
 }
 
 async function persistConfig(config: DeviceConfig): Promise<void> {
-  await mkdir(stateDir, { recursive: true, mode: 0o700 });
-  await atomicWrite(persistedConfigPath, Buffer.from(`${JSON.stringify(config)}\n`));
+  await mkdir(requireStateDirectory(), { recursive: true, mode: 0o700 });
+  await atomicWrite(persistedConfigPath(), Buffer.from(`${JSON.stringify(config)}\n`));
 }
 
 async function atomicWrite(path: string, data: Uint8Array): Promise<void> {
@@ -456,31 +509,161 @@ async function atomicWrite(path: string, data: Uint8Array): Promise<void> {
   await rename(temporary, path);
 }
 
-async function withAdministration<T>(
-  operation: (session: DriverSession) => Promise<T>,
-  allowedMode?: "inclusion" | "exclusion",
-): Promise<T> {
-  if (administrationActive || (administrationMode && administrationMode !== allowedMode)) {
-    throw Object.assign(new Error("controller_administration_busy"), { statusCode: 409 });
-  }
-  if (!activeSession || !activeConfigId) throw new Error("controller_not_configured");
-  administrationActive = true;
-  try { return await operation(activeSession); } finally { administrationActive = false; }
+function busy(): never {
+  throw Object.assign(new Error("controller_administration_busy"), { statusCode: 409 });
 }
 
-function scheduleAdministrationTimeout(
-  mode: "inclusion" | "exclusion",
-  timeoutSeconds: number,
-  stop: () => Promise<boolean>,
-): void {
-  if (commissioningTimer) clearTimeout(commissioningTimer);
-  commissioningTimer = setTimeout(() => {
-    commissioningTimer = undefined;
-    void stop().catch(() => undefined).finally(() => {
-      if (administrationMode === mode) administrationMode = undefined;
+async function withExclusive<T>(operation: () => Promise<T>): Promise<T> {
+  if (exclusive || commandQueue.depth || currentAdministration()) busy();
+  exclusive = true;
+  try { return await operation(); } finally { exclusive = false; }
+}
+
+async function withAdministration<T>(operation: (session: DriverSession, generation: number) => Promise<T>): Promise<T> {
+  return withExclusive(async () => {
+    if (!activeSession || !activeConfigId) throw new Error("controller_not_configured");
+    const session = activeSession;
+    const initial = session.snapshot();
+    if (initial.lifecycle !== "ready" || !initial.controllerIdentityHash) throw new Error("controller_identity_not_ready");
+    const result = await operation(session, initial.reconnectCount);
+    const current = session.snapshot();
+    if (session !== activeSession || current.lifecycle !== "ready" ||
+        initial.controllerIdentityHash !== current.controllerIdentityHash || initial.reconnectCount !== current.reconnectCount) {
+      throw Object.assign(new Error("administration_outcome_unknown"), { statusCode: 409 });
+    }
+    return result;
+  });
+}
+
+function retireAdministration(owner: Administration): void {
+  if (administration !== owner) return;
+  administration = undefined;
+  clearTimeout(owner.timer);
+  owner.interrupt();
+  owner.unwatch?.();
+}
+
+function currentAdministration(): Administration | undefined {
+  const owner = administration;
+  if (!owner) return;
+  const snapshot = owner.session.snapshot();
+  if (owner.session !== activeSession || snapshot.reconnectCount !== owner.generation) {
+    retireAdministration(owner);
+    return;
+  }
+  return owner;
+}
+
+function ownsReadyController(owner: Administration): boolean {
+  if (currentAdministration() !== owner) return false;
+  const snapshot = owner.session.snapshot();
+  return snapshot.lifecycle === "ready" && snapshot.controllerIdentityHash === owner.identity;
+}
+
+async function startAdministration(mode: Mode, seconds: number, start: (session: DriverSession) => Promise<boolean>) {
+  if (exclusive || commandQueue.depth || currentAdministration()) busy();
+  const session = activeSession;
+  if (!session || !activeConfigId) throw new Error("controller_not_configured");
+  const snapshot = session.snapshot();
+  if (snapshot.lifecycle !== "ready" || !snapshot.controllerIdentityHash) throw new Error("controller_identity_not_ready");
+  const kind = mode === "exclusion" ? "exclusion" : "inclusion";
+  let interrupt!: () => void;
+  const interrupted = new Promise<void>((resolve) => { interrupt = resolve; });
+  const owner: Administration = {
+    session, mode, generation: snapshot.reconnectCount, identity: snapshot.controllerIdentityHash,
+    phase: "starting", startPending: true, terminal: false, stopping: false,
+    lateStopQueued: false, expired: false, interrupt,
+    timer: setTimeout(() => {
+      if (currentAdministration() !== owner) return;
+      owner.expired = true;
+      owner.phase = "uncertain";
+      owner.interrupt();
+      void stopAdministration(kind, owner).catch(() => undefined);
+    }, seconds * 1_000),
+  };
+  administration = owner;
+  owner.timer.unref();
+  const unknown = Object.assign(new Error("administration_outcome_unknown"), { statusCode: 409 });
+  try {
+    owner.unwatch = session.watchAdministration?.(kind, () => {
+      if (!ownsReadyController(owner)) return;
+      owner.terminal = true;
+      // A terminal event does not cancel an outstanding driver call.
+      if (!owner.stopping) retireAdministration(owner);
     });
-  }, timeoutSeconds * 1_000);
-  commissioningTimer.unref();
+  } catch (error) {
+    retireAdministration(owner);
+    throw error;
+  }
+  if (!ownsReadyController(owner)) throw unknown;
+  let started: boolean | void;
+  const invoke = async () => {
+    let accepted: boolean;
+    try { accepted = await start(session); } finally { owner.startPending = false; }
+    // The deadline may already have returned unknown to the caller. A stop
+    // issued before acceptance cannot prove the late operation was stopped.
+    if (accepted && owner.expired && ownsReadyController(owner)) {
+      if (owner.stopping) owner.lateStopQueued = true;
+      else void stopAdministration(kind, owner).catch(() => undefined);
+    }
+    return accepted;
+  };
+  try {
+    started = await Promise.race([invoke(), interrupted]);
+  } catch (error) {
+    // Only adapter validation, before calling the controller, proves no start.
+    if (error instanceof CommissioningInputError) {
+      retireAdministration(owner);
+      throw error;
+    }
+    owner.phase = "uncertain";
+    throw unknown;
+  }
+  if (!ownsReadyController(owner) || owner.expired || typeof started !== "boolean") {
+    owner.phase = "uncertain";
+    throw unknown;
+  }
+  if (!started) {
+    retireAdministration(owner);
+    throw Object.assign(new Error(`${mode}_not_started`), { statusCode: 409 });
+  }
+  owner.phase = "active";
+  return { started: true, stop_attempt_after_seconds: seconds };
+}
+
+async function stopAdministration(kind: "inclusion" | "exclusion", expected?: Administration) {
+  const owner = currentAdministration();
+  if (!owner || (expected && owner !== expected) || owner.stopping || (owner.mode === "exclusion") !== (kind === "exclusion")) busy();
+  const unconfirmed = Object.assign(new Error("administration_stop_unconfirmed"), { statusCode: 409 });
+  if (!ownsReadyController(owner)) throw unconfirmed;
+  owner.stopping = true;
+  const beforeStart = owner.startPending;
+  const stop = async () => {
+    try {
+      const stopped = await (kind === "exclusion" ? owner.session.stopExclusion() : owner.session.stopInclusion());
+      if (!stopped || beforeStart || !ownsReadyController(owner)) return false;
+      retireAdministration(owner);
+      return true;
+    } finally {
+      owner.stopping = false;
+      if (owner.terminal) {
+        retireAdministration(owner);
+      } else if (owner.lateStopQueued) {
+        owner.lateStopQueued = false;
+        void stopAdministration(kind, owner).catch(() => undefined);
+      }
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), 5_000); });
+  try {
+    const stopped = await Promise.race([stop().catch(() => false), deadline]);
+    if ((!stopped && (!owner.terminal || owner.stopping)) || owner.session !== activeSession || owner.session.snapshot().reconnectCount !== owner.generation) {
+      owner.phase = "uncertain";
+      throw unconfirmed;
+    }
+    return { stopped: true };
+  } finally { clearTimeout(timer); }
 }
 
 function requireControllerIdentity(session: DriverSession): string {

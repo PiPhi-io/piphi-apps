@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
+from ..contract import ENDPOINTS, READINESS, REQUIRED_ENDPOINTS, UNSUPPORTED
 from ..settings import (
     INTEGRATION_ID,
     INTEGRATION_NAME,
@@ -23,6 +23,8 @@ async def state(
     refresh: bool = False,
     refresh_request_id: str | None = None,
 ) -> dict[str, Any]:
+    if refresh:
+        raise HTTPException(status_code=501, detail=UNSUPPORTED)
     try:
         payload = await starter.state.response(
             refresh=refresh,
@@ -31,6 +33,7 @@ async def state(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     payload["summary"] = {
+        **READINESS,
         "active_config_count": len(registry.ids()),
         "recent_event_count": len(registry.recent_events),
     }
@@ -40,6 +43,7 @@ async def state(
 @router.get("/contract")
 async def contract() -> dict[str, Any]:
     return {
+        **READINESS,
         "integration_id": INTEGRATION_ID,
         "name": INTEGRATION_NAME,
         "version": INTEGRATION_VERSION,

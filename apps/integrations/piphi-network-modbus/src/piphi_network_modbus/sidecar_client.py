@@ -1,13 +1,23 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 import httpx
 
+SIDECAR_ORIGIN = "http://piphi-modbus-rtu-sidecar:4212"
+
 
 class SidecarError(RuntimeError):
     pass
+
+
+def _unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Ambiguous sidecar response")
+    return obj
 
 
 class ModbusSidecarClient:
@@ -18,23 +28,38 @@ class ModbusSidecarClient:
         token: str | None = None,
         timeout_seconds: float = 10.0,
     ) -> None:
-        self.base_url = str(
-            base_url or os.getenv("PIPHI_MODBUS_SIDECAR_URL") or "http://piphi-modbus-rtu-sidecar:4212"
-        ).rstrip("/")
-        self.token = str(
-            token
-            if token is not None
-            else os.getenv("PIPHI_MODBUS_SIDECAR_TOKEN")
-            or os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
-            or ""
-        ).strip()
+        self.base_url = (
+            os.getenv("PIPHI_MODBUS_SIDECAR_URL", SIDECAR_ORIGIN) if base_url is None else base_url
+        )
+        self._token = os.getenv("PIPHI_MODBUS_SIDECAR_TOKEN", "") if token is None else token
         self.timeout_seconds = timeout_seconds
 
     async def configure(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", "/config", json=payload)
 
     async def deconfigure(self, config_id: str) -> dict[str, Any]:
-        return await self._request("POST", f"/deconfigure/{config_id}")
+        if config_id in {".", ".."} or not re.fullmatch(r"[A-Za-z0-9._~:-]+", config_id):
+            raise SidecarError("Invalid Modbus sidecar config ID")
+        payload = await self._request("POST", f"/deconfigure/{config_id}")
+        metadata = payload.get("metadata") if isinstance(payload, dict) else None
+        remaining = metadata.get("remaining_configs") if isinstance(metadata, dict) else None
+        # A lost reply can make a retry return removed=false (already absent).
+        # Accept only the removal contract and unambiguous positive flags.
+        # Extra fields could assert a second identity or conflicting outcome.
+        if (
+            not isinstance(remaining, list)
+            or payload.keys() - {"status", "config_id", "removed", "metadata", "ok", "success"}
+            or metadata.keys() - {"remaining_configs", "ok", "success"}
+            or any(obj.get(flag, True) is not True
+                   for obj in (payload, metadata) for flag in ("ok", "success"))
+            or not all(isinstance(key, str) for key in remaining)
+            or config_id in remaining
+            or payload.get("status") != "deconfigured"
+            or payload.get("config_id") != config_id
+            or type(payload.get("removed")) is not bool
+        ):
+            raise SidecarError("Invalid Modbus sidecar removal acknowledgement")
+        return payload
 
     async def snapshot(self, config_id: str) -> dict[str, Any]:
         payload = await self._request(
@@ -77,16 +102,29 @@ class ModbusSidecarClient:
             json={"config_id": config_id, "point_ids": point_ids, "values": values},
         )
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        headers = dict(kwargs.pop("headers", {}))
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+    async def _request(self, method: str, path: str, *, params=None, json=None) -> Any:
+        # The manifest binds one private service. Neither constructor overrides
+        # nor URL normalization may expand the set of credential recipients.
+        origins = (SIDECAR_ORIGIN, SIDECAR_ORIGIN + "/")
+        token = os.getenv("PIPHI_MODBUS_SIDECAR_TOKEN", "")
+        if (
+            self.base_url not in origins
+            or os.getenv("PIPHI_MODBUS_SIDECAR_URL", SIDECAR_ORIGIN) not in origins
+            or self._token != token
+            or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token)
+            or token == "replace-with-a-long-random-token"
+            or token == os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
+        ):
+            raise SidecarError("Invalid Modbus sidecar binding")
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds, trust_env=False, follow_redirects=False
+            ) as client:
                 response = await client.request(
-                    method, f"{self.base_url}{path}", headers=headers, **kwargs
+                    method, f"{SIDECAR_ORIGIN}{path}", params=params, json=json,
+                    headers={"Authorization": f"Bearer {token}"},
                 )
                 response.raise_for_status()
-                return response.json()
-        except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
-            raise SidecarError(f"Modbus sidecar request failed: {method} {path}") from exc
+                return response.json(object_pairs_hook=_unique_fields)
+        except (httpx.HTTPError, ValueError):
+            raise SidecarError("Modbus sidecar dependency request failed") from None

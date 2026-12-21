@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from unittest.mock import AsyncMock
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -34,7 +35,11 @@ def clear_registry() -> None:
 @pytest.fixture(autouse=True)
 def isolated_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     clear_registry()
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "testkit-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-token")
     monkeypatch.setenv("PIPHI_MET_NO_STATE_PATH", str(tmp_path / "runtime.json"))
+    monkeypatch.setenv("PIPHI_AUTOMATION_LEDGER_PATH", str(tmp_path / "actions.sqlite3"))
+    monkeypatch.setattr(state.automations, "idempotency_store", None)
     yield
     clear_registry()
 
@@ -63,6 +68,112 @@ async def test_transactional_reconfigure_keeps_old_entry_on_validation_failure(m
 
 async def _async_result(value):
     return value
+
+
+@pytest.fixture
+async def forecast_client(monkeypatch):
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-token")
+    monkeypatch.setattr(state, "UTC_NOW", lambda: NOW)
+    monkeypatch.setattr(state.provider, "fetch", lambda **_: _async_result(successful_result()))
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_: None)
+    headers = build_runtime_headers(container_id="testkit-container", internal_token="runtime-token")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers) as client:
+        assert (await client.get("/entities")).json()["entities"] == []
+        payload = build_config_payload(
+            config_id="home", device_id="caller", container_id="testkit-container",
+            integration_id="piphi-network-met-no",
+            extra={"latitude": 59.9139, "longitude": 10.7522, "elevation_m": 23},
+        )
+        assert (await client.post("/config", json=payload)).status_code == 200
+        yield client
+
+
+@pytest.mark.anyio
+async def test_dynamic_location_inventory_and_capability_bounds(forecast_client):
+    manifest = json.loads((Path(__file__).parents[1] / "manifest.json").read_text(encoding="utf-8"))
+    body = (await forecast_client.get("/entities")).json()
+    row, = body["entities"]
+    assert row["id"] == row["device_id"] == location_id(59.9139, 10.7522, 23)
+    assert row["config_id"] == "home"
+    assert body["capabilities"] == manifest["capabilities"]
+    assert row["capabilities"] == list(manifest["capabilities"])
+    assert [cmd["id"] for cmd in row["available_commands"]] == list(manifest["commands"]) == ["refresh"]
+    assert row["available_commands"][0]["args_schema"] == {}
+    for target in ({"config_id": "home"}, {"config_id": "home", "device_id": row["id"], "entity_id": row["id"]}):
+        response = await forecast_client.post("/command", json={
+            "contract_version": "automation.runtime.command.v1", "command": "refresh", "target": target,
+        })
+        assert response.status_code == 200 and response.json()["device_id"] == row["id"]
+    assert (await forecast_client.post("/deconfigure", json={"config_id": "home"})).status_code == 200
+    assert (await forecast_client.get("/entities")).json()["entities"] == []
+    assert manifest["entities"] == [] and "entities" in manifest["api"]["required"]
+    assert manifest["entity_mode"] == "dynamic"
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(not os.getenv("PIPHI_TEST_CORE_CONSUMER"), reason="requires Core on PYTHONPATH")
+async def test_core_validates_location_refresh_before_dispatch(forecast_client):
+    from integrations.config_router_command_validation import validate_dashboard_command
+    from integrations.schema import RuntimeEntitiesResponse
+    from models.models import Integration, IntegrationContainer
+    from users.automation.resources.entities import _capabilities
+
+    manifest = json.loads((Path(__file__).parents[1] / "manifest.json").read_text(encoding="utf-8"))
+    inventory = RuntimeEntitiesResponse.model_validate_json((await forecast_client.get("/entities")).content)
+    location, = inventory.entities
+    command, = location.available_commands
+    assert "args_schema" in command.model_fields_set and command.args_schema == {}
+    target = {"config_id": location.config_id, "device_id": location.device_id}
+    assert "refresh" in _capabilities({}, manifest, inventory=inventory, **target)
+    target["entity_id"] = location.id
+    descriptor = await validate_dashboard_command(
+        integration=Integration(repo="piphi-network-met-no", manifest=manifest),
+        container=IntegrationContainer(host_ip="127.0.0.1", host_port=8090),
+        http_client=forecast_client, command_name="refresh", args={}, **target,
+    )
+    response = await forecast_client.post("/command", json={
+        "contract_version": "automation.runtime.command.v1", "command": descriptor["id"],
+        "target": target, "params": {},
+    })
+    response.raise_for_status()
+    result = response.json()
+    assert result["status"] == "success" and result["device_id"] == location.device_id
+    assert result["deferred_until"] == (NOW + timedelta(hours=3)).isoformat()
+
+
+@pytest.mark.anyio
+async def test_forecast_arrays_remain_readable_but_stale_on_outage(forecast_client, monkeypatch):
+    root = Path(__file__).parents[1]
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    catalog = json.loads((root / "capability-catalog.json").read_text(encoding="utf-8"))
+    before = (await forecast_client.get("/state")).json()["entries"]["home"]["latest_state"]
+
+    async def unavailable(**_):
+        raise ProviderError("server_error", 503)
+
+    monkeypatch.setattr(state.provider, "fetch", unavailable)
+    monkeypatch.setattr(state, "UTC_NOW", lambda: NOW + timedelta(hours=4))
+    await state.refresh_entry(state.registry.get("home"))
+    after = (await forecast_client.get("/state")).json()["entries"]["home"]["latest_state"]
+    assert before["data_stale"] is False and after["data_stale"] is True
+    for key in ("hourly_forecast", "daily_forecast"):
+        assert isinstance(before[key], list) and before[key] and after[key] == before[key]
+        assert key not in manifest["commands"]
+        assert manifest["capabilities"][key] == {"kind": "sensor", "unit": "forecast[]"}
+        assert next(c["kind"] for c in catalog["capabilities"] if c["id"] == key) == "sensor"
+    assert manifest["marketplace"]["offline_support"] == "partial"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("selector", [
+    {"device_id": "caller"}, {"target": {"device_id": "met-no-location"}},
+    {"target": {"entity_id": "invented"}}, {"target": {"config_id": "other"}},
+    {"target": "invented"},
+])
+async def test_refresh_rejects_fabricated_target(forecast_client, selector):
+    command = {"contract_version": "automation.runtime.command.v1", "command": "refresh", "config_id": "home"}
+    response = await forecast_client.post("/command", json={**command, **selector})
+    assert response.status_code == 404
 
 
 @pytest.mark.anyio
@@ -511,6 +622,7 @@ async def test_inflight_refresh_cannot_resurrect_removed_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [NOW]
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_: None)
     started = asyncio.Event()
     release = asyncio.Event()
     blocked = False
@@ -532,7 +644,9 @@ async def test_inflight_refresh_cannot_resurrect_removed_config(
     await started.wait()
     assert await state.remove_config("home") is True
     release.set()
-    assert await refresh == {}
+    with pytest.raises(HTTPException) as obsolete:
+        await refresh
+    assert obsolete.value.status_code == 409
     assert state.registry.get("home") is None
     assert json.loads(Path(os.environ["PIPHI_MET_NO_STATE_PATH"]).read_text())["entries"] == {}
 
@@ -542,6 +656,7 @@ async def test_inflight_refresh_cannot_overwrite_reconfigured_location(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [NOW]
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_: None)
     started = asyncio.Event()
     release = asyncio.Event()
     block_old_refresh = False
@@ -563,11 +678,157 @@ async def test_inflight_refresh_cannot_overwrite_reconfigured_location(
     await state.apply_config(DeviceConfig(id="home", latitude=60.3913, longitude=5.3221, elevation_m=12))
     replacement = state.registry.get("home")
     release.set()
-    await refresh
+    with pytest.raises(HTTPException) as obsolete:
+        await refresh
+    assert obsolete.value.status_code == 409
     assert state.registry.get("home") is replacement
     assert replacement["location_id"] == location_id(60.3913, 5.3221, 12)
     persisted = json.loads(Path(os.environ["PIPHI_MET_NO_STATE_PATH"]).read_text())
     assert persisted["entries"]["home"]["config"]["latitude"] == 60.3913
+
+
+REFRESH = {"command": "refresh", "config_id": "home"}
+KEY = {"X-PiPhi-Idempotency-Key": "receipt"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("outage", [True, False])
+async def test_command_rejects_overtaken_success_and_outage(forecast_client, monkeypatch, outage):
+    old = state.registry.get("home")
+    old["next_fetch_at"] = NOW.isoformat()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def fetch(**kwargs):
+        if kwargs["latitude"] == 59.9139:
+            started.set()
+            await release.wait()
+            if outage:
+                raise ProviderError("server_error", 503)
+        return successful_result()
+
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    pending = asyncio.create_task(forecast_client.post("/command", json=REFRESH, headers=KEY))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        await state.apply_config(DeviceConfig(id="home", latitude=61, longitude=10, elevation_m=1))
+        state.registry.state_snapshots["home"]["state"]["private"] = "replacement-weather"
+    finally:
+        release.set()
+    result = await pending
+    assert result.status_code == 409
+    assert "replacement-weather" not in result.text
+    assert state._state_for("home")["private"] == "replacement-weather"
+    monkeypatch.setattr(state.provider, "fetch", lambda **_: pytest.fail("obsolete entry fetched"))
+    with pytest.raises(HTTPException) as obsolete:
+        await state.refresh_entry(old, force_due=True)
+    assert obsolete.value.status_code == 409
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", ["target", "location", "timezone", "owner", "legacy", "args"])
+async def test_receipt_is_bound_to_owner_and_original_configuration(
+    forecast_client, monkeypatch, change,
+):
+    from piphi_runtime_kit_python import AutomationActionResult
+
+    home = state.registry.get("home")
+    state.registry.state_snapshots["home"]["state"]["private"] = "original-weather"
+    if change == "legacy":
+        legacy = AutomationActionResult.success(
+            config_id="home", device_id=home["device_id"], state=state._state_for("home")
+        )
+        await state.scoped_automations().idempotency_store.put("refresh:receipt", legacy)
+    else:
+        first = await forecast_client.post("/command", headers=KEY, json=REFRESH)
+        assert first.status_code == 200 and first.json()["state"]["private"] == "original-weather"
+        state.automations.idempotency_store = None  # reopen the durable ledger
+        replay = await forecast_client.post("/command", json={**REFRESH, "idempotency_key": "receipt"})
+        assert replay.status_code == 200 and replay.json()["replayed"]
+    target = "home"
+    if change == "target":
+        target = "office"
+        await state.apply_config(DeviceConfig(id=target, latitude=62, longitude=10, elevation_m=1))
+    elif change in ("location", "timezone"):
+        updates = {"latitude": 62} if change == "location" else {"timezone": "Europe/Oslo"}
+        await state.apply_config(DeviceConfig.model_validate({**home["config"], **updates}))
+    elif change == "owner":
+        clear_registry()
+        monkeypatch.setenv("PIPHI_CONTAINER_ID", "other")
+        forecast_client.headers["X-Container-Id"] = "other"
+        await state.apply_config(DeviceConfig.model_validate({**home["config"], "container_id": "other"}))
+    fetch = AsyncMock(return_value=successful_result())
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    state.registry.get(target)["next_fetch_at"] = NOW.isoformat()
+    params = {"different": True} if change == "args" else {}
+    conflict = await forecast_client.post("/command", headers=KEY, json={
+        "command": "refresh", "config_id": target, "params": params,
+    })
+    fetch.assert_not_awaited()
+    assert conflict.status_code == 409
+    assert "original-weather" not in conflict.text
+
+
+@pytest.mark.anyio
+async def test_replacement_while_claiming_key_never_fetches_new_target(forecast_client, monkeypatch):
+    store = state.scoped_automations().idempotency_store
+    claim = store.claim
+    fetch = AsyncMock(return_value=successful_result())
+
+    async def replace(key):
+        await state.apply_config(DeviceConfig(id="home", latitude=60, longitude=10, elevation_m=1))
+        state.registry.get("home")["next_fetch_at"] = NOW.isoformat()
+        monkeypatch.setattr(state.provider, "fetch", fetch)
+        return await claim(key)
+
+    monkeypatch.setattr(store, "claim", replace)
+    result = await forecast_client.post("/command", json=REFRESH, headers=KEY)
+    fetch.assert_not_awaited()
+    assert result.status_code == 409
+
+
+@pytest.mark.anyio
+async def test_replacement_during_receipt_lookup_suppresses_old_forecast(forecast_client, monkeypatch):
+    assert (await forecast_client.post("/command", json=REFRESH, headers=KEY)).status_code == 200
+    store = state.scoped_automations().idempotency_store
+    lookup = store.get
+
+    async def replace(key):
+        receipt = await lookup(key)
+        await state.apply_config(DeviceConfig(id="home", latitude=63, longitude=10, elevation_m=1))
+        return receipt
+
+    monkeypatch.setattr(store, "get", replace)
+    response = await forecast_client.post("/command", json=REFRESH, headers=KEY)
+    assert response.status_code == 409
+    assert "hourly_forecast" not in response.text
+
+
+@pytest.mark.anyio
+async def test_removed_refresh_waiting_for_slot_never_calls_provider(forecast_client, monkeypatch):
+    entry = state.registry.get("home")
+    blocked = asyncio.Semaphore(0)
+    monkeypatch.setattr(state, "_refresh_slots", blocked)
+    fetch = AsyncMock(return_value=successful_result())
+    monkeypatch.setattr(state.provider, "fetch", fetch)
+    pending = asyncio.create_task(state.refresh_entry(entry, force_due=True))
+    await asyncio.sleep(0)
+    assert not pending.done()
+    await state.remove_config("home")
+    blocked.release()
+    with pytest.raises(HTTPException) as obsolete:
+        await pending
+    assert obsolete.value.status_code == 409
+    fetch.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_foreign_live_entry_cannot_use_receipt(forecast_client, monkeypatch):
+    assert (await forecast_client.post("/command", json=REFRESH, headers=KEY)).status_code == 200
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "new")
+    forecast_client.headers["X-Container-Id"] = "new"
+    response = await forecast_client.post("/command", json=REFRESH, headers=KEY)
+    assert response.status_code == 403
+    assert "hourly_forecast" not in response.text
 
 
 @pytest.mark.anyio

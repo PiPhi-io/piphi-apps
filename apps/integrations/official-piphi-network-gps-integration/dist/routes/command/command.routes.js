@@ -6,7 +6,7 @@ router.post("/command", async (req, res) => {
     if (command === "refresh") {
         const result = await refreshGPSDevice((req.body ?? {}));
         if (!result.success) {
-            return res.status(404).json(result);
+            return res.status(result.is_open === undefined ? 404 : 503).json(result);
         }
         return res.json(result);
     }

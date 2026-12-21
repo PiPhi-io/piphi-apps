@@ -1,11 +1,28 @@
 from typing import Any
 
+from fastapi import HTTPException
 from piphi_runtime_kit_python import RuntimeConfig
 from piphi_runtime_kit_python import RuntimeConfigSnapshot as KitRuntimeConfigSnapshot
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def canonical_config(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    data = data.copy()
+    for alias, key in (("configId", "config_id"), ("containerId", "container_id"),
+                       ("integrationId", "integration_id"), ("deviceId", "device_id")):
+        if alias in data:
+            if key in data and data[key] != data[alias]:
+                raise HTTPException(403, "conflicting config aliases")
+            data[key] = data.pop(alias)
+    if "id" in data and data.get("config_id") not in (None, data["id"]):
+        raise HTTPException(403, "conflicting config ids")
+    return data
 
 
 class AwairElement(RuntimeConfig):
+    _canonical = model_validator(mode="before")(canonical_config)
     config_id: str | None = None
     device_ip: str = Field(min_length=1, max_length=255)
     device_identity: str = Field(min_length=3, max_length=128)
@@ -41,9 +58,22 @@ class AwairElement(RuntimeConfig):
 class DeconfigureConfig(BaseModel):
     config: dict
 
+    @model_validator(mode="before")
+    @classmethod
+    def check_target(cls, data):
+        data = canonical_config(data)
+        if isinstance(data, dict) and isinstance(data.get("config"), dict):
+            config = canonical_config(data["config"])
+            target = config.get("config_id") or config.get("id")
+            if any(data[key] != target for key in ("id", "config_id") if key in data):
+                raise HTTPException(403, "conflicting config ids")
+            data["config"] = config
+        return data
+
 
 class RuntimeConfigSnapshot(KitRuntimeConfigSnapshot):
-    configs: list[RuntimeConfig] = Field(default_factory=list)
+    _canonical = model_validator(mode="before")(canonical_config)
+    configs: list[AwairElement] = Field(default_factory=list)
 
 
 class RuntimeConfigSyncResponse(BaseModel):

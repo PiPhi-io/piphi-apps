@@ -43,7 +43,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
     "schema": {
         "title": "Piphi Network Plex Setup",
         "type": "object",
-        "required": [],
+        "required": ["token"],
         "properties": {
             "host": {"type": "string", "title": "Server host (optional)"},
             "alias": {"type": "string", "title": "Alias"},
@@ -59,11 +59,6 @@ CONFIG_SCHEMA: dict[str, Any] = {
                 "title": "Include shared and remote servers",
                 "default": True,
             },
-            "simulation_mode": {
-                "type": "boolean",
-                "title": "Use simulated Plex server",
-                "default": False,
-            },
             "allow_mutating_actions": {
                 "type": "boolean",
                 "title": "Allow Plex library mutations",
@@ -77,9 +72,6 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "base_url": {"placeholder": "https://api.vendor.example"},
         "token": {"ui:widget": "password", "placeholder": "X-Plex-Token"},
         "poll_interval_seconds": {"placeholder": "60"},
-        "simulation_mode": {
-            "ui:help": "Developer mode: use deterministic libraries and playback sessions without contacting Plex."
-        },
         "allow_mutating_actions": {
             "ui:help": "Opt in to mark watched/unwatched, ratings, and library scans."
         },

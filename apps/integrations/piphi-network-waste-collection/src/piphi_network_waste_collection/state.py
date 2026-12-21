@@ -210,13 +210,6 @@ async def poll_manual_schedules() -> None:
             await asyncio.gather(*(_bounded_refresh(entry) for entry in due))
 
 
-async def restore_configs() -> None:
-    store = schedule_store()
-    store.migrate()
-    for payload in store.load_all():
-        await apply_config(DeviceConfig.model_validate(payload), persist=False, emit_event=False)
-
-
 async def remove_config(config_id: str) -> bool:
     entry = registry.get(config_id)
     if entry is None:

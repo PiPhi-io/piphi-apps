@@ -15,7 +15,8 @@ def test_config_masks_api_key_and_validates_steamid64() -> None:
     assert config.web_api_key.get_secret_value() == "top-secret"
 
 
-async def test_transition_events_skip_baseline_and_emit_started() -> None:
+async def test_transition_events_skip_baseline_and_emit_started(monkeypatch) -> None:
+    monkeypatch.setattr("piphi_network_steam.runtime.schedule_event_delivery", lambda **kw: None)
     registry.recent_events.clear()
     entry = {"config_id": "cfg-1", "steam_id": "76561198000000000"}
     current = {

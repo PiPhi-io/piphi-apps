@@ -30,7 +30,7 @@ class GapThenSnapshotClient:
 @pytest.mark.anyio
 async def test_cursor_gap_recovers_snapshot_without_unselected_entities() -> None:
     config = DeviceConfig.model_validate({
-        "id": "cfg", "gateway_url": "https://gateway.test", "api_token": "token", "consumer_id": "consumer",
+        "id": "cfg", "gateway_url": "https://gateway.test", "api_token": "test-consumer-capability", "consumer_id": "consumer",
         "selected_device_handles": ["ble_00000000000000000000000000000001"],
         "receivers": [{"receiver_id": "r1", "area_id": "room", "area_name": "Room"}],
     })

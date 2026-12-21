@@ -1,6 +1,6 @@
 # Shelly Gen2+ for PiPhi Network
 
-Local integration for mains-powered Shelly Gen2, Gen3, and Gen4 devices. It discovers devices over mDNS or accepts a manual local host, keeps one bounded inbound WebSocket for push updates, and reconciles state with authenticated HTTP snapshots.
+Local integration for mains-powered Shelly Gen2, Gen3, and Gen4 devices. It discovers devices over mDNS or accepts a manual local host. It reads status and accepts push updates on a verified WebSocket, checking the device MAC before and after HTTP configuration reads.
 
 ## Bounded v1
 
@@ -12,9 +12,17 @@ Implemented static components:
 
 Component IDs `200-299` and every unknown type are excluded. Gen1/CoIoT, battery sleepers, covers, lights, climate, cameras, scripts, virtual components, BLE proxy/range extender, OTA, and arbitrary RPC are not reachable. See `capability-matrix.json` for the machine-readable contract.
 
-Writes are disabled until their channel appears in `allowed_switches`. `set_switch` is single-target, bounded by a 15-second command timeout, not automatically retried after an unknown outcome, and always followed by a fresh HTTP read. Runtime routes fail closed in production when PiPhi runtime authentication is absent or incomplete.
+Writes are disabled until their channel appears in `allowed_switches`. `set_switch` shares one 15-second deadline across lock acquisition, identity checks, dispatch, and confirmation on the same WebSocket. Unknown outcomes are not automatically retried.
 
 ## Configuration
+
+Core provisions `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`.
+Only `/health` is public. Every other route requires exactly one matching
+`X-Container-Id` and one `X-PiPhi-Integration-Token` header in all modes.
+Any `container_id` or `containerId` in the query or body must also match.
+Both spellings may appear together. Only current authorized Core rows can
+activate devices or set the configuration generation on restart. If Core
+denies or cannot deliver them, the runtime waits for authenticated configuration.
 
 - `host` and `port`: local target; DNS answers must all be private/link-local and are pinned per connection;
 - `scheme`: `http` or certificate-validating `https`;

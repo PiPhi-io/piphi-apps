@@ -47,7 +47,7 @@
       "body": {
         "id": "demo-device",
         "gateway_url": "https://gateway.test",
-        "gateway_token": "fixture-secret",
+        "gateway_token": "fixture-secret-capability",
         "device_handle": "ble_00000000000000000000000000000001",
         "alias": "Demo Device"
       },

@@ -15,12 +15,10 @@ import httpx
 import pytest
 from aioshelly.const import NOTIFY_WS_CLOSED
 from conftest import FakeShellyClient
-from piphi_runtime_testkit_python import build_runtime_headers
 
 from piphi_network_shelly import state
 from piphi_network_shelly.main import app
 from piphi_network_shelly.routes import discovery
-from piphi_network_shelly.runtime_auth import authorize_runtime_request
 from piphi_network_shelly.schemas import DeviceConfig
 from piphi_network_shelly.shelly_client import (
     AioShellyClient,
@@ -64,7 +62,10 @@ def test_declared_gen2_gen3_gen4_component_fixture_matrix_is_bounded() -> None:
         ("http", 80, None, None),
         ("https", 443, None, None),
         ("https", 443, "/app/certs/private-ca.pem", None),
+        ("https", 443, "/app/certs/site-a/private-ca.pem", None),
         ("http", 80, "/app/certs/private-ca.pem", "requires HTTPS"),
+        ("http", 443, None, "requires HTTPS"),
+        ("https", 8443, "/app/certs/private-ca.pem", "requires port 443"),
         ("https", 8443, None, "requires port 443"),
     ],
 )
@@ -92,6 +93,25 @@ def test_tls_configuration_matrix_fails_closed(
         assert isinstance(context, ssl.SSLContext)
         assert context.check_hostname is True
         assert context.verify_mode == ssl.CERT_REQUIRED
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/app/certs",
+        "/app/certs/site/",
+        "/app/certs-other/ca.pem",
+        "/app/certs/site/../../ca.pem",
+        r"/app/certs/..\outside.pem",
+        r"C:\app\certs\ca.pem",
+        r"\\server\app\certs\ca.pem",
+        "/app/certs/ca.pem:stream",
+        "/app/certs/ca.pem\x00",
+    ],
+)
+def test_custom_ca_must_name_a_file_inside_the_container_mount(path):
+    with pytest.raises(ValueError, match="absolute path under /app/certs"):
+        DeviceConfig(id="tls", host="192.168.10.2", scheme="https", custom_ca_path=path)
 
 
 @pytest.mark.parametrize("failure", [FileNotFoundError("missing CA"), ssl.SSLError("bad CA")])
@@ -267,7 +287,7 @@ async def test_client_session_url_and_disconnected_paths() -> None:
     with pytest.raises(ShellyClientError, match="not connected"):
         await client.snapshot()
     with pytest.raises(ShellyClientError, match="WebSocket is not connected"):
-        await client.set_switch(0, True)
+        await client.set_switch(0, True, expected_mac="AABBCCDDEEFF", on_dispatch=lambda: None)
 
     client._address = "192.168.20.10"
     session = await client._ensure_session()
@@ -397,7 +417,7 @@ async def test_unexpected_reconciliation_failure_isolated_and_recovers(fake_clie
 
 
 @pytest.mark.anyio
-async def test_notification_queue_saturation_is_bounded_observable_and_reconciled(fake_clients) -> None:
+async def test_notification_queue_saturation_is_bounded_observable_and_reconciled(fake_clients, managed_headers) -> None:
     await state.apply_config(DeviceConfig(id="pressure", host="192.168.10.5"))
     session = state.sessions["pressure"]
     baseline = fake_clients[0].snapshot_count
@@ -413,7 +433,7 @@ async def test_notification_queue_saturation_is_bounded_observable_and_reconcile
     assert fake_clients[0].snapshot_count == baseline + 1
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=managed_headers) as client:
         diagnostics = (await client.get("/diagnostics")).json()
     encoded = json.dumps(diagnostics)
     assert '"saturations": 1' in encoded
@@ -442,7 +462,7 @@ async def test_switch_write_failure_and_postcondition_matrix(
     if failure_mode == "write_timeout":
         client.fail_write = True
     elif failure_mode == "read_timeout":
-        client.fail_snapshot = True
+        client.fail_readback = True
     else:
         client.preserve_write_state = True
 
@@ -456,6 +476,53 @@ async def test_switch_write_failure_and_postcondition_matrix(
         "ambiguous" if ambiguous else None
     )
     assert client.writes == [(0, desired)]
+
+
+@pytest.mark.anyio
+async def test_switch_deadline_includes_config_lock(fake_clients, monkeypatch):
+    await state.apply_config(DeviceConfig(id="busy", host="192.168.10.6", allowed_switches=[0]))
+    monkeypatch.setitem(state.COMMANDS["set_switch"], "timeout_ms", 200)
+    async with state.config_lock("busy"):
+        result = await asyncio.wait_for(state._set_switch(
+            SimpleNamespace(config_id="busy", args={"channel": 0, "on": True})
+        ), 0.6)
+    assert result.status == "failed" and result.retryable is False
+    assert not fake_clients[0].writes
+    assert result.metadata.get("delivery_status") != "ambiguous"
+
+
+@pytest.mark.anyio
+async def test_cancelled_initial_snapshot_closes_only_replacement(fake_clients, monkeypatch):
+    original = DeviceConfig(id="cancel", host="192.168.10.7", alias="original")
+    await state.apply_config(original)
+    active = state.sessions["cancel"]
+    entry = deepcopy(state.registry.get("cancel"))
+    entered = asyncio.Event()
+
+    class PendingClient(FakeShellyClient):
+        async def snapshot(self) -> ShellySnapshot:
+            entered.set()
+            await asyncio.Future()
+            raise AssertionError("snapshot should have been cancelled")
+
+    replacement = DeviceConfig(id="cancel", host="192.168.10.8", alias="replacement")
+    candidate = PendingClient(replacement)
+    monkeypatch.setattr(state, "client_factory", lambda _: candidate)
+    task = asyncio.create_task(state.apply_config(replacement))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert candidate.closed
+    assert state.sessions["cancel"] is active and not fake_clients[0].closed
+    assert active.task is not None and not active.task.done()
+    assert state.runtime_configs["cancel"] is original
+    assert state.registry.get("cancel") == entry
+    result = await asyncio.wait_for(state._refresh(SimpleNamespace(config_id="cancel")), timeout=2)
+    assert result.status == "success"
+    assert fake_clients[0].snapshot_count == 2
+    assert not candidate.writes and not fake_clients[0].writes
 
 
 @pytest.mark.anyio
@@ -523,9 +590,9 @@ async def test_refresh_remove_and_switch_validation_failures(fake_clients) -> No
 
 
 @pytest.mark.anyio
-async def test_runtime_routes_deconfigure_contract_and_auth_edges(fake_clients, monkeypatch) -> None:
+async def test_runtime_routes_deconfigure_contract_and_auth_edges(fake_clients, monkeypatch, managed_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=managed_headers) as client:
         assert (await client.get("/contract")).json()["version"] == "0.1.3"
         assert (await client.post("/deconfigure", json={})).json() == {
             "ok": False,
@@ -535,23 +602,10 @@ async def test_runtime_routes_deconfigure_contract_and_auth_edges(fake_clients, 
         removed = (await client.post("/deconfigure/remove")).json()
         assert removed["removed"] is True
 
-    object.__setattr__(state.runtime.auth, "container_id", "only-id")
-    object.__setattr__(state.runtime.auth, "internal_token", "")
-    request = SimpleNamespace(headers={})
-    with pytest.raises(Exception) as incomplete:
-        authorize_runtime_request(request)
-    assert incomplete.value.status_code == 503
-
-    object.__setattr__(state.runtime.auth, "container_id", "")
-    headers = build_runtime_headers(container_id="bootstrap", internal_token="token")
-    scoped = SimpleNamespace(headers=headers)
-    with pytest.raises(Exception) as mismatch:
-        authorize_runtime_request(
-            scoped,
-            allow_bootstrap=True,
-            payload_container_id="other",
-        )
-    assert mismatch.value.status_code == 401
+        mismatch = await client.post("/config", json={"container_id": "other"})
+        assert mismatch.status_code == 401
+        monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
+        assert (await client.get("/contract")).status_code == 503
 
 
 def test_corrupt_action_ledger_fails_closed_then_supports_explicit_recovery(tmp_path: Path) -> None:
@@ -576,12 +630,12 @@ def test_corrupt_action_ledger_fails_closed_then_supports_explicit_recovery(tmp_
 
 
 @pytest.mark.anyio
-async def test_diagnostics_state_and_events_redact_host_and_password(fake_clients) -> None:
+async def test_diagnostics_state_and_events_redact_host_and_password(fake_clients, managed_headers) -> None:
     secret = "never-render-this-password"
     host = "192.168.10.9"
     await state.apply_config(DeviceConfig(id="redact", host=host, password=secret))
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=managed_headers) as client:
         payloads = [
             (await client.get("/diagnostics")).json(),
             (await client.get("/state")).json(),

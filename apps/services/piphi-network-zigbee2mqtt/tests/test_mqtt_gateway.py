@@ -4,8 +4,10 @@ import json
 from types import SimpleNamespace
 from typing import ClassVar
 
+import httpx
 import pytest
 
+from piphi_network_zigbee2mqtt.app import create_app
 from piphi_network_zigbee2mqtt.bridge_models import MqttSettings
 from piphi_network_zigbee2mqtt.mqtt_gateway import ManagedMqttGateway
 from piphi_network_zigbee2mqtt.routes import bridge
@@ -52,7 +54,7 @@ class FakeMqttModule:
 
         def publish(self, topic: str, payload: str, qos: int, retain: bool):
             self.published.append((topic, payload, qos, retain))
-            return SimpleNamespace(rc=0)
+            return SimpleNamespace(rc=0, wait_for_publish=lambda timeout: None, is_published=lambda: True)
 
         def emit(self, topic: str, payload: object) -> None:
             encoded = payload if isinstance(payload, str) else json.dumps(payload)
@@ -85,6 +87,7 @@ def test_gateway_owns_managed_namespace_and_credentials() -> None:
     published = gateway.publish_json(
         "zigbee2mqtt/kitchen/set",
         {"state": "OFF"},
+        binding_generation=gateway.replay(["zigbee2mqtt/kitchen"]).binding_generation,
     )
 
     assert gateway.status == "running"
@@ -119,6 +122,51 @@ def test_gateway_rejects_topics_outside_managed_namespace() -> None:
 
     with pytest.raises(ValueError, match="outside"):
         gateway.messages(["piphi/other/zigbee2mqtt/kitchen"])
+
+
+def test_publish_requires_current_generation_and_ack_boundary():
+    gateway = ManagedMqttGateway(mqtt_module=FakeMqttModule)
+    gateway.configure(MqttSettings(server="mqtt://one.invalid"))
+    topic = "zigbee2mqtt/lamp"
+    generation = gateway.replay([topic]).binding_generation
+    client = FakeMqttModule.instances[-1]
+    client.publish = lambda *a, **kw: SimpleNamespace(
+        rc=0, wait_for_publish=lambda timeout: client.emit(topic, {"state": "ON"}),
+        is_published=lambda: True,
+    )
+    receipt = gateway.publish_json(topic + "/set", {"state": "ON"}, binding_generation=generation)
+    assert receipt["published_sequence"] == 1
+    assert receipt["binding_generation"] == generation
+    gateway.configure(MqttSettings(server="mqtt://two.invalid"))
+    with pytest.raises(ValueError):
+        gateway.publish_json(topic + "/set", {"state": "ON"}, binding_generation=generation)
+    with pytest.raises(ValueError):
+        gateway.publish_json(topic + "/set", {"state": "TOGGLE"})
+    with pytest.raises(ValueError):
+        gateway.publish_json(topic + "/set", {"state": "ON"})
+    assert not FakeMqttModule.instances[-1].published
+
+
+def test_retained_cursor_receives_first_message_after_broker_rebind() -> None:
+    FakeMqttModule.instances.clear()
+    gateway = ManagedMqttGateway(mqtt_module=FakeMqttModule)
+    topic = "zigbee2mqtt/kitchen"
+    gateway.configure(MqttSettings(server="mqtt://one.invalid"))
+    old = FakeMqttModule.instances[-1]
+    old.emit(topic, {"state": "old"})
+    cursor = gateway.replay([topic]).cursor
+
+    gateway.configure(MqttSettings(server="mqtt://two.invalid"))
+    old.emit(topic, {"state": "late"})
+    empty = gateway.replay([topic])
+    assert not empty.messages
+    retained = max(cursor, empty.cursor)
+    FakeMqttModule.instances[-1].emit(topic, {"state": "new"})
+    replay = gateway.replay([topic], after_sequence=retained)
+    assert [message.payload for message in replay.messages] == [{"state": "new"}]
+    assert empty.cursor == cursor
+    assert replay.cursor == replay.messages[0].sequence == cursor + 1
+    assert replay.gap is None
 
 
 def test_gateway_journal_preserves_same_topic_transitions_for_each_cursor() -> None:
@@ -205,12 +253,17 @@ async def test_mqtt_event_api_returns_cursor_and_gap(monkeypatch) -> None:
     client.emit("zigbee2mqtt/kitchen", {"state": "OFF"})
     monkeypatch.setattr(bridge, "mqtt_gateway", gateway)
 
-    response = await bridge.mqtt_messages(
-        bridge.MqttMessagesRequest(
-            topics=["zigbee2mqtt/kitchen"],
-            after_sequence=0,
+    monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_SIDECAR_TOKEN", "offline-parent")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app()), base_url="http://test"
+    ) as api:
+        result = await api.post(
+            "/v1/mqtt/messages",
+            headers={"Authorization": "Bearer offline-parent"},
+            json={"topics": ["zigbee2mqtt/kitchen"], "after_sequence": 0},
         )
-    )
+    assert result.status_code == 200
+    response = result.json()
 
     assert response["sequence"] == 2
     assert response["gap"] == {"from_sequence": 1, "to_sequence": 1}

@@ -18,16 +18,14 @@ async def test_runtime_routes_fail_closed_without_token(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_runtime_token_is_required(monkeypatch) -> None:
+async def test_runtime_token_is_required(monkeypatch, runtime_headers) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
     monkeypatch.delenv("PIPHI_ENV", raising=False)
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-secret")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         assert (await client.get("/entities")).status_code == 401
-        response = await client.get(
-            "/entities", headers={"X-PiPhi-Integration-Token": "runtime-secret"}
-        )
+        response = await client.get("/entities", headers=runtime_headers)
         assert response.status_code == 200
 
 

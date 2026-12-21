@@ -9,6 +9,14 @@ from piphi_modbus_rtu_sidecar.schemas import DeviceConfig
 from piphi_modbus_rtu_sidecar.transport import BoundedQueue
 
 
+@pytest.fixture(autouse=True)
+def isolated_retirement_journal(monkeypatch, tmp_path):
+    from piphi_modbus_rtu_sidecar import state
+
+    monkeypatch.setenv("PIPHI_AUTOMATION_LEDGER_PATH", str(tmp_path / "actions.sqlite"))
+    monkeypatch.setattr(state.config_sync.process_state, "current_generation", None)
+
+
 class ScriptedSerialSession:
     """Configurable serial boundary shared by lifecycle and HTTP tests."""
 
@@ -71,6 +79,12 @@ class ScriptedSessionFactory:
         self.next_open_error = None
         self.sessions.append(session)
         return session
+
+
+@pytest.fixture
+def bearer_headers(monkeypatch):
+    monkeypatch.setenv("PIPHI_MODBUS_SIDECAR_TOKEN", "sidecar-test")
+    return {"Authorization": "Bearer sidecar-test"}
 
 
 @pytest.fixture

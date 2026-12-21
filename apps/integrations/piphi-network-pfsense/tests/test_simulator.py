@@ -3,7 +3,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from piphi_runtime_kit_python import RuntimeConfig
 
+from piphi_network_pfsense import lifecycle
+from piphi_network_pfsense.contract import CONFIG_SCHEMA
 from piphi_network_pfsense.schemas import DeviceConfig
 from piphi_network_pfsense.service import (
     ActiveFirewall,
@@ -11,23 +14,70 @@ from piphi_network_pfsense.service import (
     default_client_factory,
     snapshot_to_state,
 )
-from piphi_network_pfsense.simulator import SimulatedPfSenseClient
+from simulator import SimulatedPfSenseClient
 
 
 def simulated_config(**overrides: object) -> DeviceConfig:
     values = {
         "id": "pfsense-simulator",
         "config_id": "pfsense-simulator",
-        "simulation_mode": True,
+        "host": "firewall.invalid",
+        "api_key": "test-only",
     }
     values.update(overrides)
     return DeviceConfig.model_validate(values)
 
 
-def test_simulation_mode_does_not_require_live_credentials() -> None:
-    config = simulated_config()
-    assert config.base_url == "simulator://pfsense"
-    assert isinstance(default_client_factory(config), SimulatedPfSenseClient)
+def test_setup_requires_live_credentials_and_has_no_simulator() -> None:
+    schema = CONFIG_SCHEMA["schema"]
+    assert "simulation_mode" not in schema["properties"]
+    assert "default" not in schema["properties"]["host"]
+    assert {"host", "api_key"} <= set(schema["required"])
+
+
+@pytest.mark.parametrize("selection", [True, "true", 1])
+def test_simulation_cannot_fall_through_to_live_credentials(selection) -> None:
+    with pytest.raises(ValueError, match="simulation_mode"):
+        simulated_config(simulation_mode=selection)
+
+
+def test_copied_config_cannot_bypass_validation(monkeypatch) -> None:
+    config = simulated_config().model_copy(update={"simulation_mode": True})
+    monkeypatch.setattr(
+        "piphi_network_pfsense.pfsense_client.httpx.AsyncClient",
+        lambda **_: pytest.fail("created live transport"),
+    )
+    with pytest.raises(ValueError, match="simulation_mode"):
+        default_client_factory(config)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"simulation_mode": True},
+        {"simulationMode": True},
+        {"settings": {"simulation_mode": True}},
+    ],
+)
+async def test_restored_simulation_rejected_before_client_creation(
+    monkeypatch, settings
+) -> None:
+    config = RuntimeConfig.model_validate(
+        {
+            "id": "restored",
+            "host": "firewall.invalid",
+            "api_key": "test-only",
+            **settings,
+        }
+    )
+    monkeypatch.setattr(
+        lifecycle.pfsense_service,
+        "client_factory",
+        lambda _: pytest.fail("created client"),
+    )
+    with pytest.raises(ValueError, match="simulation_mode"):
+        await lifecycle._apply_rehydrated_config(config)
 
 
 def test_live_mode_still_requires_host_and_api_key() -> None:

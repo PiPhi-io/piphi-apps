@@ -5,9 +5,12 @@ import hashlib
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, SecretStr, model_validator
@@ -64,7 +67,7 @@ from .cloud.models import (
     supports_mold_risk,
 )
 from .manifest import load_manifest
-from .runtime_auth import authorize_runtime_request
+from .runtime_auth import ScopedSnapshot, check_snapshot_scope
 from .security import RuntimeSecretStore, StoredAirthingsSecrets, redact_sensitive
 
 
@@ -75,7 +78,6 @@ INTEGRATION_VERSION = str(manifest.get("version") or "0.1.0")
 MIN_POLL_INTERVAL_SECONDS = 360
 DEFAULT_POLL_INTERVAL_SECONDS = MIN_POLL_INTERVAL_SECONDS
 MAX_SAMPLE_AGE_SECONDS = 3600
-MAX_SAMPLE_FUTURE_SKEW_SECONDS = 300
 MOLD_RISK_WINDOW_HOURS = 48
 MAX_POLL_BACKOFF_SECONDS = 3600
 logger = logging.getLogger(__name__)
@@ -107,6 +109,68 @@ poll_status: dict[str, dict[str, Any]] = {}
 runtime_secrets = RuntimeSecretStore()
 
 
+class _ConfigSuperseded(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            detail="Airthings configuration changed while the operation was in progress.",
+        )
+
+
+@dataclass(slots=True, weakref_slot=True)
+class _ConfigLifecycle:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    generation: int = 0
+
+    def require_generation(self, generation: int) -> None:
+        if self.generation != generation:
+            raise _ConfigSuperseded()
+
+
+# Pending work retains the lifecycle, including while the configuration is absent.
+_config_lifecycles: WeakValueDictionary[str, _ConfigLifecycle] = WeakValueDictionary()
+
+
+def _config_lifecycle(config_id: str) -> _ConfigLifecycle:
+    lifecycle = _config_lifecycles.get(config_id)
+    if lifecycle is None:
+        lifecycle = _ConfigLifecycle()
+        _config_lifecycles[config_id] = lifecycle
+    return lifecycle
+
+
+def _require_current_entry(entry: dict[str, Any]) -> None:
+    # Each successful apply installs a new entry, even for the same device.
+    if registry.get(entry["config_id"]) is not entry:
+        raise _ConfigSuperseded()
+
+
+class _CurrentEntryDelivery:
+    """Share the replacement lock for each SDK send attempt, including retries."""
+
+    def __init__(
+        self, entry: dict[str, Any], *, sample_recorded_at: str | None = None,
+    ) -> None:
+        self.entry = entry
+        self.sample_recorded_at = sample_recorded_at
+
+    async def send_metrics(self, **kwargs: Any) -> None:
+        lifecycle = _config_lifecycle(self.entry["config_id"])
+        async with lifecycle.lock:
+            _require_current_entry(self.entry)
+            await telemetry_client.send_metrics(**kwargs)
+            if self.sample_recorded_at is not None:
+                # Keep deduplication if a replacement acquires the lock before
+                # the SDK task's completion callback gets to run.
+                _mark_measurement_delivered(self.entry, self.sample_recorded_at)
+
+    async def send_event(self, **kwargs: Any) -> bool:
+        lifecycle = _config_lifecycle(self.entry["config_id"])
+        async with lifecycle.lock:
+            _require_current_entry(self.entry)
+            return await event_client.send_event(**kwargs)
+
+
 async def _refresh_all_state() -> None:
     for config_id in registry.ids():
         await poll_once(config_id)
@@ -119,8 +183,19 @@ async def _refresh_registered_device(
     action_request: AutomationActionRequest,
 ) -> AutomationActionResult:
     config_id = str(action_request.config_id or "").strip()
+    entry = registry.get(config_id)
+    generation = entry.get("entry_generation") if entry is not None else None
+    receipt_metadata = {"entry_generation": generation}
     try:
-        sample = await _read_and_store(config_id)
+        if getattr(action_request, "entry_generation", generation) != generation:
+            raise _ConfigSuperseded()
+        await _read_and_store(config_id)
+    except _ConfigSuperseded as exc:
+        return AutomationActionResult.failure(
+            str(exc.detail),
+            retryable=True,
+            metadata={"status_code": exc.status_code},
+        )
     except AirthingsCloudError as exc:
         try:
             _raise_http_for_cloud_error(exc)
@@ -128,19 +203,28 @@ async def _refresh_registered_device(
             return AutomationActionResult.failure(
                 str(http_exc.detail),
                 retryable=http_exc.status_code >= 500 or http_exc.status_code == 429,
-                metadata={"status_code": http_exc.status_code},
+                metadata={**receipt_metadata, "status_code": http_exc.status_code},
             )
         return AutomationActionResult.failure(
             "Airthings consumer cloud request failed.",
-            metadata={"status_code": 500},
+            metadata={**receipt_metadata, "status_code": 500},
         )
-    return AutomationActionResult.success(
-        {
+    state = registry.state_snapshots.get(config_id, {}).get("state", {})
+    if state.get("stale") or not state.get("available"):
+        return AutomationActionResult.failure(
+            "No fresh Airthings sample is available.",
+            retryable=True,
+            metadata={**receipt_metadata, "status_code": 503},
+        )
+    return AutomationActionResult(
+        status="success",
+        result={
             "status": "ok",
             "config_id": config_id,
-            "sampled_at": sample.recorded_at,
-            "state": registry.state_snapshots.get(config_id, {}).get("state"),
-        }
+            "sampled_at": state.get("sampled_at"),
+            "state": state,
+        },
+        metadata=receipt_metadata,
     )
 
 
@@ -202,6 +286,8 @@ async def reset_runtime_state() -> None:
         except asyncio.CancelledError:
             pass
     poll_tasks.clear()
+    for lifecycle in list(_config_lifecycles.values()):
+        lifecycle.generation += 1
     poll_status.clear()
     runtime_secrets.clear()
     registry.entries.clear()
@@ -312,13 +398,12 @@ def _parse_sample_timestamp(recorded_at: str) -> datetime:
 def _sample_freshness(recorded_at: str, fetched_at: str) -> tuple[bool, int]:
     source_time = _parse_sample_timestamp(recorded_at)
     fetch_time = _parse_sample_timestamp(fetched_at)
-    age_seconds = int((fetch_time - source_time).total_seconds())
-    if age_seconds < -MAX_SAMPLE_FUTURE_SKEW_SECONDS:
+    age_seconds = (fetch_time - source_time).total_seconds()
+    if age_seconds < 0:
         raise AirthingsCloudContractError(
             "Airthings latest sample timestamp was unexpectedly in the future."
         )
-    normalized_age = max(age_seconds, 0)
-    return normalized_age > MAX_SAMPLE_AGE_SECONDS, normalized_age
+    return age_seconds > MAX_SAMPLE_AGE_SECONDS, int(age_seconds)
 
 
 def _mold_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -433,6 +518,8 @@ def _append_runtime_event(
 
 
 def _handle_event_delivery_error(exc: Exception, context: dict[str, Any]) -> None:
+    if isinstance(exc, _ConfigSuperseded):
+        return
     if isinstance(exc, CoreDeliveryError):
         logger.warning(
             "Airthings cloud event delivery failed for event=%s device=%s error=%s",
@@ -459,6 +546,8 @@ def _handle_event_delivery_skipped(reason: str, context: dict[str, Any]) -> None
 
 
 def _handle_telemetry_delivery_error(exc: Exception, context: dict[str, Any]) -> None:
+    if isinstance(exc, _ConfigSuperseded):
+        return
     if isinstance(exc, CoreDeliveryError):
         logger.warning(
             "Airthings cloud telemetry delivery failed for device=%s error=%s",
@@ -487,6 +576,7 @@ def _schedule_runtime_event_delivery(
     device: dict[str, Any],
     payload: dict[str, Any] | None = None,
     severity: str = "info",
+    require_current: bool = True,
 ) -> None:
     _append_runtime_event(
         event_type=event_type,
@@ -496,7 +586,7 @@ def _schedule_runtime_event_delivery(
     )
     schedule_event_delivery(
         process_state=runtime.process_state,
-        event_client=event_client,
+        event_client=_CurrentEntryDelivery(device) if require_current else event_client,
         auth_context=runtime.auth,
         event_type=event_type,
         device=device,
@@ -514,14 +604,28 @@ def _update_poll_status(config_id: str, **updates: Any) -> None:
     poll_status[config_id] = current
 
 
+def _record_poll_failure(config_id: str, exc: AirthingsCloudError, failed_at: str) -> None:
+    _update_poll_status(
+        config_id,
+        last_poll_failed_at=failed_at,
+        last_poll_error=_safe_poll_error(exc),
+        retry_after_seconds=(
+            exc.retry_after_seconds if isinstance(exc, AirthingsCloudRateLimitError) else None
+        ),
+    )
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=UTC).isoformat()
 
 
 def _record_heartbeat_delivery(
     config_id: str,
+    entry: dict[str, Any],
     task: asyncio.Future[bool],
 ) -> None:
+    if registry.get(config_id) is not entry:
+        return
     try:
         delivered = task.result()
     except asyncio.CancelledError:
@@ -544,6 +648,8 @@ def _record_measurement_delivery(
     sample_recorded_at: str,
     task: asyncio.Future[bool],
 ) -> None:
+    if registry.get(entry["config_id"]) is not entry:
+        return
     if entry.get("pending_sample_at") == sample_recorded_at:
         entry.pop("pending_sample_at", None)
     try:
@@ -553,6 +659,15 @@ def _record_measurement_delivery(
     except Exception:
         return
     if delivered:
+        _mark_measurement_delivered(entry, sample_recorded_at)
+
+
+def _mark_measurement_delivered(entry: dict[str, Any], sample_recorded_at: str) -> None:
+    last_delivered = entry.get("last_delivered_sample_at")
+    if (
+        not last_delivered
+        or _parse_sample_timestamp(sample_recorded_at) > _parse_sample_timestamp(last_delivered)
+    ):
         entry["last_delivered_sample_at"] = sample_recorded_at
 
 
@@ -599,9 +714,81 @@ def _update_state_snapshot(
     previous_state = dict(
         registry.state_snapshots.get(config_id, {}).get("state", {})
     )
+    previous_at = previous_state.get("sampled_at")
+    source = _parse_sample_timestamp(sample.recorded_at)
+    previous = _parse_sample_timestamp(previous_at) if previous_at else None
+    duplicate = source == previous
+    try:
+        stale, stale_age_seconds = _sample_freshness(sample.recorded_at, polled_at)
+    except AirthingsCloudContractError:
+        stale, stale_age_seconds = True, None
+    if previous is not None and source < previous:
+        stale = True
+    if not any(value is not None for value in sample.metrics.values()):
+        # A timestamp alone cannot make this a new observation.
+        stale, stale_age_seconds = True, None
+    elif duplicate and any(previous_state.get(k) != v for k, v in sample.metrics.items()):
+        stale = True
+
+    was_offline = entry.get("poll_health") in {"offline", "removed"}
+    if stale:
+        # A successful fetch is still a heartbeat, but cannot advance the observation.
+        if not was_offline:
+            entry["poll_health"] = "stale"
+        if previous is not None:
+            age = (_parse_sample_timestamp(polled_at) - previous).total_seconds()
+            stale_age_seconds = max(0, int(age))
+        registry.update_state(
+            config_id,
+            {
+                **previous_state,
+                "connected": True,
+                "available": False,
+                "stale": True,
+                "stale_age_seconds": stale_age_seconds,
+                "fetched_at": polled_at,
+                "last_polled_at": polled_at,
+            },
+        )
+    else:
+        _store_fresh_sample(entry, sample, polled_at, previous_state, duplicate, stale_age_seconds)
+        entry["poll_health"] = "online"
+        entry["consecutive_failures"] = 0
+        if was_offline:
+            _schedule_runtime_event_delivery(
+                event_type="airthings.cloud.sample.recovered",
+                device=entry,
+                payload={"recorded_at": sample.recorded_at},
+            )
+        _update_poll_status(
+            config_id,
+            last_poll_succeeded=polled_at,
+            last_poll_error=None,
+            retry_after_seconds=None,
+            consecutive_failures=0,
+        )
+    _update_poll_status(
+        config_id,
+        last_polled_at=polled_at,
+        last_sample_recorded_at=previous_at if stale else sample.recorded_at,
+    )
+    _schedule_poll_heartbeat(config_id, entry, polled_at)
+
+
+def _store_fresh_sample(
+    entry: dict[str, Any],
+    sample: AirthingsLatestSample,
+    polled_at: str,
+    previous_state: dict[str, Any],
+    duplicate: bool,
+    stale_age_seconds: int,
+) -> None:
     derived_metrics = dict(sample.metrics)
     derived_units = dict(sample.units)
-    mold_risk_level = _compute_mold_risk_level(entry=entry, sample=sample)
+    mold_risk_level = (
+        previous_state.get(MOLD_RISK_METRIC_KEY)
+        if duplicate else _compute_mold_risk_level(entry=entry, sample=sample)
+    )
     if mold_risk_level is not None:
         derived_metrics[MOLD_RISK_METRIC_KEY] = mold_risk_level
         derived_units[MOLD_RISK_METRIC_KEY] = "score"
@@ -609,14 +796,13 @@ def _update_state_snapshot(
     state_payload = sample.state_payload()
     if mold_risk_level is not None:
         state_payload[MOLD_RISK_METRIC_KEY] = mold_risk_level
-    stale, stale_age_seconds = _sample_freshness(sample.recorded_at, polled_at)
     registry.update_state(
-        config_id,
+        entry["config_id"],
         {
             **state_payload,
             "connected": True,
-            "available": not stale,
-            "stale": stale,
+            "available": True,
+            "stale": False,
             "stale_age_seconds": stale_age_seconds,
             "source_observed_at": sample.recorded_at,
             "fetched_at": polled_at,
@@ -665,7 +851,7 @@ def _update_state_snapshot(
         entry["pending_sample_at"] = sample.recorded_at
         measurement_task = schedule_telemetry_delivery(
             process_state=runtime.process_state,
-            telemetry_client=telemetry_client,
+            telemetry_client=_CurrentEntryDelivery(entry, sample_recorded_at=sample.recorded_at),
             auth_context=runtime.auth,
             config_id=str(entry["config_id"]),
             device_id=str(entry["device_ref"]),
@@ -702,9 +888,11 @@ def _update_state_snapshot(
             sample.recorded_at,
         )
 
+
+def _schedule_poll_heartbeat(config_id: str, entry: dict[str, Any], polled_at: str) -> None:
     heartbeat_task = schedule_telemetry_delivery(
         process_state=runtime.process_state,
-        telemetry_client=telemetry_client,
+        telemetry_client=_CurrentEntryDelivery(entry),
         auth_context=runtime.auth,
         config_id=str(entry["config_id"]),
         device_id=str(entry["device_ref"]),
@@ -715,13 +903,12 @@ def _update_state_snapshot(
         on_skipped=_handle_telemetry_delivery_skipped,
     )
     heartbeat_task.add_done_callback(
-        lambda task: _record_heartbeat_delivery(config_id, task)
+        lambda task: _record_heartbeat_delivery(config_id, entry, task)
     )
     logger.info(
-        "airthings_poll_heartbeat_scheduled %s polled_at=%s sampled_at=%s",
+        "airthings_poll_heartbeat_scheduled %s polled_at=%s",
         _entry_log_label(entry),
         polled_at,
-        sample.recorded_at,
     )
 
 
@@ -739,35 +926,19 @@ async def _read_and_store(config_id: str) -> AirthingsLatestSample:
     try:
         _device, sample = await _fetch_latest_sample(entry)
     except AirthingsCloudError as exc:
-        _update_poll_status(
-            config_id,
-            last_poll_failed_at=_utc_now_iso(),
-            last_poll_error=_safe_poll_error(exc),
-            retry_after_seconds=(
-                exc.retry_after_seconds
-                if isinstance(exc, AirthingsCloudRateLimitError)
-                else None
-            ),
-        )
+        _require_current_entry(entry)
+        _record_poll_failure(config_id, exc, _utc_now_iso())
         raise
     polled_at = _utc_now_iso()
+    _require_current_entry(entry)
     _update_state_snapshot(
         config_id=config_id,
         entry=entry,
         sample=sample,
         polled_at=polled_at,
     )
-    _update_poll_status(
-        config_id,
-        last_poll_succeeded=polled_at,
-        last_polled_at=polled_at,
-        last_sample_recorded_at=sample.recorded_at,
-        last_poll_error=None,
-        retry_after_seconds=None,
-        consecutive_failures=0,
-    )
     logger.info(
-        "airthings_sample_stored %s polled_at=%s sampled_at=%s metric_count=%s",
+        "airthings_sample_fetched %s polled_at=%s sampled_at=%s metric_count=%s",
         _entry_log_label(entry),
         polled_at,
         sample.recorded_at,
@@ -779,24 +950,12 @@ async def _read_and_store(config_id: str) -> AirthingsLatestSample:
 async def poll_once(config_id: str) -> None:
     """Run one production poll, including its normal offline telemetry path."""
     entry = registry.get(config_id)
-    was_offline = entry is not None and entry.get("poll_health") in {"offline", "removed"}
     try:
-        sample = await _read_and_store(config_id)
-        entry = registry.get(config_id)
-        if entry is not None:
-            entry["poll_health"] = "online"
-            entry["consecutive_failures"] = 0
-            if was_offline:
-                _schedule_runtime_event_delivery(
-                    event_type="airthings.cloud.sample.recovered",
-                    device=entry,
-                    payload={"recorded_at": sample.recorded_at},
-                )
+        await _read_and_store(config_id)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        entry = registry.get(config_id)
-        if entry is not None:
+        if entry is not None and registry.get(config_id) is entry:
             safe_error = _safe_poll_error(exc)
             removed = isinstance(exc, AirthingsCloudDeviceRemovedError)
             next_health = "removed" if removed else "offline"
@@ -849,7 +1008,7 @@ async def poll_once(config_id: str) -> None:
             )
             schedule_telemetry_delivery(
                 process_state=runtime.process_state,
-                telemetry_client=telemetry_client,
+                telemetry_client=_CurrentEntryDelivery(entry),
                 auth_context=runtime.auth,
                 config_id=str(config_id),
                 device_id=str(entry["device_ref"]),
@@ -877,13 +1036,11 @@ async def poll_once(config_id: str) -> None:
             )
 
 
-async def _poll_config(config_id: str, interval_seconds: int) -> None:
+async def _poll_config(config_id: str, entry: dict[str, Any]) -> None:
+    interval_seconds = entry["poll_interval_seconds"]
     logger.info("airthings_poll_started config_id=%s interval_seconds=%s", config_id, interval_seconds)
-    while True:
+    while registry.get(config_id) is entry:
         try:
-            entry = registry.get(config_id)
-            if entry is None:
-                return
             delay = _poll_delay(entry, interval_seconds)
             _update_poll_status(
                 config_id,
@@ -892,7 +1049,8 @@ async def _poll_config(config_id: str, interval_seconds: int) -> None:
                 ),
             )
             await asyncio.sleep(delay)
-            await poll_once(config_id)
+            if registry.get(config_id) is entry:
+                await poll_once(config_id)
         except asyncio.CancelledError:
             logger.info("airthings_poll_stopped config_id=%s", config_id)
             raise
@@ -945,12 +1103,7 @@ async def _ensure_known_device(config: AirthingsCloudConfig) -> AirthingsCloudDe
     )
 
 
-async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
-    config_id = _config_id(config)
-    account_id = _config_account_id(config)
-    logger.info("airthings_config_apply_started %s", _config_log_label(config))
-    device = await _ensure_known_device(config)
-    selected_device_ref = _device_ref(account_id, device.serial_number)
+def _require_unique_device(config_id: str, account_id: str, selected_device_ref: str) -> None:
     duplicate = next(
         (
             existing_id
@@ -967,41 +1120,27 @@ async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
             status_code=409,
             detail="The selected Airthings account and device are already configured.",
         )
-    previous_entry = registry.get(config_id)
+
+
+def _register_config(
+    config: AirthingsCloudConfig,
+    device: AirthingsCloudDevice,
+    selected_device_ref: str,
+    previous_entry: dict[str, Any] | None,
+) -> dict[str, Any]:
+    config_id = _config_id(config)
     previous_secrets = runtime_secrets.get(config_id)
-    if (
-        previous_entry is not None
-        and str(previous_entry.get("device_ref")) != selected_device_ref
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "A reconfigure cannot change Airthings device identity; "
-                "create a new configuration for the other device."
-            ),
-        )
     previous_sample_at = (
         previous_entry.get("last_delivered_sample_at")
         if previous_entry is not None
-        and str(previous_entry.get("device_ref")) == selected_device_ref
         else None
     )
-    staged_sample: AirthingsLatestSample | None = None
-    if previous_entry is not None:
-        try:
-            staged_sample = await cloud_client.latest_sample(
-                credentials=_credentials(config),
-                account_id=account_id,
-                serial_number=device.serial_number,
-            )
-        except AirthingsCloudError as exc:
-            _raise_http_for_cloud_error(exc)
     previous_task = poll_tasks.pop(config_id, None)
     if previous_task is not None:
         previous_task.cancel()
-        await asyncio.gather(previous_task, return_exceptions=True)
     entry = {
         "config_id": config_id,
+        "entry_generation": uuid4().hex,
         "device_id": selected_device_ref,
         "container_id": getattr(config, "container_id", None),
         "integration_id": getattr(config, "integration_id", None) or INTEGRATION_ID,
@@ -1024,10 +1163,16 @@ async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
         cloud_client.forget_credentials(previous_secrets.credentials())
     if previous_sample_at:
         entry["last_delivered_sample_at"] = previous_sample_at
+    if previous_entry is not None:
+        for key in ("mold_history", "poll_health", "consecutive_failures"):
+            if key in previous_entry:
+                entry[key] = previous_entry[key]
+    previous_state = registry.state_snapshots.get(config_id, {}).get("state", {})
     registry.set(config_id, entry)
     registry.update_state(
         config_id,
         {
+            **previous_state,
             "connected": False,
             "device_ref": entry["device_ref"],
             "device_model": entry.get("device_model"),
@@ -1041,30 +1186,82 @@ async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
         _entry_name(entry),
         entry["known_sensors"],
     )
+    return entry
 
+
+async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
+    config_id = _config_id(config)
+    account_id = _config_account_id(config)
+    lifecycle = _config_lifecycle(config_id)
+    generation = lifecycle.generation
+    previous_entry = registry.get(config_id)
+    logger.info("airthings_config_apply_started %s", _config_log_label(config))
+    try:
+        device = await _ensure_known_device(config)
+    except Exception:
+        lifecycle.require_generation(generation)
+        raise
+    lifecycle.require_generation(generation)
+    selected_device_ref = _device_ref(account_id, device.serial_number)
+    _require_unique_device(config_id, account_id, selected_device_ref)
+    if previous_entry is not None and previous_entry.get("device_ref") != selected_device_ref:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A reconfigure cannot change Airthings device identity; "
+                "create a new configuration for the other device."
+            ),
+        )
+    # Resolve the first read before registration so cancellation cannot leave a
+    # registered device with no poller. Provider errors still allow a first install.
+    attempted_at = _utc_now_iso()
+    started_at = asyncio.get_running_loop().time()
+    sample: AirthingsLatestSample | None = None
+    read_error: Exception | None = None
+    try:
+        sample = await cloud_client.latest_sample(
+            credentials=_credentials(config),
+            account_id=account_id,
+            serial_number=device.serial_number,
+        )
+    except Exception as exc:
+        lifecycle.require_generation(generation)
+        if previous_entry is not None:
+            if isinstance(exc, AirthingsCloudError):
+                _raise_http_for_cloud_error(exc)
+            raise
+        read_error = exc
+    # Keep the fetch time even if publication delays registration.
+    polled_at = _utc_now_iso()
+
+    async with lifecycle.lock:
+        lifecycle.require_generation(generation)
+        _require_unique_device(config_id, account_id, selected_device_ref)
+        entry = _register_config(config, device, selected_device_ref, previous_entry)
+        lifecycle.generation += 1
+
+    _update_poll_status(
+        config_id, last_poll_started=started_at, last_poll_attempted_at=attempted_at,
+    )
     initial_error: str | None = None
     try:
-        if staged_sample is None:
-            await _read_and_store(config_id)
-        else:
-            polled_at = _utc_now_iso()
-            _update_state_snapshot(
-                config_id=config_id,
-                entry=entry,
-                sample=staged_sample,
-                polled_at=polled_at,
-            )
-            _update_poll_status(
-                config_id,
-                last_poll_succeeded=polled_at,
-                last_polled_at=polled_at,
-                last_sample_recorded_at=staged_sample.recorded_at,
-                last_poll_error=None,
-                retry_after_seconds=None,
-                consecutive_failures=0,
-            )
-        entry["poll_health"] = "online"
-        logger.info("airthings_initial_read_succeeded %s", _entry_log_label(entry))
+        if read_error is not None:
+            if isinstance(read_error, AirthingsCloudError):
+                _record_poll_failure(config_id, read_error, polled_at)
+            raise read_error
+        if sample is None:
+            raise AirthingsCloudContractError("No Airthings sample was returned.")
+        _update_state_snapshot(
+            config_id=config_id,
+            entry=entry,
+            sample=sample,
+            polled_at=polled_at,
+        )
+        logger.info(
+            "airthings_initial_read_completed %s poll_health=%s",
+            _entry_log_label(entry),
+            entry["poll_health"],
+        )
     except Exception as exc:
         initial_error = _safe_poll_error(exc)
         entry["poll_health"] = "offline"
@@ -1095,7 +1292,7 @@ async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
         )
 
     poll_tasks[config_id] = create_tracked_task(
-        _poll_config(config_id, entry["poll_interval_seconds"]),
+        _poll_config(config_id, entry),
         process_state=runtime.process_state,
     )
     logger.info(
@@ -1118,19 +1315,18 @@ async def apply_config(config: AirthingsCloudConfig) -> dict[str, Any]:
 
 async def remove_config(config_id: str) -> bool:
     logger.info("airthings_config_remove_started config_id=%s", config_id)
-    task = poll_tasks.pop(config_id, None)
-    if task is not None:
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
-    removed = registry.remove(config_id)
-    poll_status.pop(config_id, None)
-    stored_secrets = runtime_secrets.get(config_id)
-    runtime_secrets.remove(config_id)
-    if stored_secrets is not None:
-        cloud_client.forget_credentials(stored_secrets.credentials())
+    lifecycle = _config_lifecycle(config_id)
+    async with lifecycle.lock:
+        lifecycle.generation += 1
+        task = poll_tasks.pop(config_id, None)
+        if task is not None:
+            task.cancel()
+        removed = registry.remove(config_id)
+        poll_status.pop(config_id, None)
+        stored_secrets = runtime_secrets.get(config_id)
+        runtime_secrets.remove(config_id)
+        if stored_secrets is not None:
+            cloud_client.forget_credentials(stored_secrets.credentials())
     if removed is None:
         logger.info("airthings_config_remove_skipped config_id=%s reason=not_found", config_id)
         return False
@@ -1138,7 +1334,13 @@ async def remove_config(config_id: str) -> bool:
         event_type="device.deconfigured",
         device=removed,
         payload={"device_ref": removed.get("device_ref")},
+        require_current=False,
     )
+    if task is not None:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     logger.info("airthings_config_remove_completed %s", _entry_log_label(removed))
     return True
 
@@ -1171,7 +1373,7 @@ async def _discover_devices(
     ]
 
 
-def _raise_http_for_cloud_error(exc: AirthingsCloudError) -> None:
+def _raise_http_for_cloud_error(exc: AirthingsCloudError) -> NoReturn:
     if isinstance(exc, AirthingsCloudAuthError):
         raise HTTPException(
             status_code=401,
@@ -1304,9 +1506,9 @@ def _build_entities_payload() -> list[dict[str, Any]]:
                     }
                 ],
                 "dashboard": {
-                    "allowed_widgets": ["sensor-card", "stat", "line-chart"],
-                    "default_widget": "sensor-card",
-                    "recommended_widgets": ["sensor-card", "stat"],
+                    "allowed_widgets": ["stat", "line-chart"],
+                    "default_widget": "stat",
+                    "recommended_widgets": ["stat"],
                 },
                 "metadata": {
                     "device_model": entry.get("device_model"),
@@ -1360,8 +1562,7 @@ async def health() -> RuntimeHealthResponse:
 
 
 @router.get("/diagnostics")
-async def diagnostics(request: Request) -> RuntimeDiagnosticsResponse:
-    authorize_runtime_request(request, runtime_context=runtime)
+async def diagnostics() -> RuntimeDiagnosticsResponse:
     return starter.diagnostics_response(
         diagnostics={
             "active_config_count": len(registry.ids()),
@@ -1455,7 +1656,6 @@ async def discover(
     request: Request,
     payload: IntegrationDiscoveryRequest | None = None,
 ) -> IntegrationDiscoveryResponse:
-    authorize_runtime_request(request, runtime_context=runtime, allow_bootstrap=True)
     inputs = await _extract_discovery_inputs(request, payload)
     client_id = str(inputs.get("client_id") or "").strip()
     client_secret = str(inputs.get("client_secret") or "").strip()
@@ -1479,13 +1679,7 @@ async def discover(
 
 
 @router.post("/config")
-async def config(payload: AirthingsCloudConfig, request: Request) -> RuntimeConfigApplyResponse:
-    authorize_runtime_request(
-        request,
-        runtime_context=runtime,
-        allow_bootstrap=True,
-        payload_container_id=getattr(payload, "container_id", None),
-    )
+async def config(payload: AirthingsCloudConfig) -> RuntimeConfigApplyResponse:
     logger.info("airthings_config_request_received %s", _config_log_label(payload))
     entry = await apply_config(payload)
     return build_config_apply_response(
@@ -1499,6 +1693,7 @@ async def config(payload: AirthingsCloudConfig, request: Request) -> RuntimeConf
 
 
 async def apply_runtime_config_snapshot(payload: RuntimeConfigSnapshot) -> RuntimeConfigSyncResponse:
+    check_snapshot_scope(payload)
     logger.info(
         "airthings_config_sync_started container_id=%s generation=%s incoming_configs=%s reason=%s",
         payload.container_id,
@@ -1538,19 +1733,12 @@ async def apply_runtime_config_snapshot(payload: RuntimeConfigSnapshot) -> Runti
 
 @router.post("/configs/sync")
 @router.post("/config/sync")
-async def configs_sync(payload: RuntimeConfigSnapshot, request: Request) -> RuntimeConfigSyncResponse:
-    authorize_runtime_request(
-        request,
-        runtime_context=runtime,
-        allow_bootstrap=True,
-        payload_container_id=payload.container_id,
-    )
+async def configs_sync(payload: ScopedSnapshot) -> RuntimeConfigSyncResponse:
     return await apply_runtime_config_snapshot(payload)
 
 
 @router.post("/deconfigure")
-async def deconfigure(payload: DeconfigurePayload, request: Request) -> RuntimeConfigRemoveResponse:
-    authorize_runtime_request(request, runtime_context=runtime)
+async def deconfigure(payload: DeconfigurePayload) -> RuntimeConfigRemoveResponse:
     config_id = str(payload.config.get("config_id") or payload.config.get("id") or "").strip()
     if not config_id:
         raise HTTPException(status_code=400, detail="config_id is required.")
@@ -1560,18 +1748,15 @@ async def deconfigure(payload: DeconfigurePayload, request: Request) -> RuntimeC
 
 
 @router.get("/entities")
-async def entities(request: Request) -> dict[str, Any]:
-    authorize_runtime_request(request, runtime_context=runtime)
+async def entities() -> dict[str, Any]:
     return starter.entities_response(entities=_build_entities_payload()).model_dump()
 
 
 @router.get("/state")
 async def state(
-    request: Request,
     refresh: bool = Query(default=False),
     refresh_request_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    authorize_runtime_request(request, runtime_context=runtime)
     try:
         return await starter.state.response(
             refresh=refresh,
@@ -1582,14 +1767,12 @@ async def state(
 
 
 @router.get("/events", response_model=IntegrationEventListResponse)
-async def events(request: Request) -> IntegrationEventListResponse:
-    authorize_runtime_request(request, runtime_context=runtime)
+async def events() -> IntegrationEventListResponse:
     return build_event_list_response(redact_sensitive(registry.recent_events))
 
 
 @router.post("/command")
 async def command(payload: IntegrationCommandRequest, request: Request) -> dict[str, Any]:
-    authorize_runtime_request(request, runtime_context=runtime)
     logger.info(
         "airthings_command_received command=%s device_id=%s entity_id=%s",
         payload.command,
@@ -1624,14 +1807,27 @@ async def command(payload: IntegrationCommandRequest, request: Request) -> dict[
         raise HTTPException(status_code=400, detail="Command must include config_id, entity_id, or device_id.")
     if payload.command != "refresh":
         raise HTTPException(status_code=400, detail=f"Unsupported command: {payload.command}")
+    entry = registry.get(config_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"unknown config_id={config_id}")
+    generation = entry["entry_generation"]
     result = await dispatch_automation_action_from_fastapi(
         automation_registry,
         request,
         {
             **payload.model_dump(mode="python"),
             "config_id": config_id,
+            "entry_generation": generation,
         },
     )
+    _require_current_entry(entry)
+    if (
+        result.replayed
+        and result.metadata.get("delivery_status") != "ambiguous"
+        and result.metadata.get("entry_generation") != generation
+    ):
+        # A terminal receipt cannot authorize a new read or replay old state.
+        raise _ConfigSuperseded()
     if not result.ok:
         raise HTTPException(
             status_code=int(result.metadata.get("status_code") or 503),

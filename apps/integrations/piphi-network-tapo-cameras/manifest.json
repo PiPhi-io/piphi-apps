@@ -1,6 +1,7 @@
 {
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-tapo-cameras",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["selected-camera-target", "camera-credential-scope"], "notes": "python-kasa camera monitoring is not streaming/playback or general camera-control qualification.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "python-kasa is a community, non-TPLink-endorsed device client with broadcast discovery; the PiPhi camera package uses it for monitoring, not playback. Evidence: https://python-kasa.readthedocs.io/en/latest/; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-tapo-cameras; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Qualify the pinned 0.10.x range and specific camera models/authentication; no streaming support is implied.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Qualify the pinned 0.10.x range and specific camera models/authentication; no streaming support is implied.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Qualify the pinned 0.10.x range and specific camera models/authentication; no streaming support is implied.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["camera-credential-scope", "selected-camera-target", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["camera-credential-scope", "docker-linux-engine", "host-container-routing", "selected-camera-target", "windows-runtime-qualification"]}}}}},
@@ -23,6 +24,11 @@
   "platforms": [
     "linux"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -31,12 +37,20 @@
         "ports": [
           {
             "container": 4207,
-            "host": 4207
+            "protocol": "tcp"
           }
         ],
         "environment": {
-          "LOG_LEVEL": "info"
+          "LOG_LEVEL": "info",
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/app/data/automation-actions.sqlite3"
         },
+        "volumes": [
+          {
+            "host": "piphi-tapo-cameras-data",
+            "container": "/app/data",
+            "mode": "rw"
+          }
+        ],
         "restart_policy": {
           "name": "unless-stopped",
           "maximum_retry_count": 0
@@ -97,6 +111,7 @@
   "commands": {
     "refresh": {"description": "Refresh read-only camera state.", "timeout_ms": 20000}
   },
+  "entity_mode": "dynamic",
   "entities": [],
   "ui": {
     "experience_packages": [
@@ -125,6 +140,7 @@
       "security_contact": "support@piphi.io"
     },
     "access": [
+      {"id": "persistent_data", "label": "Automation replay receipts", "reason": "Keeps replay receipts locally to prevent duplicate Tapo camera actions after restart.", "required": true},
       {"id": "local_network", "label": "Local network access", "reason": "Connects directly to the configured camera address.", "required": true},
       {"id": "credentials", "label": "Camera credentials", "reason": "Authenticates locally; credentials are excluded from state, events, diagnostics, and logs.", "required": true}
     ],
@@ -151,7 +167,7 @@
     "protocols": ["Tapo local API"],
     "discovery_methods": ["authenticated targeted address"],
     "connectivity": "local",
-    "offline_support": "last-known state marked stale"
+    "offline_support": "full"
   },
   "onboarding": {
     "mode": "manual"

@@ -1,11 +1,13 @@
 import asyncio
 import json
+import os
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 
 from piphi_rtl433_bridge.bridge import Rtl433Bridge, parse_packet_line
-from piphi_rtl433_bridge.config import build_bridge_config
+from piphi_rtl433_bridge.config import build_bridge_config, load_bridge_config
 
 
 class DummyResponse:
@@ -213,6 +215,17 @@ def test_forward_packet_retries_then_succeeds(monkeypatch) -> None:
     assert bridge.forwarded_count == 1
 
 
+def test_transport_failures_do_not_log_credentials(caplog):
+    class FailedClient:
+        async def post(self, *args, **kwargs):
+            raise httpx.ConnectError("private-token")
+
+    bridge = Rtl433Bridge(make_config(max_forward_attempts=2))
+    asyncio.run(bridge.forward_packet(FailedClient(), None, {"model": "Test"}))
+    assert bridge.failed_count == 1
+    assert "private-token" not in caplog.text
+
+
 def test_forward_packet_exhausts_bounded_retry_budget(monkeypatch) -> None:
     config = make_config(max_forward_attempts=3)
     bridge = Rtl433Bridge(config)
@@ -262,7 +275,7 @@ def test_forward_stdout_counts_invalid_lines_and_forwards_valid_packets(monkeypa
     assert forwarded_packets == [{"model": "Nexus-TH", "id": 42}]
 
 
-def test_log_stderr_emits_only_non_blank_messages(caplog) -> None:
+def test_log_stderr_counts_non_blank_messages_without_exposing_content(caplog) -> None:
     config = make_config()
     bridge = Rtl433Bridge(config)
     process = DummyProcess(
@@ -277,9 +290,89 @@ def test_log_stderr_emits_only_non_blank_messages(caplog) -> None:
         asyncio.run(bridge._log_stderr(process))
 
     messages = [record.message for record in caplog.records]
-    assert "rtl433 stderr=first line" in messages
-    assert "rtl433 stderr=second line" in messages
+    assert "first line" not in caplog.text
+    assert "second line" not in caplog.text
     assert len(messages) == 2
+
+
+def test_explicit_config_cannot_select_a_simulator():
+    with pytest.raises(TypeError, match="simulation_mode"):
+        make_config(simulation_mode=True)
+
+
+def test_legacy_simulation_blocks_decoder_even_with_prebuilt_config(monkeypatch):
+    bridge = Rtl433Bridge(make_config())
+    monkeypatch.setenv("RTL433_SIMULATION_MODE", "on")
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", lambda *a, **kw: pytest.fail("spawn"))
+    with pytest.raises(ValueError, match="RTL433_SIMULATION_MODE"):
+        asyncio.run(bridge.run_once())
+
+
+def test_http_credentials_stay_on_bound_endpoint_for_ping_and_delivery(monkeypatch, caplog):
+    from piphi_rtl433_bridge.cli import _ping_runtime
+
+    url = "https://runtime.test/ingest/rtl433"
+    monkeypatch.setenv("RUNTIME_INGEST_URL", url)
+    monkeypatch.setenv("RTL433_INGEST_TOKEN", "private-token")
+    monkeypatch.setenv("STARTUP_DELAY_SECONDS", "0")
+    monkeypatch.setenv("MAX_FORWARD_ATTEMPTS", "1")
+    config = load_bridge_config()
+    requests = []
+    client = httpx.AsyncClient
+
+    def redirect(request):
+        requests.append((request.method, str(request.url), request.headers["X-PiPhi-Bridge-Token"]))
+        return httpx.Response(307, headers={"Location": "https://other.test/private-redirect"})
+
+    def offline_client(**kwargs):
+        assert kwargs["trust_env"] is False
+        return client(transport=httpx.MockTransport(redirect), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", offline_client)
+    process = DummyProcess(stdout_lines=[b'{"model":"Test"}\n'])
+    bridge = Rtl433Bridge(config)
+    result = asyncio.run(_ping_runtime(config))
+    asyncio.run(bridge._forward_stdout(process))
+    assert requests == [("GET", url, "private-token"), ("POST", url, "private-token")]
+    assert bridge.failed_count == 1
+    assert "private-" not in caplog.text + str(result)
+
+
+def test_injected_decoder_forwards_synthetic_packet_once(monkeypatch):
+    packet = {"model": "PiPhi-Synthetic", "id": 1, "temperature_C": 21.5}
+    line = json.dumps(packet).encode() + b"\n"
+    client = DummyHttpClient()
+    for name in (
+        "RTL433_INGEST_TOKEN",
+        "BRIDGE_EXTRA_HEADERS_JSON",
+        "PIPHI_SERVICE_AUTH_TOKEN",
+        "MQTT_PASSWORD",
+        "UNRELATED_SECRET",
+        "LD_PRELOAD",
+    ):
+        monkeypatch.setenv(name, "private")
+
+    async def decoder(*command, **kwargs):
+        assert command == ("rtl_433", "-F", "json", "-f", "433.92M")
+        env = kwargs.get("env")
+        assert env is not None
+        assert set(env) <= {"PATH", "SYSTEMROOT"}
+        assert env["PATH"] == os.environ["PATH"]
+        if os.name == "nt":
+            assert env["SYSTEMROOT"] == os.environ["SYSTEMROOT"]
+        assert "private" not in env.values()
+        return DummyProcess(stdout_lines=[line, line])
+
+    @asynccontextmanager
+    async def transport(**kwargs):
+        yield client
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", decoder)
+    monkeypatch.setattr(httpx, "AsyncClient", transport)
+    bridge = Rtl433Bridge(make_config())
+    asyncio.run(bridge.run_once())
+    assert [call["json"] for call in client.calls] == [packet]
+    assert bridge.forwarded_count == bridge.duplicate_count == 1
 
 
 def test_run_once_kills_process_when_still_running(monkeypatch) -> None:

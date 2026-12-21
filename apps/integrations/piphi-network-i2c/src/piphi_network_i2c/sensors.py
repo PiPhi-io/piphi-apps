@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import random
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -17,10 +16,9 @@ DEFAULT_ADDRESSES: dict[str, tuple[int, ...]] = {
 BLINKA_I2C_ADAPTERS = {"ft232h"}
 BOARD_I2C_ADAPTERS = {"mcp2221a", "ft232h"}
 DEFAULT_MCP2221_I2C_CLOCK = 100_000
-# Version 0.1.6 exposes only the mock backend. Physical driver helpers below are
-# retained as experimental implementation code, but public config validation
-# keeps them unreachable until Core can govern dynamic supplementary device GIDs.
-SUPPORTED_ADAPTERS = {"mock"}
+# Legacy configuration syntax is not a list of available backends.
+LEGACY_ADAPTERS = {"mock"}
+SUPPORTED_ADAPTERS: tuple[str, ...] = ()
 SUPPORTED_MODELS = {"auto", "bme680", "bme280", "bmp280", "generic"}
 MIN_POLL_INTERVAL_SECONDS = 5
 MAX_POLL_INTERVAL_SECONDS = 3600
@@ -33,7 +31,7 @@ _operation_locks_guard = threading.Lock()
 
 @dataclass(frozen=True)
 class SensorConfig:
-    adapter: str = "mock"
+    adapter: str = ""
     bus: int = 1
     address: int | None = None
     sensor_model: str = "auto"
@@ -55,7 +53,7 @@ def parse_address(value: Any) -> int | None:
 def normalize_config(payload: dict[str, Any] | None) -> SensorConfig:
     data = payload or {}
     config = SensorConfig(
-        adapter=str(data.get("adapter") or "mock").strip().lower(),
+        adapter=str(data.get("adapter") or "").strip().lower(),
         bus=int(data.get("bus", 1)),
         address=parse_address(data.get("address")),
         sensor_model=str(data.get("sensor_model") or "auto").strip().lower(),
@@ -68,7 +66,7 @@ def normalize_config(payload: dict[str, Any] | None) -> SensorConfig:
 
 
 def validate_config(config: SensorConfig) -> None:
-    if config.adapter not in SUPPORTED_ADAPTERS:
+    if config.adapter not in LEGACY_ADAPTERS:
         raise ValueError(f"Unsupported I2C adapter: {config.adapter}")
     if config.sensor_model not in SUPPORTED_MODELS:
         raise ValueError(f"Unsupported I2C sensor_model: {config.sensor_model}")
@@ -112,7 +110,9 @@ def exact_device_node(config: SensorConfig) -> str:
     """Return the backend-selected node without using caller display identity."""
     if config.adapter == "linux_i2c":
         return f"/dev/i2c-{config.bus}"
-    return f"mock://i2c-{config.bus}"
+    if config.adapter == "mock":
+        return f"mock://i2c-{config.bus}"
+    raise ValueError("Unsupported I2C adapter")
 
 
 def canonical_address(config: SensorConfig) -> int:
@@ -131,11 +131,20 @@ def operation_key(config: SensorConfig) -> tuple[str, str, int]:
     return (config.adapter, exact_device_node(config), config.bus)
 
 
-def preflight_target(config: SensorConfig, *, dev_root: Path = Path("/dev"), sys_root: Path = Path("/sys")) -> None:
+class BackendUnavailable(RuntimeError):
+    pass
+
+
+def require_backend() -> None:
+    raise BackendUnavailable("Physical I2C access is not implemented")
+
+
+def preflight_target(config: SensorConfig) -> None:
+    require_backend()
+
+
+def _experimental_preflight(config: SensorConfig, *, dev_root: Path = Path("/dev"), sys_root: Path = Path("/sys")) -> None:
     """Fail closed before a driver opens the selected node; never mutates sysfs."""
-    if config.adapter == "mock":
-        require_mock_enabled()
-        return
     node = dev_root / f"i2c-{config.bus}"
     if not node.exists():
         raise FileNotFoundError(f"selected I2C device node is unavailable: i2c-{config.bus}")
@@ -157,8 +166,7 @@ def run_serialized(config: SensorConfig, operation: Any) -> Any:
 
 def scan_i2c_addresses(config: SensorConfig) -> list[int]:
     if config.adapter == "mock":
-        require_mock_enabled()
-        return [0x76, 0x38]
+        raise BackendUnavailable("No I2C scanner for this adapter")
     if config.adapter == "mcp2221a":
         return scan_mcp2221_i2c_addresses(config)
     if config.adapter in BLINKA_I2C_ADAPTERS:
@@ -235,8 +243,10 @@ def scan_blinka_i2c_addresses(config: SensorConfig) -> list[int]:
 
 
 def discover_devices(config: SensorConfig) -> list[dict[str, Any]]:
-    if config.adapter == "mock":
-        require_mock_enabled()
+    raise BackendUnavailable("Physical I2C discovery is not implemented")
+
+
+def _experimental_discovery(config: SensorConfig) -> list[dict[str, Any]]:
     if config.address is None and not config.allow_scan:
         return []
     addresses = [config.address] if config.address is not None else scan_i2c_addresses(config)
@@ -283,8 +293,7 @@ def resolve_sensor_model(config: SensorConfig, *, addresses: list[int] | None = 
 
 def probe_sensor_model(config: SensorConfig, address: int) -> str | None:
     if config.adapter == "mock":
-        require_mock_enabled()
-        return "bme280" if config.sensor_model == "auto" else config.sensor_model
+        raise BackendUnavailable("No I2C probe for this adapter")
     if config.sensor_model not in {"auto", "bme280", "bmp280", "bme680"}:
         # These drivers do not expose a non-mutating chip-ID probe. Explicit model
         # configuration is therefore required rather than guessing from address.
@@ -316,10 +325,11 @@ def read_bosch_chip_id(config: SensorConfig, address: int) -> int:
 
 
 def read_state(config: SensorConfig) -> dict[str, Any]:
+    raise BackendUnavailable("Physical I2C measurement is not implemented")
+
+
+def _experimental_read(config: SensorConfig) -> dict[str, Any]:
     resolved_model = resolve_sensor_model(config)
-    if config.adapter == "mock":
-        require_mock_enabled()
-        return mock_state(config)
     effective_config = replace(config, sensor_model=resolved_model)
     if resolved_model in {"pmsa003i", "pm25"}:
         return read_pmsa003i(effective_config)
@@ -337,70 +347,12 @@ def read_state(config: SensorConfig) -> dict[str, Any]:
     raise RuntimeError(f"Unsupported I2C sensor model: {resolved_model}")
 
 
-def mock_state(config: SensorConfig) -> dict[str, Any]:
-    seed = int(time.time() // max(config.poll_interval_seconds, 1))
-    rng = random.Random(seed)
-    resolved_model = resolve_sensor_model(
-        config,
-        addresses=[config.address] if config.address is not None else [0x76],
-    )
-    if resolved_model in {"pmsa003i", "pm25"}:
-        pm25 = round(8 + rng.random() * 12, 2)
-        return {
-            "connected": True,
-            "adapter": config.adapter,
-            "bus": config.bus,
-            "address": f"0x{(config.address or 0x12):02X}",
-            "sensor_model": resolved_model,
-            "pm1_0_standard_ugm3": round(pm25 * 0.7, 2),
-            "pm2_5_standard_ugm3": pm25,
-            "pm10_standard_ugm3": round(pm25 * 1.35, 2),
-            "pm1_0_env_ugm3": round(pm25 * 0.75, 2),
-            "pm2_5_env_ugm3": round(pm25 * 1.05, 2),
-            "pm10_env_ugm3": round(pm25 * 1.45, 2),
-            "particles_0_3um_per_0_1l": int(500 + rng.random() * 900),
-            "particles_0_5um_per_0_1l": int(250 + rng.random() * 450),
-            "particles_1_0um_per_0_1l": int(100 + rng.random() * 180),
-            "particles_2_5um_per_0_1l": int(40 + rng.random() * 90),
-            "particles_5_0um_per_0_1l": int(10 + rng.random() * 35),
-            "particles_10um_per_0_1l": int(2 + rng.random() * 10),
-            "updated_at": int(time.time()),
-        }
-    return {
-        "connected": True,
-        "adapter": config.adapter,
-        "bus": config.bus,
-        "address": f"0x{(config.address or 0x76):02X}",
-        "sensor_model": resolved_model,
-        "temperature_c": round(21.5 + rng.random() * 3, 2),
-        "humidity_percent": round(42 + rng.random() * 12, 2),
-        "pressure_hpa": round(1008 + rng.random() * 12, 2),
-        "gas_ohms": round(12000 + rng.random() * 5000, 2),
-        "updated_at": int(time.time()),
-    }
-
-
-def mock_hardware_allowed() -> bool:
-    return str(os.getenv("PIPHI_ALLOW_MOCK_HARDWARE") or "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
-
-def require_mock_enabled() -> None:
-    if not mock_hardware_allowed():
-        raise RuntimeError(
-            "Mock hardware is disabled. Set PIPHI_ALLOW_MOCK_HARDWARE=true to use adapter=mock."
-        )
-
-
 def hardware_diagnostics() -> dict[str, Any]:
     return {
-        "default_adapter": "mock",
-        "supported_adapters": ["mock"],
-        "mock_enabled": mock_hardware_allowed(),
+        "default_adapter": None,
+        "supported_adapters": list(SUPPORTED_ADAPTERS),
+        "mock_enabled": False,
+        "status": "implementation-blocked",
     }
 
 

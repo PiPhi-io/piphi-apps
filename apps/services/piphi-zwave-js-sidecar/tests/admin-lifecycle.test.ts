@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createApp } from "../src/app.js";
+import { createParentClient } from "./helpers/parent-client.js";
 import { redact } from "../src/redaction.js";
 import { setDriverSessionFactory } from "../src/state.js";
 import { createMockDriverFactory } from "./helpers/mock-driver.js";
 
-test("administration requires explicit confirmation and has bounded cleanup", async (t) => {
+test("administration requires explicit confirmation and attempts deadline cleanup", async (t) => {
   setDriverSessionFactory(createMockDriverFactory());
-  const app = createApp();
-  t.after(() => app.close());
+  const app = createParentClient(t);
   const configured = await app.inject({
     method: "POST", url: "/config", payload: { id: "admin-controller", controller_path: "/dev/serial/by-id/fake" },
   });
@@ -25,6 +24,7 @@ test("administration requires explicit confirmation and has bounded cleanup", as
     },
   });
   assert.equal(inclusion.statusCode, 202);
+  assert.equal((await app.inject({ method: "POST", url: "/v1/admin/exclusion/stop" })).statusCode, 409);
   const blockedBackup = await app.inject({
     method: "POST", url: "/v1/admin/nvm/backups", payload: { confirmation: "backup-controller-nvm" },
   });
@@ -39,7 +39,8 @@ test("administration requires explicit confirmation and has bounded cleanup", as
     method: "POST", url: `/v1/admin/nvm/backups/${record.id}/restore`,
     payload: { confirmation: `restore:${record.id}:${record.controller_identity_hash}` },
   });
-  assert.equal(restore.statusCode, 202);
+  assert.equal(restore.statusCode, 501);
+  assert.equal(restore.json().error, "nvm_restore_disabled");
 });
 
 test("recursive redaction removes Z-Wave security material", () => {

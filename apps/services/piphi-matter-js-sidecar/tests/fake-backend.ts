@@ -77,8 +77,16 @@ export class FakeMatterBackend implements MatterBackend {
     this.threadDataset = undefined;
   }
   async removeNode(nodeId: string): Promise<void> { this.nodes = this.nodes.filter((item) => item.nodeId !== nodeId); }
+  async readOnOff(nodeId: string, endpointId: number): Promise<boolean> {
+    const value = (await this.getNode(nodeId)).attributes[`${endpointId}/6/0`];
+    if (typeof value !== "boolean") throw new Error("missing OnOff");
+    return value;
+  }
   async invoke(nodeId: string, endpointId: number, command: string, args: JsonObject): Promise<unknown> {
     this.invocations.push({ nodeId, endpointId, command, args });
+    const node = this.nodes.find(item => item.nodeId === nodeId);
+    const path = `${endpointId}/6/0`;
+    if (node && (command === "turn_on" || command === "turn_off")) node.attributes[path] = command === "turn_on";
     return { accepted: true };
   }
   onEvent(listener: (event: MatterEvent) => void): () => void {

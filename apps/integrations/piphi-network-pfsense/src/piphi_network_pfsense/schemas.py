@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Literal
 
@@ -96,7 +97,17 @@ class DeviceConfig(RuntimeConfig):
     allowed_services: list[str] = Field(default_factory=list)
     enable_wake_on_lan: bool = False
     wake_on_lan_targets: list[WakeOnLanTarget] = Field(default_factory=list)
-    simulation_mode: bool = False
+
+    def reject_simulation(self) -> None:
+        # RuntimeConfig preserves extra fields, including restored Core settings.
+        extra = self.model_extra or {}
+        for source in (extra, extra.get("settings")):
+            if not isinstance(source, Mapping):
+                continue
+            for key in ("simulation_mode", "simulationMode"):
+                selection = str(source.get(key, False)).strip().lower()
+                if selection not in {"false", "0", "off", "no"}:
+                    raise ValueError("simulation_mode is not supported")
 
     @field_validator("host")
     @classmethod
@@ -127,10 +138,11 @@ class DeviceConfig(RuntimeConfig):
 
     @model_validator(mode="after")
     def validate_transport_security(self) -> DeviceConfig:
-        if not self.simulation_mode and not self.host:
-            raise ValueError("host is required unless simulation mode is enabled")
-        if not self.simulation_mode and not self.secret_api_key().strip():
-            raise ValueError("api_key is required unless simulation mode is enabled")
+        self.reject_simulation()
+        if not self.host:
+            raise ValueError("host is required")
+        if not self.secret_api_key().strip():
+            raise ValueError("api_key is required")
         if self.scheme == "http" and self.verify_tls:
             raise ValueError("verify_tls must be false when scheme is http")
         if self.ca_bundle_path and not self.verify_tls:
@@ -182,8 +194,6 @@ class DeviceConfig(RuntimeConfig):
 
     @property
     def base_url(self) -> str:
-        if self.simulation_mode:
-            return "simulator://pfsense"
         default_port = 443 if self.scheme == "https" else 80
         suffix = "" if self.port == default_port else f":{self.port}"
         return f"{self.scheme}://{self.host}{suffix}"

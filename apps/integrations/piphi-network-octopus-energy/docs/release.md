@@ -16,6 +16,12 @@ version and image metadata are merged. It qualifies the package, builds the
 amd64/arm64 image with SBOM and provenance, pushes it to GHCR, attests the
 digest, and creates namespaced release evidence and a registry proposal.
 
+`scripts/qualify_release_image.py` checks the default image command for health,
+authentication and empty state. A separate disposable volume and command inject
+`scripts/qualification_peer.py` at the HTTP transport boundary for configuration,
+entity, tariff parsing and restart checks. Both runs disable networking. Only
+the latter uses synthetic data; neither provides live-provider evidence.
+
 Current image target:
 
 ```text

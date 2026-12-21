@@ -4,21 +4,19 @@ import {
   buildConfigRemoveResponse,
   type RuntimeConfigSnapshot,
 } from "piphi-runtime-kit-node";
-import { syncRuntimeAuthFromFastifyRequest } from "piphi-runtime-kit-node/adapters/fastify";
 
-import { applyConfig, configSync, registry, removeConfig, runtime } from "../state.js";
+import { applyConfig, configSync, registry, removeConfig } from "../state.js";
 import type { DeviceConfig } from "../types.js";
 
 export function registerConfigRoutes(app: FastifyInstance): void {
   app.post("/config", async (request, reply) => {
     const payload = request.body as DeviceConfig;
-    syncRuntimeAuthFromFastifyRequest(runtime, request, payload.containerId);
     try {
       await applyConfig(payload);
     } catch (error) {
       const reason = error instanceof Error && /^[a-z0-9_ ]{1,80}$/i.test(error.message) ? error.message : "configuration_failed";
       const validationFailure = /^(id |controller_path |event_queue_capacity |command_queue_capacity )/.test(reason);
-      const status = reason === "only_one_controller_configuration_is_supported"
+      const status = reason === "only_one_controller_configuration_is_supported" || reason === "controller_administration_busy"
         ? 409
         : validationFailure ? 400 : 503;
       return reply.code(status).send({ ok: false, reason });
@@ -35,7 +33,6 @@ export function registerConfigRoutes(app: FastifyInstance): void {
 
   app.post("/config/sync", async (request) => {
     const snapshot = request.body as RuntimeConfigSnapshot<DeviceConfig>;
-    syncRuntimeAuthFromFastifyRequest(runtime, request, snapshot.containerId);
     return configSync.applySnapshot(snapshot, {
       activeConfigIds: registry.ids(),
       applyConfig,
@@ -44,8 +41,13 @@ export function registerConfigRoutes(app: FastifyInstance): void {
     });
   });
 
-  app.post("/deconfigure", async (request) => {
+  app.post("/deconfigure", async (request, reply) => {
     const payload = (request.body ?? {}) as { config_id?: string; configId?: string };
+    if ((payload.config_id !== undefined && typeof payload.config_id !== "string") ||
+        (payload.configId !== undefined && typeof payload.configId !== "string") ||
+        (payload.config_id !== undefined && payload.configId !== undefined && payload.config_id !== payload.configId)) {
+      return reply.code(400).send({ ok: false, reason: "invalid_or_conflicting_id" });
+    }
     const configId = payload.config_id ?? payload.configId;
     if (!configId) {
       return { ok: false, reason: "missing config_id" };

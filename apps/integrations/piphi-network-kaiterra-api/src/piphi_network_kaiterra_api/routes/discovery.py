@@ -8,7 +8,8 @@ from piphi_runtime_kit_python import (
 )
 
 from ..contract import CONFIG_SCHEMA
-from ..state import device_ref
+from ..state import device_ref, runtime_device_id
+
 router = APIRouter(tags=["discovery"])
 
 
@@ -25,8 +26,8 @@ async def discover(payload: IntegrationDiscoveryRequest | None = None):
         return build_discovery_response([])
     ref = device_ref(requested_udid)
     return build_discovery_response([{
-        "id": ref,
-        "device_id": ref,
+        "id": runtime_device_id(ref),
+        "device_id": runtime_device_id(ref),
         "device_ref": ref,
         "alias": inputs.get("alias", "Kaiterra device"),
     }])

@@ -60,6 +60,6 @@ Return `{"ok": true, ...}` for accepted commands. For validation failures, retur
 - `GET /state`
 - `GET /contract`
 - `GET /events`
-- `POST /telemetry/example`
+- Legacy event and telemetry example POSTs (including device paths) return HTTP 410 with `ok: false` and publish nothing.
 
 Keep `manifest.json`, the contract source file, and route handlers in sync.

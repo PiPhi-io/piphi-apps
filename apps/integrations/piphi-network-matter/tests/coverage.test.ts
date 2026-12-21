@@ -7,6 +7,7 @@ import { afterEach, test } from "node:test";
 
 import { createApp } from "../src/app.js";
 import { ConfigStore } from "../src/config-store.js";
+import { CoreClient } from "../src/core-client.js";
 import { Reconciler } from "../src/reconciler.js";
 import { settingsFromEnv } from "../src/settings.js";
 import { SidecarClient, SidecarRequestError } from "../src/sidecar-client.js";
@@ -90,6 +91,7 @@ test("app reports repairs and validates route edge cases", async () => {
   } as unknown as SidecarClient;
   const configs = {
     list: () => [],
+    get: () => ({ enabled: true }),
     set: async (value: unknown) => value,
   } as unknown as ConfigStore;
   const app = createApp(reconciler, sidecar, configs, { allowUnauthenticatedForTests: true, allowMutations: true });
@@ -111,10 +113,10 @@ test("app reports repairs and validates route edge cases", async () => {
   assert.equal((await app.inject({ method: "GET", url: "/commissioning/commissionables?timeout_seconds=1.5" })).statusCode, 400);
   assert.equal((await app.inject({ method: "POST", url: "/commissioning/code", payload: {} })).statusCode, 400);
   assert.equal((await app.inject({ method: "POST", url: "/config", payload: {} })).statusCode, 400);
-  assert.equal((await app.inject({ method: "POST", url: "/config", payload: { node_id: "missing", endpoint_id: 1 } })).statusCode, 404);
+  assert.equal((await app.inject({ method: "POST", url: "/config", payload: { node_id: "missing", endpoint_id: 1 } })).statusCode, 400);
   assert.equal((await app.inject({ method: "POST", url: "/command", payload: { command: "invalid" } })).statusCode, 400);
   assert.equal((await app.inject({ method: "POST", url: "/command", payload: { command: "turn_on" } })).statusCode, 404);
-  assert.equal((await app.inject({ method: "POST", url: "/command", payload: { command: "turn_on", node_id: "node", endpoint_id: 1 } })).statusCode, 200);
+  assert.equal((await app.inject({ method: "POST", url: "/command", payload: { command: "turn_on", node_id: "node", endpoint_id: 1 } })).statusCode, 422);
   assert.equal((await app.inject({ method: "POST", url: "/command", payload: { command: "turn_off", entity_id: entity.id } })).statusCode, 422);
   currentEntities = [];
   const upstreamError = await app.inject({ method: "GET", url: "/preflight" });
@@ -122,13 +124,14 @@ test("app reports repairs and validates route edge cases", async () => {
   assert.equal(upstreamError.json().error, "internal_error");
 });
 
-test("production authorization rejects a missing token and accepts bearer credentials", async () => {
+test("production authorization requires Core identity before reconciliation", async () => {
   const previousEnv = process.env.NODE_ENV;
   const previousToken = process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN;
   process.env.NODE_ENV = "production";
   delete process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN;
+  let starts = 0;
   const reconciler = {
-    start: async () => undefined, stop: () => undefined,
+    start: async () => { starts++; }, stop: () => undefined,
     status: () => ({ connected: true }), entities: () => [],
   } as unknown as Reconciler;
   const app = createApp(reconciler, {} as SidecarClient, { list: () => [] } as unknown as ConfigStore);
@@ -138,12 +141,8 @@ test("production authorization rejects a missing token and accepts bearer creden
     if (previousToken === undefined) delete process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN;
     else process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN = previousToken;
   });
-  await app.ready();
-  assert.equal((await app.inject({ method: "GET", url: "/entities" })).statusCode, 503);
-
-  process.env.PIPHI_INTEGRATION_INTERNAL_TOKEN = "secret";
-  assert.equal((await app.inject({ method: "GET", url: "/entities", headers: { authorization: "Bearer secret" } })).statusCode, 200);
-  assert.equal((await app.inject({ method: "GET", url: "/entities", headers: { authorization: "Basic secret" } })).statusCode, 401);
+  await assert.rejects(async () => { await app.ready(); }, /required|identity/);
+  assert.equal(starts, 0);
 });
 
 test("config store loads valid entries, ignores malformed entries, and persists scoped removals", async () => {
@@ -165,9 +164,9 @@ test("config store loads valid entries, ignores malformed entries, and persists 
   assert.equal(store.list().length, 1);
   assert.equal(store.get("fabric", "node", 1)?.enabled, true);
   assert.equal((await store.set({ controller_identity_hash: "fabric", node_id: "node", endpoint_id: 2, enabled: true, alias: "  Alias  " })).alias, "Alias");
-  assert.equal(await store.removeNode("node", "other-fabric"), 0);
-  assert.equal(await store.removeNode("node", "fabric"), 2);
-  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), []);
+  assert.equal(await store.beginDeparture({ node_id: "node", controller_identity_hash: "other-fabric" }), 0);
+  assert.equal(await store.beginDeparture({ node_id: "node", controller_identity_hash: "fabric" }), 2);
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")).endpoints, []);
 });
 
 test("reconciler records startup, delivery, and polling failures and delivers telemetry", async () => {
@@ -181,7 +180,7 @@ test("reconciler records startup, delivery, and polling failures and delivers te
       return { schema_version: "piphi.matter.events.v1", stream_id: "stream", first_sequence: 4, latest_sequence: 4, next_cursor: 5, dropped_event_count: 0, gap: false, events: [] };
     },
   } as unknown as SidecarClient;
-  const configs = { load: async () => undefined, get: () => undefined } as unknown as ConfigStore;
+  const configs = { load: async () => undefined, reconcileAbsence: async () => undefined, get: () => undefined } as unknown as ConfigStore;
   let deliveryFailure: unknown = "core unavailable";
   const core = {
     telemetry: async () => { if (deliveryFailure) throw deliveryFailure; return "delivered"; },
@@ -226,7 +225,7 @@ test("sidecar client rejects invalid contracts and HTTP failures", async () => {
   cleanups.push(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const client = new SidecarClient(`http://127.0.0.1:${address.port}`, "");
+  const client = new SidecarClient(`http://127.0.0.1:${address.port}`, "fixture-service");
 
   await assert.rejects(client.snapshot(), /Invalid Matter sidecar snapshot contract/);
   await assert.rejects(client.events(3), /Invalid Matter sidecar event contract/);
@@ -269,21 +268,85 @@ test("app classifies sidecar failures without forwarding upstream bodies", async
   }
 });
 
+test("service identity prevents fallback, cross-origin delivery and remote sidecar URLs", () => {
+  const env = {
+    PIPHI_MATTER_SIDECAR_URL: "http://127.0.0.1:8710", PIPHI_MATTER_SIDECAR_TOKEN: "service",
+    PIPHI_CONTAINER_ID: "11111111-1111-4111-8111-111111111111", PIPHI_INTEGRATION_ID: "22222222-2222-4222-8222-222222222222",
+    PIPHI_INTEGRATION_INTERNAL_TOKEN: "core", PIPHI_CORE_BASE_URL: "http://127.0.0.1:31419",
+  };
+  for (const override of [
+    { PIPHI_MATTER_SIDECAR_TOKEN: undefined }, { PIPHI_MATTER_SIDECAR_TOKEN: "core" },
+    { PIPHI_CONTAINER_ID: "" }, { PIPHI_INTEGRATION_ID: "bad" }, { PIPHI_INTEGRATION_INTERNAL_TOKEN: " " },
+    { PIPHI_EVENTS_ENDPOINT: "http://127.0.0.1:8710/events" }, { PIPHI_TELEMETRY_ENDPOINT: "http://other.invalid/telemetry" },
+    { PIPHI_CORE_BASE_URL: env.PIPHI_MATTER_SIDECAR_URL },
+  ]) assert.throws(() => settingsFromEnv({ ...env, ...override }));
+  for (const url of ["http://remote.invalid", "http://127.0.0.1:8710/path", "http://user@127.0.0.1:8710", "http://127.0.0.1:8710?x"]) {
+    assert.throws(() => new SidecarClient(url, "service"));
+  }
+});
+
+test("service identity never follows redirects or forwards Core headers to sidecar", async () => {
+  const seen: string[] = [];
+  const server = createServer((request, response) => {
+    seen.push(request.url!);
+    if (request.url === "/sink") return send(response, 200, {});
+    assert.equal(request.headers.authorization, "Bearer fixture-service");
+    assert.equal(request.headers["x-piphi-integration-token"], undefined);
+    assert.equal(request.headers["x-container-id"], undefined);
+    response.writeHead(307, { location: "/sink" }).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const client = new SidecarClient(`http://127.0.0.1:${address.port}`, "fixture-service");
+  await assert.rejects(client.snapshot());
+  await assert.rejects(client.commissionOnNetwork("fixture"));
+  assert.deepEqual(seen, ["/v1/matter/snapshot", "/v1/commission/code"]);
+});
+
+test("service identity keeps Core credentials on the configured delivery hop", async () => {
+  const paths: string[] = [];
+  const server = createServer((request, response) => {
+    paths.push(request.url!);
+    assert.equal(request.headers.authorization, undefined);
+    assert.equal(request.headers["x-piphi-integration-token"], "core");
+    assert.equal(request.headers["x-container-id"], "container");
+    if (request.url === "/sink") return send(response, 200, {});
+    response.writeHead(307, { location: "/sink" }).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const settings = { endpoint: `${baseUrl}/telemetry`, eventEndpoint: `${baseUrl}/events`, containerId: "container" };
+  const client = new CoreClient({ ...settings, token: "core" });
+  assert.equal(await new CoreClient(settings).telemetry(entity), "not_configured");
+  await assert.rejects(client.telemetry(entity));
+  await assert.rejects(client.stateChanged(entity, { connected: false }, {
+    container_id: "container", integration_id: "22222222-2222-4222-8222-222222222222", config_id: "33333333-3333-4333-8333-333333333333",
+  }));
+  assert.deepEqual(paths, ["/telemetry", "/events"]);
+});
+
 test("settings validate production credentials and normalize optional values", () => {
   assert.throws(() => settingsFromEnv({}), /SIDECAR_URL/);
   assert.throws(() => settingsFromEnv({ NODE_ENV: "production", PIPHI_MATTER_SIDECAR_URL: "http:\/\/sidecar" }), /SIDECAR_TOKEN/);
   assert.deepEqual(settingsFromEnv({
-    PIPHI_MATTER_SIDECAR_URL: "http://sidecar/",
-    PIPHI_INTEGRATION_INTERNAL_TOKEN: "shared",
+    PIPHI_MATTER_SIDECAR_URL: "http://127.0.0.1:8710/",
+    PIPHI_MATTER_SIDECAR_TOKEN: "service",
+    PIPHI_INTEGRATION_INTERNAL_TOKEN: "core",
     PIPHI_MATTER_RECONCILE_INTERVAL_MS: "bad",
-    PIPHI_TELEMETRY_ENDPOINT: "http://core/telemetry",
-    PIPHI_EVENTS_ENDPOINT: "http://core/events",
-    PIPHI_CONTAINER_ID: "container",
-    PIPHI_CONFIG_ID: "config",
+    PIPHI_TELEMETRY_ENDPOINT: "http://127.0.0.1:31419/telemetry",
+    PIPHI_EVENTS_ENDPOINT: "http://127.0.0.1:31419/events",
+    PIPHI_CONTAINER_ID: "11111111-1111-4111-8111-111111111111",
+    PIPHI_INTEGRATION_ID: "22222222-2222-4222-8222-222222222222",
   }), {
-    sidecarUrl: "http://sidecar", sidecarToken: "shared", configPath: "/app/data/config.json", reconcileIntervalMs: 5000, allowMutations: false,
-    telemetryEndpoint: "http://core/telemetry", eventEndpoint: "http://core/events", coreContainerId: "container",
-    coreToken: "shared", coreConfigId: "config",
+    sidecarUrl: "http://127.0.0.1:8710", sidecarToken: "service", configPath: "/app/data/config.json", reconcileIntervalMs: 5000, allowMutations: false,
+    telemetryEndpoint: "http://127.0.0.1:31419/telemetry", eventEndpoint: "http://127.0.0.1:31419/events",
+    coreContainerId: "11111111-1111-4111-8111-111111111111", coreIntegrationId: "22222222-2222-4222-8222-222222222222",
+    coreToken: "core",
   });
 });
 

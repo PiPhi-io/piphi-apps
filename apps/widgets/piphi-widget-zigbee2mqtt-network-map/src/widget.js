@@ -9,9 +9,10 @@ import {
 
 const host = getInjectedPiPhiWidgetHost();
 const root = document.querySelector("#piphi-widget-root") || document.body;
-const [context, settings, title, waiting, empty, scanLabel, scanningLabel, scanWarning, retryLabel] = await Promise.all([
+const [context, settings, { bindings }, title, waiting, empty, scanLabel, scanningLabel, scanWarning, retryLabel] = await Promise.all([
   host.getContext(),
   host.getSettings(),
+  host.getBindings(),
   host.translate("widget.title"),
   host.translate("widget.waiting"),
   host.translate("widget.empty"),
@@ -21,6 +22,8 @@ const [context, settings, title, waiting, empty, scanLabel, scanningLabel, scanW
   host.translate("widget.retry"),
 ]);
 
+const slotId = bindings.find((slot) => slot.role === "bridge")?.id;
+let subscriptionRevision = 0;
 let topology = normalizeTopology({});
 let lifecycle = "loading";
 let selectedId = null;
@@ -86,32 +89,53 @@ svg.addEventListener("pointermove", (event) => {
 });
 svg.addEventListener("pointerup", () => { drag = null; });
 
-scanButton.addEventListener("click", scanNetwork);
-
-const stop = await host.subscribeState({ capabilityIds: ["zigbee_network_topology"] }, (event) => {
-  lifecycle = normalizeLifecycle(event.status || event.kind);
-  if (event.kind === "snapshot" || event.kind === "point") topology = normalizeTopology(event.data);
-  render();
-});
-window.addEventListener("pagehide", stop, { once: true });
+if (slotId) {
+  scanButton.addEventListener("click", scanNetwork);
+  const stop = await host.subscribeState({ slotId, capabilityIds: ["zigbee_network_topology"] }, onState);
+  window.addEventListener("pagehide", stop, { once: true });
+} else {
+  lifecycle = "denied";
+  scanButton.disabled = true;
+}
 render();
 await host.ready({ height: 520 });
 
+function onState(event) {
+  subscriptionRevision++;
+  if (event.kind === "snapshot" || event.kind === "point") {
+    applyState(event.data, event.status);
+  } else {
+    lifecycle = normalizeLifecycle(event.status || event.kind);
+  }
+  render();
+}
+
+function applyState(data, status) {
+  const freshness = data?.primaryState?.freshness;
+  const stale = freshness?.stale || freshness?.state === "stale";
+  lifecycle = normalizeLifecycle(status || "live");
+  if (lifecycle === "live") lifecycle = data?.error ? "error" : stale ? "stale" : "live";
+  if (!data?.error) topology = normalizeTopology(data);
+}
+
 async function scanNetwork() {
   if (working) return;
+  const revision = subscriptionRevision;
   working = true;
   scanButton.disabled = true;
   scanButton.textContent = scanningLabel;
   summary.textContent = scanWarning;
   try {
     const result = await host.executeCommand({
+      slotId,
       commandName: "refresh_network_map",
       args: { routes: settings.include_routes === true },
     });
-    if (result?.topology) topology = normalizeTopology(result.topology);
-    else topology = normalizeTopology(await host.getCapabilityState({ forceRefresh: true }));
-    lifecycle = "live";
+    if (revision !== subscriptionRevision) return;
+    const data = result?.topology ?? await host.getCapabilityState({ slotId, forceRefresh: true });
+    if (revision === subscriptionRevision) applyState(data);
   } catch (error) {
+    if (revision !== subscriptionRevision) return;
     lifecycle = "error";
     summary.textContent = safeError(error);
   } finally {

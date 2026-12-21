@@ -5,8 +5,8 @@ import hashlib
 import logging
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -20,6 +20,7 @@ from piphi_runtime_kit_python import (
 from .contract import CAPABILITIES, COMMANDS
 from .kaiterra import (
     DEFAULT_BASE_URL,
+    PARAMETER_CAPABILITIES,
     KaiterraAuthError,
     KaiterraClient,
     KaiterraDeviceMetadata,
@@ -35,6 +36,7 @@ from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 logger = logging.getLogger(__name__)
 MASKED_SECRETS = {"********", "••••••••", "***"}
 MAX_BACKOFF_SECONDS = 3600
+SENSOR_KEYS = {key for key, _ in PARAMETER_CAPABILITIES.values()}
 
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID,
@@ -81,6 +83,35 @@ def device_ref(device_udid: str) -> str:
     return hashlib.sha256(f"kaiterra-device-v1\0{device_udid.lower()}".encode()).hexdigest()[:32]
 
 
+def runtime_device_id(ref: str) -> str:
+    return f"{INTEGRATION_ID}:{ref}"
+
+
+def resolve_target(*sources: dict[str, Any]) -> dict[str, Any] | None:
+    selectors: dict[str, str] = {}
+    for source in sources:
+        for key in ("config_id", "device_id", "entity_id"):
+            value = source.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise HTTPException(400, detail={"error": "invalid_target"})
+            if selectors.setdefault(key, value.strip()) != value.strip():
+                raise HTTPException(409, detail={"error": "conflicting_target"})
+    if not selectors:
+        return None
+    matches = []
+    for key, entry in registry.entries.items():
+        identity = {"config_id": key, "device_id": entry["device_id"], "entity_id": entry["device_id"]}
+        if selectors.items() <= identity.items():
+            matches.append(entry)
+    if not matches:
+        raise HTTPException(404, detail={"error": "unknown_target"})
+    if len(matches) > 1:
+        raise HTTPException(409, detail={"error": "ambiguous_target"})
+    return matches[0]
+
+
 def _resolved_config(config: DeviceConfig) -> DeviceConfig:
     api_key = _api_key(config)
     if api_key not in MASKED_SECRETS:
@@ -96,7 +127,7 @@ def make_entry(config: DeviceConfig, metadata: KaiterraDeviceMetadata) -> dict[s
     ref = device_ref(_udid(config))
     return {
         **identity,
-        "device_id": f"{INTEGRATION_ID}:{ref}",
+        "device_id": runtime_device_id(ref),
         "device_ref": ref,
         "alias": config.alias or metadata.name or "Kaiterra air monitor",
         "model": metadata.model,
@@ -161,22 +192,28 @@ async def apply_config(config: DeviceConfig) -> None:
     )
     try:
         reading, metadata = await _read_provider(candidate, config)
-        entry = make_entry(config, metadata)
-        initial_state = _success_state(entry, reading)
+        async with runtime_data.lock:
+            entry = make_entry(config, metadata)
+            if current is not None:
+                entry["discovered_metrics"] = set(current.get("discovered_metrics", ()))
+                entry["last_success_at"] = current.get("last_success_at")
+            reading, initial_state = _prepare_reading(entry, reading)
+            old_task = runtime_data.poll_tasks.pop(config_id, None)
+            old_client = runtime_data.clients.get(config_id)
+            registry.set(config_id, entry)
+            runtime_data.configs[config_id] = config
+            runtime_data.clients[config_id] = candidate
+    except asyncio.CancelledError:
+        await _close_client_safely(candidate)
+        raise
     except Exception as exc:
         await _close_client_safely(candidate)
         raise _setup_error(exc) from None
 
-    async with runtime_data.lock:
-        old_task = runtime_data.poll_tasks.pop(config_id, None)
-        old_client = runtime_data.clients.get(config_id)
-        registry.set(config_id, entry)
-        runtime_data.configs[config_id] = config
-        runtime_data.clients[config_id] = candidate
-        _publish_success(entry, reading, state=initial_state)
-        runtime_data.poll_tasks[config_id] = asyncio.create_task(
-            _poll_entry(config_id), name=f"kaiterra-poll-{config_id}"
-        )
+    _publish_reading(entry, reading, initial_state)
+    runtime_data.poll_tasks[config_id] = asyncio.create_task(
+        _poll_entry(config_id), name=f"kaiterra-poll-{config_id}"
+    )
     if old_task:
         old_task.cancel()
         await asyncio.gather(old_task, return_exceptions=True)
@@ -219,7 +256,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     entry["alias"] = config.alias or metadata.name or entry["alias"]
     entry["model"] = metadata.model
     entry["firmware_version"] = metadata.firmware_version
-    return _publish_success(entry, reading)
+    reading, snapshot = _prepare_reading(entry, reading)
+    return _publish_reading(entry, reading, snapshot)
 
 
 async def _read_provider(
@@ -231,22 +269,63 @@ async def _read_provider(
     return reading, metadata
 
 
-def _success_state(entry: dict[str, Any], reading: KaiterraReading) -> dict[str, Any]:
-    fetched_at = datetime.now(UTC)
-    age = max(0.0, (fetched_at - reading.observed_at).total_seconds())
-    stale = age > max(900, int(entry["poll_interval_seconds"]) * 3)
-    return {
+def _prepare_reading(
+    entry: dict[str, Any], reading: KaiterraReading
+) -> tuple[KaiterraReading, dict[str, Any]]:
+    now = datetime.now(UTC)
+    fetched_at = reading.fetched_at or now
+    cutoff = now - timedelta(seconds=max(900, int(entry["poll_interval_seconds"]) * 3))
+    entry.setdefault("discovered_metrics", set()).update(reading.metrics)
+    # Only previously accepted sensor observations qualify as last-known values.
+    previous = registry.state_snapshots.get(str(entry["config_id"]), {}).get("state", {})
+    last_known = dict(previous.get("last_known", {}))
+    for key, timestamp in previous.get("metric_observed_at", {}).items():
+        last_known[key] = {"value": previous[key], "observed_at": timestamp, "stale": True}
+    sensor_times = {}
+    expired = []
+    for key in SENSOR_KEYS.intersection(reading.metrics):
+        observed = reading.metric_times.get(key)
+        if not isinstance(observed, datetime) or observed.utcoffset() is None:
+            continue
+        if observed > min(now, fetched_at):
+            continue
+        if observed < cutoff:
+            expired.append(observed)
+            continue
+        prior = last_known.get(key)
+        if prior:
+            watermark = datetime.fromisoformat(prior["observed_at"])
+            if observed < watermark or (observed == watermark and reading.metrics[key] != prior["value"]):
+                continue
+        sensor_times[key] = observed.astimezone(UTC)
+        last_known.pop(key, None)
+    source = max(sensor_times.values(), default=None)
+    # Expired points explain stale age but never establish a watermark.
+    diagnostic_time = source or max(expired, default=None)
+    allowed = sensor_times.keys() | {"connected", "api_latency_ms", "api_rate_limit_remaining"}
+    reading = replace(
+        reading,
+        metrics={k: v for k, v in reading.metrics.items() if k in allowed},
+        units={k: v for k, v in reading.units.items() if k in allowed},
+        metric_times=sensor_times,
+        fetched_at=fetched_at,
+    )
+    if source is not None:
+        reading = replace(reading, observed_at=source, latest_timestamp=source.isoformat())
+    return reading, {
         **reading.metrics,
+        "last_known": last_known,
         "connected": True,
-        "available": not stale,
-        "stale": stale,
+        "available": bool(sensor_times),
+        "stale": not sensor_times,
         "device_ref": entry["device_ref"],
         "name": entry["alias"],
         "model": entry.get("model"),
-        "latest_timestamp": reading.latest_timestamp,
-        "source_observed_at": reading.observed_at.isoformat(),
+        "latest_timestamp": source.isoformat() if source else None,
+        "source_observed_at": source.isoformat() if source else None,
+        "metric_observed_at": {k: v.isoformat() for k, v in reading.metric_times.items()},
         "fetched_at": fetched_at.isoformat(),
-        "source_age_seconds": int(age),
+        "source_age_seconds": int((now - diagnostic_time).total_seconds()) if diagnostic_time else None,
         "last_success_at": fetched_at.isoformat(),
         "error_class": None,
         "reauth_required": False,
@@ -254,13 +333,13 @@ def _success_state(entry: dict[str, Any], reading: KaiterraReading) -> dict[str,
     }
 
 
-def _publish_success(
+def _publish_reading(
     entry: dict[str, Any],
     reading: KaiterraReading,
-    *,
-    state: dict[str, Any] | None = None,
+    state: dict[str, Any],
 ) -> dict[str, Any]:
-    state = state or _success_state(entry, reading)
+    if state["stale"]:
+        return _record_failure(entry, KaiterraError("stale_reading"), stale_state=state)
     recovered = int(entry.get("consecutive_failures", 0)) > 0
     previous_fingerprint = entry.get("reading_fingerprint")
     fingerprint = (
@@ -275,17 +354,24 @@ def _publish_success(
     entry["availability"] = "online"
     entry["retry_after_seconds"] = None
     entry["reading_fingerprint"] = fingerprint
-    schedule_telemetry_delivery(
-        process_state=runtime.process_state,
-        telemetry_client=telemetry,
-        auth_context=runtime.auth,
-        config_id=str(entry["config_id"]),
-        device_id=str(entry["device_id"]),
-        container_id=entry.get("container_id"),
-        metrics=reading.metrics,
-        units=reading.units,
-        timestamp=reading.observed_at.isoformat(),
-    )
+    # Each delivery has one timestamp. Keep channels sampled at different times separate.
+    groups: dict[datetime, dict[str, float | int | bool]] = {}
+    for key, value in reading.metrics.items():
+        observed = reading.metric_times[key] if key in SENSOR_KEYS else reading.fetched_at
+        assert observed is not None
+        groups.setdefault(observed, {})[key] = value
+    for observed, metrics in sorted(groups.items()):
+        schedule_telemetry_delivery(
+            process_state=runtime.process_state,
+            telemetry_client=telemetry,
+            auth_context=runtime.auth,
+            config_id=str(entry["config_id"]),
+            device_id=str(entry["device_id"]),
+            container_id=entry.get("container_id"),
+            metrics=metrics,
+            units={k: reading.units[k] for k in metrics if k in reading.units},
+            timestamp=observed.isoformat(),
+        )
     append_runtime_event(
         "kaiterra.readings.refreshed",
         entry,
@@ -306,14 +392,16 @@ def _publish_success(
     return state
 
 
-def _record_failure(entry: dict[str, Any], exc: Exception) -> dict[str, Any]:
+def _record_failure(
+    entry: dict[str, Any], exc: Exception, *, stale_state: dict[str, Any] | None = None
+) -> dict[str, Any]:
     category = _error_class(exc)
     first_failure = int(entry.get("consecutive_failures", 0)) == 0
     previous = dict(registry.state_snapshots.get(str(entry["config_id"]), {}).get("state", {}))
     retry_after = exc.retry_after_seconds if isinstance(exc, KaiterraError) else None
     state = {
-        **previous,
-        "connected": False,
+        **(stale_state if stale_state is not None else previous),
+        "connected": stale_state is not None,
         "available": False,
         "stale": True,
         "device_ref": entry["device_ref"],
@@ -324,6 +412,8 @@ def _record_failure(entry: dict[str, Any], exc: Exception) -> dict[str, Any]:
         "last_poll_failed_at": datetime.now(UTC).isoformat(),
     }
     registry.update_state(str(entry["config_id"]), state, device_id=str(entry["device_id"]))
+    entry.pop("latest_metrics", None)
+    entry.pop("latest_units", None)
     entry["consecutive_failures"] = int(entry.get("consecutive_failures", 0)) + 1
     entry["availability"] = "reauth_required" if isinstance(exc, KaiterraAuthError) else category
     entry["retry_after_seconds"] = retry_after
@@ -364,7 +454,14 @@ async def refresh_all_entries() -> list[dict[str, Any]]:
     return [await refresh_entry(entry) for entry in list(registry.entries.values())]
 
 
-starter.state.provide(refresh_all_entries, source=INTEGRATION_ID)
+async def refresh_for_state(entry: dict[str, Any] | None = None) -> None:
+    # The SDK issues a successful receipt whenever its reader returns normally.
+    results = [await refresh_entry(entry)] if entry is not None else await refresh_all_entries()
+    if not results or any(not result["available"] for result in results):
+        raise KaiterraError("refresh_failed")
+
+
+starter.state.provide(refresh_for_state, source=INTEGRATION_ID)
 
 
 def _poll_delay(entry: dict[str, Any]) -> float:

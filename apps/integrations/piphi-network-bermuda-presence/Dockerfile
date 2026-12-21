@@ -14,8 +14,7 @@ COPY pyproject.toml ./
 COPY src ./src
 RUN pip install --no-cache-dir .
 RUN useradd --create-home --uid 10001 piphi \
-    && mkdir -p /var/lib/piphi/bermuda-presence \
-    && chown -R piphi:piphi /var/lib/piphi
+    && install -d -o piphi -g piphi -m 0700 /var/lib/piphi/bermuda-presence
 ENV PIPHI_AUTOMATION_LEDGER_PATH=/var/lib/piphi/bermuda-presence/automation-actions.sqlite3 \
     PIPHI_BERMUDA_STATE_PATH=/var/lib/piphi/bermuda-presence/state.json \
     PYTHONDONTWRITEBYTECODE=1
@@ -23,5 +22,5 @@ VOLUME ["/var/lib/piphi/bermuda-presence"]
 USER piphi
 EXPOSE 4206
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4206/health', timeout=3)"]
-CMD ["uvicorn", "piphi_network_bermuda_presence.main:app", "--host", "0.0.0.0", "--port", "4206"]
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_bermuda_presence.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["piphi_network_bermuda_presence"]

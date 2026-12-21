@@ -16,7 +16,6 @@ WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app/src
-ENV PIPHI_RUNTIME_PORT=4191
 ENV PIPHI_AUTOMATION_LEDGER_PATH=/var/lib/piphi/automation-actions.sqlite3
 
 COPY pyproject.toml requirements.lock README.md ./
@@ -36,6 +35,6 @@ VOLUME ["/var/lib/piphi"]
 EXPOSE 4191
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD python -c "import os, sys, urllib.request; port = os.getenv('PIPHI_RUNTIME_PORT', '4191'); urllib.request.urlopen('http://127.0.0.1:' + port + '/health', timeout=3); sys.exit(0)"
+  CMD python -c "import urllib.request; from piphi_network_tuya.settings import runtime_port; urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3)"
 
 CMD ["python", "-m", "piphi_network_tuya.main"]

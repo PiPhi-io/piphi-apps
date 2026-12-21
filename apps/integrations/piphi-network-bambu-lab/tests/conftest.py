@@ -6,11 +6,16 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def allow_test_runtime_auth(monkeypatch):
-    monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
-    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
+def provision_test_runtime(monkeypatch):
+    from piphi_network_bambu_lab import mqtt_client, state
+
+    monkeypatch.setattr(mqtt_client, "_refresh_deadlines", {})
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "bambu")
+    monkeypatch.setenv("PIPHI_INTEGRATION_ID", "core-id")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    monkeypatch.setattr(state.runtime.auth, "container_id", "")
+    monkeypatch.setattr(state.runtime.auth, "internal_token", "")
     yield
-    from piphi_network_bambu_lab import state
 
     for session in list(state._sessions.values()):
         session.stop()
@@ -22,6 +27,11 @@ def allow_test_runtime_auth(monkeypatch):
     state.registry.entries.clear()
     state.registry.state_snapshots.clear()
     state.registry.recent_events.clear()
+
+
+@pytest.fixture
+def runtime_headers():
+    return {"X-Container-Id": "bambu", "X-PiPhi-Integration-Token": "test-token"}
 
 
 @pytest.fixture

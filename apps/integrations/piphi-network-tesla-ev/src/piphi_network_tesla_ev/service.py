@@ -6,6 +6,7 @@ import os
 import time
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -14,6 +15,7 @@ from .persistence import CredentialStore, RuntimeStore, TokenSet
 from .tesla import (
     TeslaAPIError,
     TeslaClient,
+    current_online,
     normalize_summary_state,
     normalize_vehicle_data_state,
 )
@@ -42,6 +44,17 @@ class SystemClock:
 
 class RequestBudgetExceeded(RuntimeError):
     pass
+
+
+class RemovalNotRecorded(OSError):
+    """Neither durable removal record could be confirmed."""
+
+
+def _runtime_owner() -> dict[str, str]:
+    return {
+        "container_id": os.getenv("PIPHI_CONTAINER_ID", "").strip(),
+        "integration_id": os.getenv("PIPHI_INTEGRATION_ID", "").strip(),
+    }
 
 
 def opaque_id(kind: str, *parts: str) -> str:
@@ -99,12 +112,41 @@ class TeslaService:
         self.oauth_factory = oauth_factory
         self.clock = clock or SystemClock()
         self.data = runtime_store.load()
+        credentials.validate_restore(self.data)
+        if not self.owner_matches():
+            raise RuntimeError("Tesla volume quarantined: runtime owner mismatch")
+        barrier = runtime_store.load_barrier(self.data)
+        for config_id, account in barrier.items():
+            self._stage_removal(config_id, account)
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-        self._persist()
+        if not barrier:
+            self._persist()
 
     @property
     def configs(self) -> dict[str, dict[str, Any]]:
         return self.data.setdefault("configs", {})
+
+    @property
+    def pending_removals(self) -> dict[str, str]:
+        return self.data.get("pending_removals", {})
+
+    def owner_matches(self) -> bool:
+        return "owner" not in self.data or self.data["owner"] == _runtime_owner()
+
+    def unclaimed_accounts(self) -> set[str]:
+        active = {row["account_ref"] for row in self.configs.values()}
+        return self.credentials.account_refs().difference(active, self.pending_removals.values())
+
+    def _check_config_target(self, config_id: str, account_ref: str) -> None:
+        if not self.owner_matches():
+            raise ValueError("Tesla runtime owner mismatch")
+        if config_id in self.pending_removals or account_ref in self.pending_removals.values():
+            raise ValueError("Tesla account removal is pending")
+        if account_ref in self.unclaimed_accounts():
+            raise ValueError("Tesla credentials are unclaimed")
+        current = self.configs.get(config_id)
+        if current and current["account_ref"] != account_ref:
+            raise ValueError("Tesla account mismatch")
 
     def _persist(self) -> None:
         self.runtime_store.save(self.data)
@@ -161,7 +203,9 @@ class TeslaService:
         self._require_scopes(tokens, options)
         account_ref = self._account_ref(tokens.subject)
         async with self.locks[account_ref]:
+            self._check_config_target(reauth_config_id or config_id, account_ref)
             products = await self._list(tokens)
+            self._check_config_target(reauth_config_id or config_id, account_ref)
             if not products:
                 raise ValueError("Tesla account has no accessible vehicles")
             duplicate = next(
@@ -198,8 +242,8 @@ class TeslaService:
                     "vehicle_name": product.get("display_name"),
                     "include_location": options["include_location"] and product.get("hide_private") is not True,
                 }
-                public_vehicles[device_id] = previous_state or normalize_summary_state(
-                    config_view, product, now=self.clock.now
+                public_vehicles[device_id] = normalize_summary_state(
+                    config_view, product, previous_state, now=self.clock.now
                 )
             if not private_vehicles:
                 raise ValueError("Tesla account returned no usable vehicle identities")
@@ -215,9 +259,28 @@ class TeslaService:
             }
             # Commit credentials and public state only after all validation succeeds.
             self.credentials.save(account_ref, tokens, private_vehicles)
+            self.data["owner"] = _runtime_owner()
             self.configs[config_id] = config
             self._persist()
             return config
+
+    def validate_snapshot_entry(self, config_id: str, payload: dict[str, Any]) -> None:
+        if config_id in self.pending_removals:
+            raise ValueError("Tesla account removal is pending")
+        for key, default in normalize_options({}).items():
+            if key in payload and type(payload[key]) is not type(default):
+                raise ValueError(f"Invalid type for {key}")
+        if "region" in payload and payload["region"] not in {"na", "eu", "cn"}:
+            raise ValueError("Unsupported Tesla Fleet API region")
+        current = self.configs.get(config_id)
+        options = normalize_options({**(current or {}), **payload})
+        if options["read_only"] and options["enable_wake"]:
+            raise ValueError("enable_wake requires read_only=false")
+        if current is not None:
+            stored = self.credentials.load(current["account_ref"])
+            if stored is None:
+                raise OAuthError("login_required")
+            self._require_scopes(stored[0], options)
 
     async def reconfigure(self, config_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         current = self.require_config(config_id)
@@ -287,6 +350,11 @@ class TeslaService:
         vehicle = vehicles.get(device_id)
         if vehicle is None:
             raise ValueError("Vehicle is no longer available to this account")
+        if kind == "wake":
+            # Refresh can change consent or yield while an account is removed.
+            if self.require_config(config["configId"]) is not config:
+                raise ValueError("Tesla configuration changed")
+            self._require_scopes(tokens, config)
         client = self.client_factory(tokens.access_token, tokens.region)
         try:
             return await operation(client, str(vehicle["vin"]))
@@ -311,6 +379,7 @@ class TeslaService:
             "reachable": False,
             "vehicleState": "auth_failed" if category in {"authentication_required", "login_required", "scope_or_consent_denied"} else ("rate_limited" if category in {"rate_limited", "retry_after_active"} or "budget" in category else "unavailable"),
             "errorCategory": category,
+            "observedAt": None,
             "dataQuality": "last_known" if previous.get("lastRefreshAt") else "unavailable",
             "stale": True,
             "lastCheckedAt": _timestamp(self.clock),
@@ -322,15 +391,17 @@ class TeslaService:
             raise ValueError("Unknown Tesla vehicle target")
         async with self.locks[config["account_ref"]]:
             previous = config["vehicles"][device_id]
+            state = previous
             try:
                 _tokens, private_vehicles = await self._tokens(config["account_ref"])
                 private_vehicle = private_vehicles.get(device_id, {})
+                summary = await self._call(
+                    config, device_id, "summary", lambda client, vin: client.vehicle_summary(vin)
+                )
                 location_allowed = (
                     config["include_location"]
                     and private_vehicle.get("hide_private") is not True
-                )
-                summary = await self._call(
-                    config, device_id, "summary", lambda client, vin: client.vehicle_summary(vin)
+                    and summary.get("hide_private") is not True
                 )
                 view = {
                     "device_id": device_id,
@@ -339,15 +410,23 @@ class TeslaService:
                     "vehicle_name": previous.get("displayName"),
                     "include_location": location_allowed,
                 }
-                state = normalize_summary_state(view, summary, previous, now=self.clock.now)
-                if summary.get("state") == "online" and force_live:
-                    detail = await self._call(
-                        config,
-                        device_id,
-                        "live",
-                        lambda client, vin: client.vehicle_data(vin, include_location=location_allowed),
+                checked = self.clock.now()
+                state = normalize_summary_state(view, summary, previous, now=lambda: checked)
+                detail = None
+                if force_live and current_online(state, checked):
+                    # _call may await token rotation before either HTTP attempt.
+                    async def live_if_current(client: TeslaClient, vin: str) -> dict[str, Any] | None:
+                        if not current_online(state, self.clock.now()):
+                            return None
+                        return await client.vehicle_data(vin, include_location=state["includeLocation"])
+
+                    detail = await self._call(config, device_id, "live", live_if_current)
+                    if detail is None:
+                        view["include_location"] = False
+                if detail is not None:
+                    state = normalize_vehicle_data_state(
+                        view, summary, detail, previous, now=self.clock.now, summary_checked_at=checked,
                     )
-                    state = normalize_vehicle_data_state(view, summary, detail, previous, now=self.clock.now)
                 else:
                     try:
                         cached = await self._call(
@@ -364,61 +443,123 @@ class TeslaService:
                             previous,
                             source="vehicle_data_cached",
                             now=self.clock.now,
+                            summary_checked_at=checked,
                         )
                 config["vehicles"][device_id] = state
                 config["reauth_required"] = False
             except Exception as exc:
                 category = getattr(exc, "category", str(exc) if isinstance(exc, RequestBudgetExceeded) else "integration_unavailable")
-                state = self._degraded(previous, category)
-                config["vehicles"][device_id] = state
+                degraded = self._degraded(state, category)
+                if state is not previous or "vehicleState" in state.get("sampleTimes", {}):
+                    # A failed request is not a new connectivity observation.
+                    for field in ("vehicleState", "online", "reachable"):
+                        degraded[field] = state[field]
+                    if state is previous:
+                        degraded["retainedFields"] = sorted(
+                            set(state.get("retainedFields", ())) | set(state["sampleTimes"]) | {"online", "reachable"}
+                        )
+                config["vehicles"][device_id] = degraded
                 self._persist()
                 raise
             self._persist()
             return state
 
     async def wake(self, config_id: str, device_id: str, *, confirmed: bool, action_id: str) -> dict[str, Any]:
-        config = self.require_config(config_id)
-        if config["read_only"] or not config["enable_wake"]:
-            raise ValueError("wake_disabled_read_only")
-        if not confirmed:
+        if confirmed is not True:
             raise ValueError("wake_requires_explicit_confirmation")
-        if device_id not in config["vehicles"]:
-            raise ValueError("Unknown Tesla vehicle target")
+        account_ref = self.require_config(config_id)["account_ref"]
+        async with self.locks[account_ref]:
+            config = self.require_config(config_id)
+            if config.get("account_ref") != account_ref or device_id not in config["vehicles"]:
+                raise ValueError("Unknown Tesla vehicle target")
+            if config.get("read_only") is not False or config.get("enable_wake") is not True:
+                raise ValueError("wake_disabled_read_only")
+            if config.get("reauth_required") is not False:
+                raise ValueError("wake_requires_reauthentication")
+            stored = self.credentials.load(account_ref)
+            if stored is None or device_id not in stored[1]:
+                raise ValueError("Vehicle is no longer available to this account")
+            tokens, vehicles = stored
+            vehicle = vehicles[device_id]
+            if (
+                self._account_ref(tokens.subject) != account_ref
+                or opaque_id("vehicle", tokens.subject, vehicle.get("product_id", "")) != device_id
+                or not vehicle.get("vin")
+            ):
+                raise ValueError("Unknown Tesla vehicle target")
+            self._require_scopes(tokens, config)
+            return await self._wake_locked(config, device_id, action_id, vehicle)
+
+    async def _wake_locked(
+        self, config: dict[str, Any], device_id: str, action_id: str, vehicle: dict[str, Any],
+    ) -> dict[str, Any]:
         state = config["vehicles"][device_id]
         state["lastAction"] = {"id": action_id, "kind": "wake_up", "status": "running", "startedAt": _timestamp(self.clock)}
         self._persist()
         try:
-            async with self.locks[config["account_ref"]]:
-                summary = await self._call(
-                    config,
-                    device_id,
-                    "wake",
-                    lambda client, vin: client.wake(vin),
-                    retry_auth=False,
-                )
-                for _ in range(6):
-                    if summary.get("state") == "online":
-                        break
-                    await self.clock.sleep(10)
-                    summary = await self._call(
-                        config, device_id, "summary", lambda client, vin: client.vehicle_summary(vin)
-                    )
-                if summary.get("state") != "online":
-                    raise TeslaAPIError("wake_timeout", retryable=False)
+            acknowledgement = await self._call(
+                config,
+                device_id,
+                "wake",
+                lambda client, vin: client.wake(vin),
+                retry_auth=False,
+            )
+            # The POST acknowledges dispatch. Only a later Fleet sample can verify it.
+            after_ms = int(self.clock.now().timestamp() * 1000)
+            ack_ms = acknowledgement.get("timestamp")
+            seen = {ack_ms} if type(ack_ms) is int else set()
             view = {
                 "device_id": device_id,
-                "configId": config_id,
+                "configId": config["configId"],
                 "region": config["region"],
                 "vehicle_name": state.get("displayName"),
-                "include_location": config["include_location"],
+                "include_location": config["include_location"] and state.get("includeLocation") is True,
             }
-            state = normalize_summary_state(view, summary, state, now=self.clock.now)
+            for _ in range(6):
+                await self.clock.sleep(10)
+                summary = await self._call(
+                    config, device_id, "summary",
+                    lambda client, vin: client.vehicle_summary(vin, require_returned_vin=True),
+                    retry_auth=False,
+                )
+                checked = self.clock.now()
+                stamp = summary.get("timestamp")
+                if type(stamp) is not int or stamp <= after_ms or stamp in seen:
+                    continue
+                # A future timestamp must not become valid by replaying it later.
+                seen.add(stamp)
+                product = summary.get("id_s") or summary.get("id") or summary.get("vehicle_id")
+                if not product or summary.get("vin") != vehicle["vin"] or str(product) != vehicle["product_id"]:
+                    continue
+                verified = normalize_summary_state(view, summary, state, now=lambda: checked)
+                verified["lastAction"] = state["lastAction"]
+                if current_online(verified, checked):
+                    break
+                after_ms = max(after_ms, verified["sampleTimes"].get("vehicleState", 0))
+                if verified["online"] is False and verified["sampleTimes"].get("online") == stamp:
+                    # A verified negative supersedes cached online even if the next poll fails.
+                    state = config["vehicles"][device_id] = verified
+                    self._persist()
+            else:
+                raise TeslaAPIError("wake_timeout", retryable=False)
+            state = verified
             state["lastCommandAt"] = _timestamp(self.clock)
             state["lastAction"] = {**state.get("lastAction", {}), "id": action_id, "kind": "wake_up", "status": "succeeded", "completedAt": _timestamp(self.clock)}
             config["vehicles"][device_id] = state
             self._persist()
             return state
+        except asyncio.CancelledError:
+            state["lastAction"].update(
+                status="interrupted", completedAt=_timestamp(self.clock), errorCategory="wake_cancelled",
+            )
+            # Preserve cancellation even if the running checkpoint is all we can save.
+            with suppress(Exception):
+                self._persist()
+            raise
         except Exception as exc:
+            # Retrying the action would resend the POST even if only readback failed.
+            if isinstance(exc, (TeslaAPIError, OAuthError)):
+                exc.retryable = False
             state["lastAction"] = {
                 **state["lastAction"],
                 "status": "failed",
@@ -428,14 +569,51 @@ class TeslaService:
             self._persist()
             raise
 
+    def _stage_removal(self, config_id: str, account: str) -> None:
+        self.data.setdefault("pending_removals", {})[config_id] = account
+        self.configs.pop(config_id, None)
+        for name in ("budgets", "backoff"):
+            self.data[name] = {
+                key: value for key, value in self.data.get(name, {}).items()
+                if not key.startswith(account + ":")
+            }
+
     def remove(self, config_id: str) -> bool:
-        config = self.configs.pop(config_id, None)
-        if config is None:
+        if not self.owner_matches():
+            raise ValueError("Tesla runtime owner mismatch")
+        config = self.configs.get(config_id)
+        account = config["account_ref"] if config else self.pending_removals.get(config_id)
+        if account is None:
+            if self.unclaimed_accounts():
+                raise OSError("Cannot confirm removal with unclaimed Tesla credentials")
             return False
-        self.credentials.remove(config["account_ref"])
-        self.data["budgets"] = {key: value for key, value in self.data.get("budgets", {}).items() if not key.startswith(config["account_ref"] + ":")}
-        self.data["backoff"] = {key: value for key, value in self.data.get("backoff", {}).items() if not key.startswith(config["account_ref"] + ":")}
-        self._persist()
+        if self.locks[account].locked():
+            raise BlockingIOError("Tesla account busy")
+        if any(key != config_id and row["account_ref"] == account for key, row in self.configs.items()):
+            raise ValueError("Tesla account is shared by multiple configurations")
+
+        # Neither store may lose the target's ownership proof before a retry.
+        self._stage_removal(config_id, account)
+        pending = self.pending_removals
+        try:
+            self._persist()
+        except OSError:
+            try:
+                self.runtime_store.save_barrier(self.data["owner"], pending)
+            except OSError as exc:
+                raise RemovalNotRecorded from exc
+            raise
+        self.runtime_store.clear_barrier()
+        self.credentials.remove(account)
+        if self.credentials.load(account) is not None:
+            raise OSError("Tesla credential deletion incomplete")
+        # A previous attempt may already have deleted the private entry.
+        del pending[config_id]
+        try:
+            self._persist()
+        except Exception:
+            pending[config_id] = account
+            raise
         return True
 
     def budget_counters(self, config: dict[str, Any]) -> dict[str, int]:

@@ -151,6 +151,9 @@ async def test_auth_failure_marks_only_realtime_immediately_stale_and_blocks_ret
 
 @pytest.mark.anyio
 async def test_startup_rehydrates_core_managed_configuration(monkeypatch) -> None:
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", TOKEN)
+    monkeypatch.setattr(lifecycle.runtime.auth, "container_id", "sense-test")
+    monkeypatch.setattr(lifecycle.runtime.auth, "internal_token", TOKEN)
     captured = {}
 
     async def fake_rehydrate(**kwargs):
@@ -159,11 +162,29 @@ async def test_startup_rehydrates_core_managed_configuration(monkeypatch) -> Non
     apply_snapshot = AsyncMock(return_value={"ok": True})
     monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", fake_rehydrate)
     monkeypatch.setattr(lifecycle, "config_sync", SimpleNamespace(apply_snapshot=apply_snapshot))
-    await lifecycle.startup_sync("runtime", "client")
+    await lifecycle.startup_sync(lifecycle.runtime, "client")
     assert captured["config_model"] is DeviceConfig
     snapshot = RuntimeConfigSnapshot(container_id="sense-test", configs=[])
     await captured["apply_snapshot"](snapshot)
     assert apply_snapshot.await_args.kwargs["snapshot"] is snapshot
+
+
+@pytest.mark.anyio
+async def test_missing_runtime_token_blocks_restore_and_acquisition(monkeypatch):
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "sense-test")
+    restore = AsyncMock()
+    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", restore)
+    await lifecycle.startup_sync(lifecycle.runtime, object())
+    restore.assert_not_awaited()
+    from fastapi import HTTPException
+
+    def unexpected_client():
+        pytest.fail("provider constructed without runtime authorization")
+
+    monkeypatch.setattr(lifecycle.sense_service, "client_factory", unexpected_client)
+    with pytest.raises(HTTPException, match="503"):
+        await lifecycle.sense_service.configure(config("test"), {"config_id": "account"})
 
 
 def test_daily_period_uses_provider_local_calendar_boundaries() -> None:

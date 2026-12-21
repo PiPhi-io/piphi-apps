@@ -1,6 +1,7 @@
 {
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-passive-ble-monitor",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["qualified-ble-gateway", "authenticated-gateway-bindings"], "notes": "BTHome gateway consumer is not direct BLE; pair it with an explicitly selected authenticated gateway.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "BTHome describes Bluetooth advertising payloads; this PiPhi parent consumes authenticated gateway packets rather than scanning the host radio. Evidence: https://bthome.io/format/; https://raw.githubusercontent.com/hbldh/bleak/v2.0.0/docs/backends/index.rst. Inference/limits: docs/backend-research.json#piphi-network-passive-ble-monitor; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Scanner-service backend and encryption/identity fixtures remain independent of this HTTP parent.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Scanner-service backend and encryption/identity fixtures remain independent of this HTTP parent.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Scanner-service backend and encryption/identity fixtures remain independent of this HTTP parent.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["authenticated-gateway-bindings", "qualified-ble-gateway", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["authenticated-gateway-bindings", "docker-linux-engine", "host-container-routing", "qualified-ble-gateway", "windows-runtime-qualification"]}}}}},
@@ -23,6 +24,11 @@
   "platforms": [
     "linux"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -30,14 +36,12 @@
         "image": "ghcr.io/piphi-io/piphi-network-passive-ble-monitor:0.4.1",
         "ports": [
           {
-            "container": 4204,
-            "host": 4204
+            "container": 4204
           }
         ],
         "environment": {
           "LOG_LEVEL": "info",
           "PIPHI_ENV": "production",
-          "PIPHI_BLE_GATEWAY_URL": "http://piphi-ble-gateway-sidecar:4210",
           "PIPHI_BLE_MONITOR_STATE_PATH": "/var/lib/piphi/passive-ble/state.json",
           "PIPHI_AUTOMATION_LEDGER_PATH": "/var/lib/piphi/passive-ble/automation-actions.sqlite3"
         },
@@ -48,7 +52,7 @@
         "read_only": true,
         "volumes": [
           {
-            "host": "/var/lib/piphi/passive-ble-monitor",
+            "host": "piphi-network-passive-ble-monitor-data",
             "container": "/var/lib/piphi/passive-ble",
             "mode": "rw"
           }
@@ -221,6 +225,12 @@
         "id": "device_access",
         "label": "Bluetooth observation access",
         "reason": "Registers only the explicitly approved opaque device handle and BTHome service scope with the managed gateway.",
+        "required": true
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Saves device identifiers, last-known readings and timestamps to restore sensor state, plus automation replay receipts to prevent duplicate actions after restart.",
         "required": true
       }
     ],

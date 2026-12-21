@@ -105,6 +105,7 @@ def test_migration_plan_requires_exclusive_target_probe(tmp_path, monkeypatch) -
 async def test_guided_same_family_migration_restores_and_retargets_config(
     tmp_path,
     monkeypatch,
+    provider_headers,
 ) -> None:
     monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_ALLOWED_DATA_ROOTS", str(tmp_path))
     monkeypatch.setattr(bridge, "probe_coordinator", _available_probe)
@@ -126,6 +127,7 @@ async def test_guided_same_family_migration_restores_and_retargets_config(
     plan = plan_coordinator_migration(request, probe=_available_probe)
 
     async with httpx.AsyncClient(
+        headers=provider_headers,
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
     ) as client:
@@ -142,7 +144,7 @@ async def test_guided_same_family_migration_restores_and_retargets_config(
 
 
 @pytest.mark.anyio
-async def test_migration_requires_confirmation(tmp_path, monkeypatch) -> None:
+async def test_migration_requires_confirmation(tmp_path, monkeypatch, provider_headers) -> None:
     monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_ALLOWED_DATA_ROOTS", str(tmp_path))
     (tmp_path / "configuration.yaml").write_text("advanced: {}\n")
     (tmp_path / "database.db").write_text("device")
@@ -152,6 +154,7 @@ async def test_migration_requires_confirmation(tmp_path, monkeypatch) -> None:
     plan = plan_coordinator_migration(request, probe=_available_probe)
 
     async with httpx.AsyncClient(
+        headers=provider_headers,
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
     ) as client:
@@ -168,6 +171,7 @@ async def test_migration_requires_confirmation(tmp_path, monkeypatch) -> None:
 async def test_migration_rolls_back_data_when_target_config_write_fails(
     tmp_path,
     monkeypatch,
+    provider_headers,
 ) -> None:
     monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_ALLOWED_DATA_ROOTS", str(tmp_path))
     monkeypatch.setattr(bridge, "probe_coordinator", _available_probe)
@@ -193,6 +197,7 @@ async def test_migration_rolls_back_data_when_target_config_write_fails(
     )
 
     async with httpx.AsyncClient(
+        headers=provider_headers,
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
     ) as client:

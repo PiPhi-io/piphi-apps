@@ -158,7 +158,10 @@ async def fetch_snapshot(
                     response.raise_for_status()
                     if len(response.content) > MAX_RESPONSE_BYTES:
                         raise ValueError("Access point response exceeded the size limit")
-                    payload = response.json()
+                    try:
+                        payload = response.json()
+                    except RecursionError:
+                        raise ValueError("Access point returned excessively nested JSON") from None
                     if not isinstance(payload, dict) or not isinstance(payload.get("tags"), list):
                         raise TypeError("Access point returned an invalid tag page")
                     for raw_tag in payload["tags"]:

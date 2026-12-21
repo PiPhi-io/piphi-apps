@@ -8,11 +8,14 @@ from .app import app
 
 
 def main() -> None:
-    uvicorn.run(
-        "piphi_network_tesla_ev.main:app",
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", "3090")),
+    managed_host = (
+        os.getenv("PIPHI_RUNTIME_MODE") == "managed"
+        and os.getenv("PIPHI_RUNTIME_NETWORK_MODE") == "host"
     )
+    port = int(os.getenv("PORT", "3090"))
+    if not 1 <= port <= 65535:
+        raise ValueError("PORT must be between 1 and 65535")
+    uvicorn.run(app, host="127.0.0.1" if managed_host else "0.0.0.0", port=port)
 
 
 if __name__ == "__main__":

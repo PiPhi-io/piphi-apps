@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from ..contract import FALLBACK_ENTITY
+from ..contract import ENTITY_PROFILE
 from ..state import capabilities, commands, registry
 
 router = APIRouter(tags=["entities"])
@@ -12,23 +12,23 @@ router = APIRouter(tags=["entities"])
 
 @router.get("/entities")
 async def entities() -> dict[str, Any]:
-    entries = list(registry.entries.values())
-    runtime_entities = [
-        {
+    runtime_entities = []
+    for config_id, entry in registry.entries.items():
+        state = registry.state_snapshots.get(config_id, {}).get("state", {})
+        runtime_entities.append({
+            **ENTITY_PROFILE,
             "id": entry["device_id"],
             "name": entry.get("alias") or "Kaiterra Device",
             "config_id": entry["config_id"],
             "device_id": entry["device_id"],
-            "entity_type": FALLBACK_ENTITY["entity_type"],
             "manufacturer": "Kaiterra",
             "model": entry.get("model"),
             "metadata": {
                 "device_ref": entry.get("device_ref"),
             },
-            "capabilities": FALLBACK_ENTITY["capabilities"],
-            "available_commands": FALLBACK_ENTITY["available_commands"],
-            "dashboard": FALLBACK_ENTITY["dashboard"],
-        }
-        for entry in entries
-    ]
+            "capabilities": [
+                key for key in capabilities
+                if key in state or key in commands or key in entry.get("discovered_metrics", ())
+            ],
+        })
     return {"entities": runtime_entities, "capabilities": capabilities, "commands": commands}

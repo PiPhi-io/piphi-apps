@@ -63,8 +63,12 @@ class FakeKnxClient:
 
 
 @pytest.fixture(autouse=True)
-def allow_test_requests(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
+def core_headers(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict[str, str]:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "test-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    monkeypatch.setenv("PIPHI_CONFIG_SNAPSHOT_PATH", str(tmp_path / "snapshot.json"))
+    monkeypatch.setenv("PIPHI_AUTOMATION_LEDGER_PATH", str(tmp_path / "ledger.sqlite"))
+    return {"X-Container-Id": "test-container", "X-PiPhi-Integration-Token": "test-token"}
 
 
 @pytest.fixture

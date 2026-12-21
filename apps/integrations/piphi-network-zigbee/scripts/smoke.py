@@ -72,7 +72,7 @@ class SmokeChecks:
                 "inputs": {
                     "device": {
                         "friendly_name": "smoke_light",
-                        "ieee_address": "0x00158d0000smoke01",
+                        "ieee_address": "0x00158d0000000001",
                         "definition": {
                             "model": "SMOKE-TEST",
                             "vendor": "PiPhi",
@@ -101,7 +101,7 @@ class SmokeChecks:
                 "id": config_id,
                 "friendly_name": "smoke_light",
                 "alias": "Smoke Light",
-                "ieee_address": "0x00158d0000smoke01",
+                "ieee_address": "0x00158d0000000001",
                 "mqtt_server": self.mqtt_server,
                 "mqtt_base_topic": "zigbee2mqtt",
                 "capabilities": ["state", "brightness_percent"],
@@ -116,7 +116,7 @@ class SmokeChecks:
             {
                 "contract_version": "automation.runtime.command.v1",
                 "command": "set_state",
-                "target": {"config_id": config_id, "device_id": config_id},
+                "target": {"config_id": config_id, "device_id": "0x00158d0000000001"},
                 "params": {"on": True},
                 "capability": "action.set_state",
                 "capability_requirements": ["action.set_state"],

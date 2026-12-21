@@ -47,10 +47,15 @@ Each required Ethernet/Wi-Fi profile stays `pending_hardware` until one record c
 - commissioning and negotiated On/Off endpoint evidence;
 - `turn_on` and `turn_off` results confirmed by subscription-backed state;
 - sidecar restart and empty-volume controller-restore recovery;
-- confirmed node-scoped decommissioning and cleanup; and
+- node-scoped decommission request and verified controller cleanup;
 - machine-readable zero-node plus on-network commissioning-mode evidence when the device supports
   retained-network decommissioning, with physical confirmation only as a fallback; and
 - a durable log or report path committed with the result.
+
+The sidecar's `controller_absent: true` is controller evidence only. An offline
+device or failed fabric operation can produce the same result as successful
+decommissioning. Keep `physical_fabric_removal_confirmed: false` in the recorded
+response and capture independent device evidence separately.
 
 Never commit setup payloads, Wi-Fi credentials, Thread datasets, fabric credentials, IP addresses,
 or unredacted diagnostics. Hash controller identity before recording it, as the sidecar already does.

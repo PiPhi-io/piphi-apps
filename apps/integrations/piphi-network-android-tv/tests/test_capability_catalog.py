@@ -143,13 +143,12 @@ async def test_refresh_fails_for_unknown_configuration() -> None:
             json={
                 "contract_version": "automation.runtime.command.v1",
                 "command": "refresh",
-                "target": {"device_id": "demo-device", "config_id": "demo-device"},
+                "target": {"device_id": "demo-device", "entity_id": "demo-device", "config_id": "demo-device"},
                 "params": {},
             },
         )
-    assert response.status_code == 200
-    assert response.json()["status"] == "failed"
-    assert "Unknown Android TV configuration" in response.json()["error"]
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid command target"
 
 
 @pytest.mark.anyio

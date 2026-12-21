@@ -24,7 +24,7 @@ The compatibility flow also accepts Aqara Open API access in two ways:
 - supply an existing `access_token` and `open_id`
 - supply `account` plus `auth_code` so the runtime can exchange it for tokens
 
-If a `refresh_token` is provided, the runtime will attempt one token refresh when Aqara rejects an expired token. Rotated refresh tokens replace the previous token atomically in the active config. A rejected refresh token, changed account identity, or credentials rejected immediately after refresh moves the device to `auth_state: reauth_required`; replacing the credentials on the existing config restores the same device identity without delete/re-add.
+When Aqara rejects an expired access token, the runtime records a nonsecret refresh-token fingerprint in private storage before submitting the refresh. A successful rotation updates all devices sharing that grant and clears the pending marker atomically. If the response is lost or the new credentials cannot be saved, the marker blocks reuse across polls, discovery and restarts. Reauthorize the same account and device through OAuth or supply a fresh access and refresh token pair on the existing config. Replaying an old snapshot or changing only the access token cannot recover an uncertain grant.
 
 The configured region is part of the account identity boundary. An existing config cannot be moved to another region or `did` in place, and duplicate account/region/device tuples are rejected. Runtime configuration cannot override the API domain: each region is pinned to Aqara's official endpoint allowlist.
 
@@ -76,9 +76,21 @@ pdm run uvicorn piphi_network_aqara.app:app --reload --port 3671
 
 ## Container build
 
+Core allocates `PORT` (manual default `3671`). Managed host networking binds
+loopback; bridge and manual launches bind all interfaces. The managed health
+probe checks the package and Core-issued runtime ID. `piphi-aqara-open-api-data`
+is the logical storage key for private credentials and the action ledger at
+`/var/lib/piphi/aqara`. Core must scope fresh volumes to the installation and
+integration, verify ownership, and retain the actual predecessor mount on
+replacement. The manual example below is for a separate, single local install.
+
+Core snapshots update device settings while retaining the locally rotated grant
+for the same account and device. Use explicit `/config` reauthorization to
+replace credentials. An unavailable device stays on disk for retry until removed.
+
 ```bash
 docker build -t ghcr.io/piphi-io/aqara-open-api:0.2.0 .
-docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:rw,noexec,nosuid,size=16m -v aqara-data:/var/lib/piphi/aqara -p 3671:3671 ghcr.io/piphi-io/aqara-open-api:0.2.0
+docker run --rm --read-only --cap-drop ALL --tmpfs /tmp:rw,noexec,nosuid,size=16m -v piphi-aqara-open-api-manual:/var/lib/piphi/aqara -p 127.0.0.1:3671:3671 ghcr.io/piphi-io/aqara-open-api:0.2.0
 ```
 
 ## Testing

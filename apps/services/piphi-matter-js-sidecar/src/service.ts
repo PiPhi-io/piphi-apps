@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { isSupportedCommand, normalizeNode } from "./capabilities.js";
@@ -16,8 +16,19 @@ import type {
 const THREAD_DATASET_PENDING_MARKER = ".piphi-thread-dataset-pending";
 const MAX_CONCURRENT_COMMANDS = 16;
 
+// A departed ID stays fenced until explicit commissioning assigns a fresh generation.
+type Enrollment = { state: "departed" } | { state: "active"; id: string };
+type State = {
+  configs: Map<string, ConfiguredEndpoint>;
+  enrollments: Map<string, Enrollment>;
+  forgotten: Set<string>;
+};
+
 export class MatterSidecarService {
-  readonly #configs = new Map<string, ConfiguredEndpoint>();
+  #state: State = { configs: new Map(), enrollments: new Map(), forgotten: new Set() };
+  #writes = Promise.resolve();
+  readonly #departing = new Set<string>();
+  readonly #forgetting = new Set<string>();
   readonly #eventJournal = new MatterEventJournal();
   #startedAt: string | undefined;
   #lastError: string | undefined;
@@ -25,6 +36,7 @@ export class MatterSidecarService {
   #backupQuiesced = false;
   #networkProvisioning = false;
   #activeCommands = 0;
+  #writing = false;
 
   constructor(
     readonly backend: MatterBackend,
@@ -91,7 +103,7 @@ export class MatterSidecarService {
       backend: "matterjs-server",
       backend_details: this.backend.diagnostics(),
       started_at: this.#startedAt ?? null,
-      configured_endpoint_count: this.#configs.size,
+      configured_endpoint_count: this.#state.configs.size,
       queued_event_count: this.#eventJournal.size,
       dropped_event_count: this.#eventJournal.dropped,
       malformed_event_count: this.#eventJournal.malformed,
@@ -115,7 +127,7 @@ export class MatterSidecarService {
 
   async commission(setupCode: string, networkOnly = false): Promise<MatterEndpoint[]> {
     if (!setupCode.trim()) throw new Error("setup_payload is required");
-    if (this.#networkProvisioning) throw statusError(409, "network_provisioning_in_progress");
+    if (this.#networkProvisioning || this.#departing.size) throw statusError(409, "network_provisioning_in_progress");
     this.#networkProvisioning = true;
     try {
       const node = await this.backend.commissionWithCode(setupCode.trim(), networkOnly);
@@ -132,7 +144,7 @@ export class MatterSidecarService {
     if (!credentials || Buffer.byteLength(credentials, "utf8") > 256) {
       throw statusError(400, "wifi_credentials_invalid");
     }
-    if (this.#networkProvisioning) throw statusError(409, "network_provisioning_in_progress");
+    if (this.#networkProvisioning || this.#departing.size) throw statusError(409, "network_provisioning_in_progress");
 
     this.#networkProvisioning = true;
     const credentialId = `piphi-provision-${randomUUID()}`;
@@ -165,6 +177,7 @@ export class MatterSidecarService {
   async listRegistry(): Promise<JsonObject[]> {
     return (await this.discover()).map((endpoint) => ({
       node_id: endpoint.nodeId,
+      enrollment_id: this.#enrollmentId(endpoint.nodeId),
       endpoint_id: endpoint.endpointId,
       name: endpoint.name,
       device_types: endpoint.deviceTypes,
@@ -173,28 +186,62 @@ export class MatterSidecarService {
     }));
   }
 
-  async removeNode(nodeId: string): Promise<void> {
-    const exists = (await this.backend.listNodes()).some((node) => node.nodeId === nodeId);
-    const previous = new Map(this.#configs);
-    for (const key of [...this.#configs.keys()]) {
-      if (key.startsWith(`${nodeId}:`)) this.#configs.delete(key);
-    }
+  #enrollmentId(nodeId: string): string | undefined {
+    const entry = this.#state.enrollments.get(nodeId);
+    return entry?.state === "active" ? entry.id : undefined;
+  }
+
+  isDeparted(nodeId: string): boolean {
+    return this.#departing.has(nodeId) || this.#state.enrollments.get(nodeId)?.state === "departed";
+  }
+
+  isForgotten(nodeId: string, endpointId: number): boolean {
+    const key = keyFor(nodeId, endpointId);
+    return this.#forgetting.has(key) || this.#state.forgotten.has(key);
+  }
+
+  #assertActive(nodeId: string): void {
+    if (this.isDeparted(nodeId)) throw statusError(409, "matter_departure_pending");
+  }
+
+  async removeNode(nodeId: string, enrollmentId?: string): Promise<void> {
+    if (this.#networkProvisioning || this.#departing.has(nodeId)) throw statusError(409, "matter_operation_in_progress");
+    const retry = this.#state.enrollments.get(nodeId)?.state === "departed";
+    if (!retry && enrollmentId !== this.#enrollmentId(nodeId)) throw statusError(409, "matter_enrollment_mismatch");
+    this.#departing.add(nodeId);
     try {
-      await this.#saveConfigs();
-      if (exists) await this.backend.removeNode(nodeId);
-    } catch (error) {
-      this.#replaceConfigs(previous);
-      await this.#saveConfigs();
-      throw error;
+      if (!retry) await this.#update(({ configs, enrollments }) => {
+        enrollments.set(nodeId, { state: "departed" });
+        for (const [key, config] of configs) if (config.node_id === nodeId) configs.delete(key);
+      });
+      // A crash or lost reply is indistinguishable from a completed removal.
+      // A retry can verify absence, never dispatch a second physical operation.
+      const present = async () => (await this.backend.listNodes()).some(node => node.nodeId === nodeId);
+      try {
+        if (!(await present())) return;
+        if (!retry) {
+          await this.backend.removeNode(nodeId);
+          if (!(await present())) return;
+        }
+      } catch {
+        // A failed inventory check is also ambiguous.
+      }
+      throw Object.assign(statusError(409, "matter_departure_pending"), { code: "matter_departure_pending" });
+    } finally {
+      this.#departing.delete(nodeId);
     }
   }
 
   listConfigs(): ConfiguredEndpoint[] {
-    return [...this.#configs.values()].sort((a, b) => keyFor(a.node_id, a.endpoint_id).localeCompare(keyFor(b.node_id, b.endpoint_id)));
+    return [...this.#state.configs.values()].sort((a, b) => keyFor(a.node_id, a.endpoint_id).localeCompare(keyFor(b.node_id, b.endpoint_id)));
   }
 
   async configure(nodeId: string, endpointId: number, alias?: string): Promise<ConfiguredEndpoint> {
-    const endpoint = (await this.discover(nodeId)).find((item) => item.endpointId === endpointId);
+    this.#assertActive(nodeId);
+    const key = keyFor(nodeId, endpointId);
+    const previous = this.#state.configs.get(key);
+    const generation = this.#enrollmentId(nodeId);
+    const endpoint = (await this.discover(nodeId)).find((item) => item.nodeId === nodeId && item.endpointId === endpointId);
     if (!endpoint) throw new Error(`Matter endpoint ${nodeId}/${endpointId} was not found`);
     const configured: ConfiguredEndpoint = {
       node_id: nodeId,
@@ -203,19 +250,30 @@ export class MatterSidecarService {
       enabled: true,
       preferred_source: "matter",
     };
-    const previous = this.#configs.get(keyFor(nodeId, endpointId));
-    this.#configs.set(keyFor(nodeId, endpointId), configured);
-    try { await this.#saveConfigs(); } catch (error) {
-      if (previous) this.#configs.set(keyFor(nodeId, endpointId), previous); else this.#configs.delete(keyFor(nodeId, endpointId));
-      throw error;
-    }
+    await this.#update(({ configs, forgotten }) => {
+      this.#assertActive(nodeId);
+      if (generation !== this.#enrollmentId(nodeId)) throw statusError(409, "matter_enrollment_mismatch");
+      if (this.#forgetting.has(key) || configs.get(key) !== previous) throw statusError(409, "matter_config_changed");
+      forgotten.delete(key);
+      configs.set(key, configured);
+    });
     return configured;
   }
 
   async removeConfig(nodeId: string, endpointId: number): Promise<boolean> {
-    const removed = this.#configs.delete(keyFor(nodeId, endpointId));
-    if (removed) await this.#saveConfigs();
-    return removed;
+    const key = keyFor(nodeId, endpointId);
+    if (this.#forgetting.has(key)) throw statusError(409, "matter_operation_in_progress");
+    this.#forgetting.add(key);
+    try {
+      let removed = false;
+      await this.#update(({ configs, forgotten }) => {
+        removed = configs.delete(key);
+        if (removed) forgotten.add(key);
+      });
+      return removed;
+    } finally {
+      this.#forgetting.delete(key);
+    }
   }
 
   async telemetry(): Promise<JsonObject[]> {
@@ -237,7 +295,7 @@ export class MatterSidecarService {
       entities: endpoints.map((endpoint) => ({
         id: keyFor(endpoint.nodeId, endpoint.endpointId),
         device_id: keyFor(endpoint.nodeId, endpoint.endpointId),
-        name: this.#configs.get(keyFor(endpoint.nodeId, endpoint.endpointId))?.alias ?? endpoint.name,
+        name: this.#state.configs.get(keyFor(endpoint.nodeId, endpoint.endpointId))?.alias ?? endpoint.name,
         device_class: deviceClass(endpoint.capabilities),
         capabilities: endpoint.capabilities,
         available_commands: endpoint.commandBindings,
@@ -247,18 +305,64 @@ export class MatterSidecarService {
     };
   }
 
-  async invoke(nodeId: string, endpointId: number, command: string, args: JsonObject): Promise<JsonObject> {
+  #controllerIdentity(): string | undefined {
+    const server = this.backend.diagnostics().server as JsonObject | null;
+    const identity = server?.controller_identity_hash;
+    return this.backend.connected && typeof identity === "string" && identity.trim() ? identity : undefined;
+  }
+
+  async invoke(nodeId: string, endpointId: number, command: string, args: JsonObject, expectedController?: string): Promise<JsonObject> {
+    this.#assertActive(nodeId);
+    if (this.isForgotten(nodeId, endpointId)) throw statusError(409, "matter_endpoint_forgotten");
+    const key = keyFor(nodeId, endpointId);
+    const config = this.#state.configs.get(key);
+    const generation = this.#enrollmentId(nodeId);
     if (this.#activeCommands >= MAX_CONCURRENT_COMMANDS) throw statusError(429, "matter_command_capacity_exhausted");
+    const write = command !== "refresh";
+    if (write && this.#writing) throw statusError(409, "matter_write_in_progress");
+    if (write) this.#writing = true;
     this.#activeCommands += 1;
     try {
       if (!isSupportedCommand(command)) throw new Error(`Unsupported command: ${command}`);
-      const endpoint = (await this.discover(nodeId)).find((item) => item.endpointId === endpointId);
+      const endpoint = (await this.discover(nodeId)).find((item) => item.nodeId === nodeId && item.endpointId === endpointId);
+      this.#assertActive(nodeId);
+      // Config objects survive unrelated writes, but not forget followed by reconfiguration.
+      if (this.isForgotten(nodeId, endpointId) || config !== this.#state.configs.get(key)) {
+        throw statusError(409, "matter_config_changed");
+      }
+      if (generation !== this.#enrollmentId(nodeId)) throw statusError(409, "matter_enrollment_mismatch");
       if (!endpoint) throw new Error(`Matter endpoint ${nodeId}/${endpointId} was not found`);
       if (!endpoint.commandBindings.includes(command)) throw new Error(`Command ${command} is unavailable for ${nodeId}/${endpointId}`);
       if (command !== "refresh" && Object.keys(args).length > 0) throw new Error(`${command} does not accept arguments`);
-      const result = await this.backend.invoke(nodeId, endpointId, command, args);
-      return { ok: true, node_id: nodeId, endpoint_id: endpointId, command, result: result ?? null };
+      const target = { node_id: nodeId, endpoint_id: endpointId, command };
+      if (command === "refresh") {
+        const result = await this.backend.invoke(nodeId, endpointId, command, args);
+        return { ok: true, ...target, result: result ?? null };
+      }
+      const controller = this.#controllerIdentity();
+      if (!controller || endpoint.state.connected !== true || (expectedController !== undefined && expectedController !== controller)) {
+        throw new Error("matter_target_unavailable");
+      }
+      const targetCurrent = () => this.#controllerIdentity() === controller && !this.isDeparted(nodeId)
+        && !this.isForgotten(nodeId, endpointId) && config === this.#state.configs.get(key)
+        && generation === this.#enrollmentId(nodeId);
+      try {
+        // Keep the guard until the actual read settles, even if dispatch timed out.
+        let acknowledged = false;
+        try {
+          await this.backend.invoke(nodeId, endpointId, command, args);
+          acknowledged = true;
+        } catch { /* An ambiguous dispatch still requires observation. */ }
+        if (!targetCurrent()) throw new Error("matter_target_unavailable");
+        const value = await this.backend.readOnOff(nodeId, endpointId);
+        if (!acknowledged || value !== (command === "turn_on") || !targetCurrent()) throw new Error("matter_readback_mismatch");
+        return { ok: true, ...target, readback: { controller_identity_hash: controller, path: `${endpointId}/6/0`, value } };
+      } catch {
+        // The ledger persists nonretryable failures; never repeat a possibly applied write.
+        throw new Error("matter_write_unconfirmed");
+      }
     } finally {
+      if (write) this.#writing = false;
       this.#activeCommands -= 1;
     }
   }
@@ -313,39 +417,74 @@ export class MatterSidecarService {
 
   async #loadConfigs(): Promise<void> {
     try {
-      const records = JSON.parse(await readFile(this.#configPath, "utf8")) as ConfiguredEndpoint[];
-      for (const record of records) this.#configs.set(keyFor(record.node_id, record.endpoint_id), record);
+      const saved = JSON.parse(await readFile(this.#configPath, "utf8")) as ConfiguredEndpoint[] | {
+        configs: ConfiguredEndpoint[]; enrollments: Record<string, Enrollment>; forgotten?: string[];
+      };
+      const records = Array.isArray(saved) ? saved : saved.configs;
+      const enrollments = new Map(Array.isArray(saved) ? [] : Object.entries(saved.enrollments));
+      const forgotten = Array.isArray(saved) || saved.forgotten === undefined ? [] : saved.forgotten;
+      if (!Array.isArray(forgotten) || forgotten.some(key => typeof key !== "string" || !/^.+:\d+$/.test(key))) {
+        throw new Error("Invalid Matter forgotten endpoints");
+      }
+      for (const entry of enrollments.values()) {
+        if (entry.state !== "departed" && !(entry.state === "active" && typeof entry.id === "string" && entry.id)) {
+          throw new Error("Invalid Matter enrollment state");
+        }
+      }
+      this.#state = {
+        configs: new Map(records.map(record => [keyFor(record.node_id, record.endpoint_id), record])),
+        enrollments,
+        forgotten: new Set(forgotten),
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
 
-  async #saveConfigs(): Promise<void> {
-    await mkdir(this.settings.storageDir, { recursive: true, mode: 0o700 });
-    const temporary = `${this.#configPath}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(this.listConfigs(), null, 2)}\n`, { mode: 0o600 });
-    await rename(temporary, this.#configPath);
+  // Serialize only local commits. Never roll back another node's work after a backend await.
+  #update(change: (draft: State) => void): Promise<void> {
+    const write = this.#writes.then(async () => {
+      const draft = {
+        configs: new Map(this.#state.configs),
+        enrollments: new Map(this.#state.enrollments),
+        forgotten: new Set(this.#state.forgotten),
+      };
+      change(draft);
+      const configs = [...draft.configs.values()];
+      const saved = draft.enrollments.size || draft.forgotten.size
+        ? { configs, enrollments: Object.fromEntries(draft.enrollments), forgotten: [...draft.forgotten] }
+        : configs;
+      await mkdir(this.settings.storageDir, { recursive: true, mode: 0o700 });
+      const temporary = `${this.#configPath}.tmp`;
+      await writeFile(temporary, `${JSON.stringify(saved, null, 2)}\n`, { mode: 0o600, flush: true });
+      await rename(temporary, this.#configPath);
+      this.#state = draft;
+      if (process.platform === "linux") {
+        const directory = await open(this.settings.storageDir, "r");
+        try { await directory.sync(); } finally { await directory.close(); }
+      }
+    });
+    this.#writes = write.catch(() => {});
+    return write;
   }
 
   async #commitCommissionedNode(node: Awaited<ReturnType<MatterBackend["commissionWithCode"]>>): Promise<MatterEndpoint[]> {
     const endpoints = normalizeNode(node);
-    const previous = new Map(this.#configs);
-    for (const endpoint of endpoints) {
-      this.#configs.set(keyFor(endpoint.nodeId, endpoint.endpointId), {
-        node_id: endpoint.nodeId, endpoint_id: endpoint.endpointId, enabled: true, preferred_source: "matter",
+    try {
+      await this.#update(({ configs, enrollments, forgotten }) => {
+        if (enrollments.has(node.nodeId)) enrollments.set(node.nodeId, { state: "active", id: randomUUID() });
+        for (const key of forgotten) if (key.slice(0, key.lastIndexOf(":")) === node.nodeId) forgotten.delete(key);
+        for (const endpoint of endpoints) {
+          configs.set(keyFor(endpoint.nodeId, endpoint.endpointId), {
+            node_id: endpoint.nodeId, endpoint_id: endpoint.endpointId, enabled: true, preferred_source: "matter",
+          });
+        }
       });
-    }
-    try { await this.#saveConfigs(); } catch (error) {
-      this.#replaceConfigs(previous);
-      try { await this.backend.removeNode(node.nodeId); } catch { this.#lastError = "Commission rollback requires operator repair"; }
+    } catch (error) {
+      this.#lastError = "Commission persistence requires operator repair";
       throw error;
     }
     return endpoints;
-  }
-
-  #replaceConfigs(items: Map<string, ConfiguredEndpoint>): void {
-    this.#configs.clear();
-    for (const [key, item] of items) this.#configs.set(key, item);
   }
 
   async #threadDatasetCleanupPending(): Promise<boolean> {

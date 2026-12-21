@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -159,11 +160,13 @@ class SteamWebAPIClient:
         timeout_seconds: float = 15.0,
         max_concurrent_requests: int = 4,
         http_client: httpx.AsyncClient | None = None,
+        before_request: Callable[[], str] | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self._http_client = http_client
         self._owns_client = http_client is None
         self._request_limit = asyncio.Semaphore(max_concurrent_requests)
+        self._before_request = before_request
 
     async def aclose(self) -> None:
         if self._http_client is not None and self._owns_client:
@@ -184,6 +187,8 @@ class SteamWebAPIClient:
         client = await self._client()
         try:
             async with self._request_limit:
+                if self._before_request is not None:
+                    self._before_request()
                 response = await client.get(
                     f"{STEAM_API_BASE_URL}{path}",
                     params=params,

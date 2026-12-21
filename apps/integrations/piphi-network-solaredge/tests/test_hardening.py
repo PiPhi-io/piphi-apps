@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from solar_edge.main import app
 from solar_edge.persistence import ConfigStore
 from solar_edge.schemas import DeviceConfig
 from solar_edge.service import SolarEdgeRuntimeService
-from solar_edge.solaredge_client import SolarEdgeReading, SolarEdgeV2Client
+from solar_edge.solaredge_client import SolarEdgeContractError, SolarEdgeReading, SolarEdgeV2Client
 
 NOW = dt.datetime(2026, 11, 28, 12, tzinfo=dt.timezone.utc)
 
@@ -75,11 +76,11 @@ async def test_all_operational_routes_fail_closed_without_runtime_auth() -> None
 
 def test_persistence_is_atomic_owner_only_and_round_trips_rotated_tokens(tmp_path: Path) -> None:
     store = ConfigStore(tmp_path / "private" / "configs.json")
-    payload = [{"site_id": 7, "access_token": "access-canary", "refresh_token": "refresh-canary"}]
-    store.save(payload)
+    payload = [{"id": "cfg", "container_id": "site", "site_id": 7, "access_token": "access-canary", "refresh_token": "refresh-canary"}]
+    store.save(payload, container="site")
     assert store.path.stat().st_mode & 0o777 == 0o600
     assert store.path.parent.stat().st_mode & 0o777 == 0o700
-    assert store.load() == payload
+    assert store.load(container="site") == payload
     assert not store.path.with_suffix(".json.tmp").exists()
 
 
@@ -124,6 +125,54 @@ async def test_multi_site_sessions_have_bounded_tasks_and_unload_independently(m
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("invalid", [
+    {"last_update": "2026-11-28T11:39:59Z"},
+    {"last_update": None},
+    {"production_power_w": None, "consumption_power_w": None, "grid_power_w": None},
+    {"production_power_w": float("nan")},
+])
+async def test_invalid_sample_preserves_last_good_and_cannot_replace_session(monkeypatch, invalid):
+    deliveries = []
+    monkeypatch.setattr("solar_edge.service.schedule_telemetry_delivery", lambda **kw: deliveries.append(kw))
+
+    class Sequence(GoodClient):
+        bad = False
+
+        async def read(self, *, include_summary):
+            reading = await super().read(include_summary=include_summary)
+            if self.bad:
+                return replace(reading, **invalid)
+            return replace(reading, last_update="2026-11-28T11:45:00Z")
+
+    client, candidate = Sequence(), Sequence()
+    clients = iter([client, candidate])
+    registry = Registry()
+    service = SolarEdgeRuntimeService(
+        registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()),
+        telemetry=object(), client_factory=lambda: next(clients), clock=FrozenClock(NOW),
+    )
+    entry = {"config_id": "cfg", "device_id": "site"}
+    try:
+        await service.configure(config("cfg", 1), entry)
+        client.bad = candidate.bad = True
+        with pytest.raises(SolarEdgeContractError):
+            await service.refresh("cfg")
+        state = registry.state_snapshots["cfg"]["state"]
+        assert state["stale"] and not state["available"] and state["read_failed"]
+        assert state["production_power_w"] == 1000 and state["source_observed_at"] == "2026-11-28T11:45:00+00:00"
+        assert deliveries[0]["timestamp"] == state["source_observed_at"]
+        assert deliveries[-1]["metrics"] == {"connected": False, "read_failed": True}
+        assert service.freshness_summary()["stale_config_count"] == 1
+        with pytest.raises(SolarEdgeContractError):
+            await service.configure(config("cfg", 1, refresh="replacement"), entry)
+        assert candidate.closed and not client.closed
+        client.bad = False
+        assert not (await service.refresh("cfg"))["stale"]
+    finally:
+        await service.close()
+
+
+@pytest.mark.anyio
 async def test_optional_overview_failure_preserves_power_with_scoped_diagnostic() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/overview"):
@@ -131,7 +180,7 @@ async def test_optional_overview_failure_preserves_power_with_scoped_diagnostic(
         if request.url.path.endswith("/devices"):
             return httpx.Response(200, json={"devices": []})
         if request.url.path.endswith("/power"):
-            return httpx.Response(200, json={"power": {"unit": "W", "measurements": [{"type": "production", "value": 900}]}})
+            return httpx.Response(200, json={"power": {"timestamp": NOW.isoformat(), "unit": "W", "measurements": [{"type": "production", "value": 900}]}})
         return httpx.Response(200, json={"site": {"id": 1}})
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))

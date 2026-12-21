@@ -78,7 +78,7 @@ test("covers lifecycle, empty, and link quality states", () => {
 
 test("declares keyboard, responsive, theme, RTL, reduced-motion, and manual-scan behavior", () => {
   const source = readFileSync(new URL("../src/widget.js", import.meta.url), "utf8");
-  const styles = readFileSync(new URL("../src/widget.css", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../themes/network-map.css", import.meta.url), "utf8");
   for (const token of ["tabindex=\"0\"", "aria-live", "event.key === \"Enter\"", "localization?.direction", "refresh_network_map", "scanWarning"]) {
     assert.ok(source.includes(token), token);
   }

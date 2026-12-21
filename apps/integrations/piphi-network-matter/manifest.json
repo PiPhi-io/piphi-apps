@@ -1,5 +1,6 @@
 {
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-matter-integration",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["qualified-matter-controller", "authenticated-controller-bindings"], "notes": "Parent depends on the persistent Matter controller/fabric service; parent and controller may select different backends.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "The PiPhi Node parent is a separate HTTP client of its controller service; upstream Matter server host restrictions belong to the controller, not this parent. Evidence: https://raw.githubusercontent.com/matter-js/matterjs-server/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-matter; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Package the parent separately and preserve authenticated controller/fabric bindings.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Package the parent separately and preserve authenticated controller/fabric bindings.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Package the parent separately and preserve authenticated controller/fabric bindings.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["authenticated-controller-bindings", "qualified-matter-controller", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["authenticated-controller-bindings", "docker-linux-engine", "host-container-routing", "qualified-matter-controller", "windows-runtime-qualification"]}}}}},
@@ -15,7 +16,7 @@
     "ports": [{ "container": 4221 }],
     "network_mode": "host",
     "privileged": false,
-    "environment": { "PIPHI_MATTER_SIDECAR_URL": "http://127.0.0.1:8710", "PIPHI_MATTER_RECONCILE_INTERVAL_MS": "5000", "PIPHI_MATTER_ALLOW_CONTROL": "false" },
+    "environment": { "PIPHI_MATTER_SIDECAR_URL": "http://127.0.0.1:8710", "PIPHI_MATTER_RECONCILE_INTERVAL_MS": "5000", "PIPHI_MATTER_ALLOW_CONTROL": "false", "PIPHI_MATTER_CONFIG_PATH": "/app/data/config.json" },
     "read_only": true,
     "tmpfs": ["/tmp"],
     "restart_policy": { "name": "unless-stopped", "maximum_retry_count": 0 },
@@ -26,13 +27,14 @@
     "version_range": ">=0.2.0-alpha.8,<0.3.0", "required": true, "shared": true, "auto_install": true,
     "reason": "Owns the persistent Matter controller/fabric and provides the authenticated snapshot, event, commissioning, and command contract."
   }] },
-  "api": { "required": ["health", "entities", "command", "config"], "endpoints": {
+  "api": { "required": ["health", "entities", "command", "config", "ui_config"], "endpoints": {
+    "ui_config": "/ui-config", "deconfigure": "/deconfigure", "registry": "/registry",
     "health": "/health", "entities": "/entities", "state": "/state", "config": "/config", "command": "/command", "events": "/events", "diagnostics": "/diagnostics", "repairs": "/repairs", "preflight": "/preflight", "commissionables": "/commissioning/commissionables", "commission": "/commissioning/code", "commission_wifi": "/commissioning/wifi", "decommission_node": "/nodes/:nodeId/decommission", "backup_quiesce": "/backup/quiesce", "backup_resume": "/backup/resume"
   } },
   "config": {
     "source": "endpoint", "endpoint": "/config", "required": true,
     "editable_fields": ["node_id", "endpoint_id", "alias", "enabled"],
-    "runtime_fields": ["config_id", "container_id", "device_id"],
+    "runtime_fields": ["config_id", "integration_id", "container_id", "device_id"],
     "identity_fields": ["controller_identity_hash", "node_id", "endpoint_id"]
   },
   "identity": { "fields": ["controller_identity_hash", "node_id", "endpoint_id"] },
@@ -48,23 +50,20 @@
     "illuminance_raw": { "kind": "sensor", "unit": "matter_encoded_lux" },
     "refresh": { "kind": "action", "read_only": true },
     "turn_on": { "kind": "action" },
-    "turn_off": { "kind": "action" },
-    "toggle": { "kind": "action" }
+    "turn_off": { "kind": "action" }
   },
   "commands": {
     "refresh": { "description": "Refresh one negotiated endpoint.", "timeout_ms": 15000 },
     "turn_on": { "description": "Turn on an On/Off endpoint.", "timeout_ms": 30000 },
-    "turn_off": { "description": "Turn off an On/Off endpoint.", "timeout_ms": 30000 },
-    "toggle": { "description": "Toggle an On/Off endpoint.", "timeout_ms": 30000 }
+    "turn_off": { "description": "Turn off an On/Off endpoint.", "timeout_ms": 30000 }
   },
   "entities": [{
     "id": "matter-endpoint", "name": "Negotiated Matter endpoint", "device_id": "matter-endpoint",
-    "entity_type": "matter_device", "capabilities": ["connected", "switch_on", "brightness_percent", "temperature_c", "humidity_percent", "battery_percent", "contact_open", "occupancy_detected", "illuminance_raw", "refresh", "turn_on", "turn_off", "toggle"],
+    "entity_type": "matter_device", "capabilities": ["connected", "switch_on", "brightness_percent", "temperature_c", "humidity_percent", "battery_percent", "contact_open", "occupancy_detected", "illuminance_raw", "refresh", "turn_on", "turn_off"],
     "available_commands": [
       { "id": "refresh", "label": "Refresh", "kind": "action" },
       { "id": "turn_on", "label": "Turn on", "kind": "action" },
-      { "id": "turn_off", "label": "Turn off", "kind": "action" },
-      { "id": "toggle", "label": "Toggle", "kind": "action" }
+      { "id": "turn_off", "label": "Turn off", "kind": "action" }
     ],
     "dashboard": { "allowed_widgets": ["tile", "button"], "default_widget": "tile" }
   }],
@@ -72,7 +71,10 @@
     "metadata_version": 2, "display_name": "Matter", "summary": "Core projection for the managed Matter sidecar.",
     "category": "other", "regions": ["WW"], "languages": ["en"],
     "publisher": { "name": "PiPhi Network", "website_url": "https://piphi.io", "support_url": "https://github.com/PiPhi-io/piphi-apps/issues", "security_contact": "support@piphi.io" },
-    "access": [{ "id": "sidecar_runtime", "label": "Managed Matter sidecar", "reason": "Reads endpoint snapshots and invokes negotiated commands.", "required": true }],
+    "access": [
+      { "id": "sidecar_runtime", "label": "Managed Matter sidecar", "reason": "Reads endpoint snapshots and invokes negotiated commands.", "required": true },
+      { "id": "persistent_data", "label": "Persistent app data", "reason": "Restores endpoint aliases and enabled settings for each Matter controller after restart.", "required": true }
+    ],
     "compatibility": [{ "brand": "Connectivity Standards Alliance", "model": "Negotiated On/Off endpoints plus fixture-backed read-only sensor clusters" }],
     "documentation_url": "https://github.com/PiPhi-io/piphi-apps/tree/main/apps/integrations/piphi-network-matter",
     "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",

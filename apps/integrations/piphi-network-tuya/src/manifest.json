@@ -1,7 +1,35 @@
 {
-  "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-tuya",
+  "marketplace": {
+    "access": [
+      {
+        "id": "local_network",
+        "label": "Local network access",
+        "reason": "Discovers and polls Tuya devices on the local network.",
+        "required": true
+      },
+      {
+        "id": "credentials",
+        "label": "Tuya device credentials",
+        "reason": "Uses each device's local key to authenticate LAN requests.",
+        "required": true
+      },
+      {
+        "id": "external_cloud",
+        "label": "Optional Tuya cloud discovery",
+        "reason": "Uses supplied Tuya API credentials to discover devices and retrieve local keys.",
+        "required": false
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Stores automation replay receipts to prevent duplicate actions and optionally caches device fingerprints and redacted last-known readings.",
+        "required": true
+      }
+    ]
+  },
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["selected-local-protocol", "model-specific-evidence", "explicit-control-policy"], "notes": "Local TinyTuya transport has no certified models and gated writes; fixtures are not cloud parity or model certification.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "TinyTuya provides Python local Tuya device communication and discovery; this transport benefits from direct desktop LAN routing. Evidence: https://raw.githubusercontent.com/jasonacox/tinytuya/master/README.md; https://docs.docker.com/engine/network/drivers/host/. Inference/limits: docs/backend-research.json#piphi-network-tuya; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Preserve bounded SDK versions, protected local keys, supported models and gated control.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Preserve bounded SDK versions, protected local keys, supported models and gated control.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Preserve bounded SDK versions, protected local keys, supported models and gated control.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["explicit-control-policy", "model-specific-evidence", "selected-local-protocol", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "explicit-control-policy", "host-container-routing", "model-specific-evidence", "selected-local-protocol", "windows-runtime-qualification"]}}}}},
   "name": "PiPhi Network Tuya",
@@ -33,12 +61,13 @@
         "image": "ghcr.io/piphi-io/piphi-network-tuya:0.2.0",
         "ports": [
           {
-            "container": 4191,
-            "host": 4191
+            "container": 4191
           }
         ],
+        "volumes": [
+          {"host": "piphi-network-tuya-data", "container": "/var/lib/piphi", "mode": "rw"}
+        ],
         "environment": {
-          "PIPHI_RUNTIME_PORT": "4191",
           "PIPHI_LOG_LEVEL": "INFO",
           "PIPHI_TUYA_IO_TIMEOUT_SECONDS": "8",
           "PIPHI_TUYA_DISCOVERY_TIMEOUT_SECONDS": "20",
@@ -62,8 +91,8 @@
             "label": "Scan Local Network",
             "type": "boolean",
             "required": false,
-            "default": true,
-            "description": "Use TinyTuya LAN scanning to look for Tuya devices on the local network."
+            "default": false,
+            "description": "Enable TinyTuya LAN scanning. When disabled, discovery stays offline."
           },
           {
             "name": "scan_seconds",
@@ -129,6 +158,11 @@
       }
     }
   },
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "api": {
     "required": [
       "health",
@@ -137,7 +171,6 @@
       "config",
       "ui_config"
     ],
-    "base_url": "http://127.0.0.1:4191",
     "endpoints": {
       "health": "/health",
       "diagnostics": "/diagnostics",
@@ -334,15 +367,13 @@
       ],
       "dashboard": {
         "allowed_widgets": [
-          "switch",
           "tile",
-          "stat",
-          "button"
+          "stat"
         ],
-        "default_widget": "switch",
+        "default_widget": "tile",
         "recommended_widgets": [
-          "switch",
-          "tile"
+          "tile",
+          "stat"
         ]
       }
     },
@@ -374,15 +405,13 @@
       ],
       "dashboard": {
         "allowed_widgets": [
-          "light",
           "tile",
-          "button",
           "stat"
         ],
-        "default_widget": "light",
+        "default_widget": "tile",
         "recommended_widgets": [
-          "light",
-          "tile"
+          "tile",
+          "stat"
         ]
       }
     },
@@ -413,15 +442,13 @@
       ],
       "dashboard": {
         "allowed_widgets": [
-          "fan",
           "tile",
-          "button",
           "stat"
         ],
-        "default_widget": "fan",
+        "default_widget": "tile",
         "recommended_widgets": [
-          "fan",
-          "tile"
+          "tile",
+          "stat"
         ]
       }
     },
@@ -489,15 +516,13 @@
       ],
       "dashboard": {
         "allowed_widgets": [
-          "climate",
           "tile",
-          "button",
           "stat"
         ],
-        "default_widget": "climate",
+        "default_widget": "tile",
         "recommended_widgets": [
-          "climate",
-          "tile"
+          "tile",
+          "stat"
         ]
       }
     },
@@ -528,15 +553,13 @@
       ],
       "dashboard": {
         "allowed_widgets": [
-          "humidifier",
           "tile",
-          "button",
           "stat"
         ],
-        "default_widget": "humidifier",
+        "default_widget": "tile",
         "recommended_widgets": [
-          "humidifier",
-          "tile"
+          "tile",
+          "stat"
         ]
       }
     },

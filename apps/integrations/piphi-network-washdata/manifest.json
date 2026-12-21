@@ -1,6 +1,7 @@
 {
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-washdata",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["source-telemetry-authority", "upstream-freshness"], "notes": "Core-authorized source-telemetry consumer needs owner binding and upstream freshness, not direct appliance access.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "This is a PiPhi-owned Core-authorized telemetry consumer; there is no independent appliance driver upstream to install. FastAPI/HTTP deployment documentation supports either process or container packaging. Evidence: https://fastapi.tiangolo.com/deployment/docker/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-washdata; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Verify Core authorization, telemetry freshness and persistence rather than inventing appliance or vendor compatibility.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Verify Core authorization, telemetry freshness and persistence rather than inventing appliance or vendor compatibility.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Verify Core authorization, telemetry freshness and persistence rather than inventing appliance or vendor compatibility.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["signed-native-artifact", "source-telemetry-authority", "upstream-freshness", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "source-telemetry-authority", "upstream-freshness", "windows-runtime-qualification"]}}}}},
@@ -23,6 +24,11 @@
   "platforms": [
     "linux"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -30,8 +36,7 @@
         "image": "ghcr.io/piphi-io/piphi-network-washdata:0.2.0",
         "ports": [
           {
-            "container": 4211,
-            "host": 4211
+            "container": 4211
           }
         ],
         "environment": {
@@ -149,6 +154,12 @@
         "label": "Authorized Core source telemetry",
         "reason": "Reads only the canonical power source explicitly bound to this integration configuration by PiPhi Core.",
         "required": true
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Saves cycle progress, lifetime cycle counts, processed event IDs and automation replay receipts to avoid double-counting or repeating actions after restart.",
+        "required": true
       }
     ],
     "compatibility": [
@@ -182,7 +193,7 @@
       "Core source binding"
     ],
     "connectivity": "local",
-    "offline_support": "durable last-known cycle state marked stale",
+    "offline_support": "partial",
     "privacy_url": "https://github.com/PiPhi-io/piphi-network-washdata/blob/main/docs/privacy.md"
   },
   "onboarding": {

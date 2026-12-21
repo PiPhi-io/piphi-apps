@@ -32,7 +32,7 @@ def test_exact_release_metadata_contract() -> None:
                 "io.piphi.contract.manifest-sha256": "manifest",
                 "io.piphi.contract.behaviors-sha256": "behaviors",
             },
-            "Healthcheck": {"Test": ["CMD-SHELL", "http://127.0.0.1:4223/ready"]},
+            "Healthcheck": {"Test": ["CMD", "python", "-c", "http://127.0.0.1:{runtime_port()}/ready"]},
         }
     }
     module.validate_image_metadata(

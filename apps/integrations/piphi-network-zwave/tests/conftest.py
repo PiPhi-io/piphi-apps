@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from typing import Any
 
@@ -13,9 +14,16 @@ os.environ.setdefault(
     "PIPHI_ZWAVE_CONFIG_STORE_PATH",
     "/tmp/opencode/piphi-network-zwave-controller-configs.json",
 )
-os.environ.setdefault("PIPHI_ALLOW_UNAUTHENTICATED_TESTS", "true")
 
 from piphi_network_zwave import state
+
+
+def peer_hash(*parts):
+    return hashlib.sha256(b"\0".join(str(p).encode() for p in parts)).hexdigest()
+
+
+NODE_2_HASH = peer_hash("b" * 64, 2, 900, "undefined", "undefined")
+NODE_5_HASH = peer_hash("b" * 64, 5, "undefined", "undefined", "undefined")
 
 
 class FakeSidecarClient:
@@ -53,7 +61,7 @@ class FakeSidecarClient:
             "nodes": [
                 {
                     "node_id": 2,
-                    "identity_hash": "c" * 64,
+                    "identity_hash": NODE_2_HASH,
                     "name": "Kitchen plug",
                     "status": "alive",
                     "ready": True,
@@ -65,7 +73,7 @@ class FakeSidecarClient:
                                 "endpoint": 0,
                                 "property": "currentValue",
                             },
-                            "identity_hash": "1" * 64,
+                            "identity_hash": peer_hash(NODE_2_HASH, 37, 0, "currentValue", ""),
                             "label": "Current value",
                             "value": False,
                             "metadata": {
@@ -81,7 +89,7 @@ class FakeSidecarClient:
                                 "endpoint": 0,
                                 "property": "targetValue",
                             },
-                            "identity_hash": "2" * 64,
+                            "identity_hash": peer_hash(NODE_2_HASH, 37, 0, "targetValue", ""),
                             "label": "Target value",
                             "value": switch_value,
                             "metadata": {
@@ -98,7 +106,7 @@ class FakeSidecarClient:
                                 "property": "value",
                                 "property_key": 65537,
                             },
-                            "identity_hash": "3" * 64,
+                            "identity_hash": peer_hash(NODE_2_HASH, 50, 0, "value", 65537),
                             "label": "Power",
                             "value": 46.7,
                             "metadata": {
@@ -113,7 +121,7 @@ class FakeSidecarClient:
                 },
                 {
                     "node_id": 5,
-                    "identity_hash": "d" * 64,
+                    "identity_hash": NODE_5_HASH,
                     "name": "Hall sensor",
                     "status": "asleep",
                     "ready": True,
@@ -125,7 +133,7 @@ class FakeSidecarClient:
                                 "property": "Air temperature",
                                 "property_key": 1,
                             },
-                            "identity_hash": "4" * 64,
+                            "identity_hash": peer_hash(NODE_5_HASH, 49, 0, "Air temperature", 1),
                             "property_name": "Air temperature",
                             "label": "Air temperature",
                             "value": 22.1,
@@ -143,7 +151,7 @@ class FakeSidecarClient:
                                 "endpoint": 0,
                                 "property": "level",
                             },
-                            "identity_hash": "5" * 64,
+                            "identity_hash": peer_hash(NODE_5_HASH, 128, 0, "level", ""),
                             "label": "Battery level",
                             "value": 87,
                             "metadata": {
@@ -191,7 +199,17 @@ class FakeSidecarClient:
 
 
 @pytest.fixture(autouse=True)
-def fake_sidecar(monkeypatch: pytest.MonkeyPatch):
+def fake_sidecar(monkeypatch: pytest.MonkeyPatch, tmp_path, tmp_path_factory):
+    monkeypatch.setattr(state.automations, "idempotency_store",
+                        state.SQLiteAutomationIdempotencyStore(tmp_path_factory.mktemp("ledger") / "actions.sqlite3"))
+    monkeypatch.setattr(state, "CONFIG_STORE_PATH", tmp_path / "controllers.json")
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "owner-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "owner-token")
     FakeSidecarClient.reset()
     monkeypatch.setattr(state, "client_factory", FakeSidecarClient)
     yield FakeSidecarClient
+
+
+@pytest.fixture
+def core_headers():
+    return {"X-Container-Id": "owner-container", "X-PiPhi-Integration-Token": "owner-token"}

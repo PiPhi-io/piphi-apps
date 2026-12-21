@@ -61,7 +61,7 @@
         {
           "schema_version": "1",
           "id": "solaredge-energy-flow-v1",
-          "source_card_types": ["sensor-card", "stat"],
+          "source_card_types": ["stat"],
           "source_capability_ids": ["production_power_w", "consumption_power_w", "grid_power_w"],
           "strategy": "same-device"
         }
@@ -82,7 +82,7 @@
           {"type": "metric", "slot_id": "production", "label": "Producing", "format": "number", "domain": "power", "emphasis": "hero", "show_freshness": true, "action": {"type": "details", "label": "View solar production history"}},
           {"type": "metric", "slot_id": "consumption", "label": "Using", "format": "number", "domain": "power", "show_freshness": false, "action": {"type": "details", "label": "View home consumption history"}},
           {"type": "metric", "slot_id": "grid", "label": "Grid", "format": "number", "domain": "power", "show_freshness": false, "action": {"type": "details", "label": "View grid power history"}},
-          {"type": "progress", "slot_id": "battery-level", "label": "Battery", "minimum": 0, "maximum": 100, "domain": "battery", "show_value": true, "action": {"type": "details", "label": "View battery charge history"}}
+          {"type": "progress", "slot_id": "battery-level", "label": "Battery", "minimum": 0.0, "maximum": 100.0, "domain": "battery", "show_value": true, "action": {"type": "details", "label": "View battery charge history"}}
         ]
       },
       "certification": {
@@ -119,7 +119,7 @@
         {"id": "today", "label": "Energy produced today", "kind": "binding", "binding_slot_id": "today", "allowed_actions": ["more-info", "history", "popout"], "default_action": "history"}
       ],
       "core_card_replacements": [
-        {"schema_version": "1", "id": "solaredge-production-summary-v1", "source_card_types": ["sensor-card", "stat"], "source_capability_ids": ["today_energy_kwh"], "strategy": "same-device"}
+        {"schema_version": "1", "id": "solaredge-production-summary-v1", "source_card_types": ["stat"], "source_capability_ids": ["today_energy_kwh"], "strategy": "same-device"}
       ],
       "binding_slots": [
         {"id": "today", "label": "Today", "required": true, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["today_energy_kwh"], "compatible_integration_ids": ["piphi-network-solaredge"], "data_delivery": {"mode": "snapshot", "stale_after_seconds": 7200}}

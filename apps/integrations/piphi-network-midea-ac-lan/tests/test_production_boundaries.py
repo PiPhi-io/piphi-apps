@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import SecretStr
 
-from piphi_network_midea_ac_lan import lifecycle, state
+from piphi_network_midea_ac_lan import lifecycle, midea_client, state
 from piphi_network_midea_ac_lan.main import app
 from piphi_network_midea_ac_lan.midea_client import (
     MideaLanClient,
@@ -308,26 +309,23 @@ async def test_commands_require_an_exact_configured_target() -> None:
 
 @pytest.mark.anyio
 async def test_startup_rehydrates_core_configuration(monkeypatch) -> None:
-    seen: dict = {}
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "runtime-test")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    monkeypatch.setattr(state, "_publish_telemetry", lambda *_: None)
 
-    async def apply_snapshot(**kwargs):
-        seen["active_config_ids"] = kwargs["active_config_ids"]
-        await kwargs["apply_config"](DeviceConfig(id="restored-test", host="192.168.1.27"))
+    def core(request):
+        assert request.headers["X-Container-Id"] == request.url.params["container_id"] == "runtime-test"
+        assert request.headers["X-PiPhi-Integration-Token"] == "test-token"
+        return httpx.Response(200, json=[
+            {"config_data": {"id": "invalid", "host": ""}},
+            {"config_data": {"id": "restored-test", "host": "192.168.1.27"}},
+        ])
 
-    async def rehydrate(**kwargs):
-        seen["model"] = kwargs["config_model"]
-        await kwargs["apply_snapshot"](SimpleNamespace(configs=[]))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(core)) as client:
+        await lifecycle.startup_sync(SimpleNamespace(auth=SimpleNamespace()), client)
 
-    monkeypatch.setattr(
-        lifecycle,
-        "config_sync",
-        SimpleNamespace(apply_snapshot=apply_snapshot),
-    )
-    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", rehydrate)
-    await lifecycle.startup_sync("runtime-context", "core-client")
-
-    assert seen["model"] is DeviceConfig
-    assert state.registry.get("restored-test") is not None
+    assert state.registry.get("invalid") is None
+    assert state.registry.get("restored-test")["config"]["container_id"] == "runtime-test"
 
 
 @pytest.mark.anyio
@@ -351,33 +349,63 @@ async def test_diagnostics_never_expose_network_or_credentials() -> None:
 
 
 @pytest.mark.anyio
-async def test_simulation_is_deterministic_and_does_not_resolve_network(monkeypatch) -> None:
-    async def forbidden_resolution(_host: str) -> str:
-        raise AssertionError("simulation must not resolve a network destination")
-
-    monkeypatch.setattr(
-        "piphi_network_midea_ac_lan.midea_client.resolve_local_host",
-        forbidden_resolution,
-    )
-    first = await MideaLanClient.connect(host="simulation://bedroom", device_id=123)
-    second = await MideaLanClient.connect(host="simulation://bedroom", device_id=123)
-    assert first.hardware_id == second.hardware_id
-    assert await first.refresh() == await second.refresh()
+@pytest.mark.parametrize(
+    ("host", "flag"),
+    [
+        ("simulation://bedroom", None),
+        ("  SiMuLaTiOn://bedroom  ", None),
+        ("192.168.1.40", "true"),
+        ("192.168.1.40", "false"),
+        ("192.168.1.40", ""),
+    ],
+)
+async def test_legacy_simulation_rejected_before_network(monkeypatch, host, flag) -> None:
+    if flag is not None:
+        monkeypatch.setenv("MIDEA_SIMULATION_MODE", flag)
+    resolve = AsyncMock(side_effect=AssertionError("unexpected resolution"))
+    vendor = Mock(side_effect=AssertionError("unexpected vendor access"))
+    monkeypatch.setattr(midea_client, "resolve_local_host", resolve)
+    monkeypatch.setattr(midea_client, "import_module", vendor)
+    monkeypatch.setattr(state.runtime_data, "connector", MideaLanClient.connect)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        discovery = await client.post("/discover", json={"inputs": {"host": host}})
+        config = await client.post(
+            "/config", json={"id": "legacy", "host": host, "midea_device_id": 44}
+        )
+    resolve.assert_not_called()
+    vendor.assert_not_called()
+    for response in (discovery, config):
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "simulation_unsupported"
+    assert not state.registry.entries
+    assert not state.registry.state_snapshots
+    assert not state.runtime_data.clients
 
 
 @pytest.mark.anyio
-async def test_discovery_is_empty_without_input_and_returns_verified_simulation() -> None:
+async def test_discovery_refreshes_and_closes_vendor_peer(monkeypatch) -> None:
+    peer = SimpleNamespace(
+        id=44, online=True, get_capabilities=AsyncMock(), refresh=AsyncMock(), close=AsyncMock()
+    )
+    factory = Mock(return_value=peer)
+    modules = {"msmart.device": SimpleNamespace(AirConditioner=factory)}
+    monkeypatch.setattr(midea_client, "import_module", modules.__getitem__)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         empty = await client.post("/discover", json={"inputs": {}})
         found = await client.post(
             "/discover",
-            json={"inputs": {"host": "simulation://discovery", "midea_device_id": 44}},
+            json={"inputs": {"host": "127.0.0.1", "midea_device_id": 44}},
         )
     assert empty.status_code == 200
     assert empty.json()["devices"] == []
     assert found.status_code == 200
     assert found.json()["devices"][0]["id"].startswith("midea-")
+    factory.assert_called_once_with(ip="127.0.0.1", port=6444, device_id=44)
+    peer.get_capabilities.assert_awaited_once()
+    peer.refresh.assert_awaited_once()
+    peer.close.assert_awaited_once()
 
 
 @pytest.mark.anyio
@@ -398,9 +426,15 @@ async def test_config_removal_and_runtime_state_routes() -> None:
 
 
 @pytest.mark.anyio
-async def test_core_snapshot_replaces_active_configuration() -> None:
+async def test_core_snapshot_replaces_active_configuration(monkeypatch) -> None:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "runtime-test")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    monkeypatch.setattr(state, "_publish_telemetry", lambda *_: None)
+    monkeypatch.setattr(state.runtime.auth, "container_id", "")
+    monkeypatch.setattr(state.runtime.auth, "internal_token", "")
+    headers = {"X-Container-Id": "runtime-test", "X-PiPhi-Integration-Token": "test-token"}
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=headers) as client:
         await client.post("/config", json={"id": "old-config", "host": "192.168.1.33"})
         response = await client.post(
             "/config/sync",
@@ -414,3 +448,4 @@ async def test_core_snapshot_replaces_active_configuration() -> None:
     assert response.status_code == 200
     assert response.json()["applied"] == ["new-config"]
     assert response.json()["removed"] == ["old-config"]
+    assert state.registry.get("new-config")["config"]["container_id"] == "runtime-test"

@@ -6,6 +6,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from xml.etree.ElementTree import ParseError
 
 import httpx
 from fastapi import HTTPException
@@ -13,7 +14,6 @@ from piphi_runtime_kit_python import schedule_event_delivery, schedule_telemetry
 
 from .plex_client import PlexClient, PlexServer, normalize_collection, normalize_item
 from .schemas import DeviceConfig
-from .simulator import SimulatedPlexClient
 
 
 @dataclass(slots=True)
@@ -34,7 +34,6 @@ class PlexRuntimeService:
         self.telemetry = telemetry
         self.events = events
         self.client = client or PlexClient()
-        self.simulator_client = SimulatedPlexClient()
         self.connections: dict[str, PlexConnection] = {}
         self._lock = asyncio.Lock()
 
@@ -58,39 +57,39 @@ class PlexRuntimeService:
         async with connection.refresh_lock:
             try:
                 await self._discover(connection)
-            except (httpx.HTTPError, ValueError, HTTPException):
-                connection.consecutive_failures += 1
-                connection.failure_reason = "provider_unavailable"
-                previous = self.registry.state_snapshots.get(config_id, {}).get("state", {})
-                state = {
-                    **previous,
-                    "connected": False,
-                    "available": False,
-                    "stale": bool(previous.get("last_success_at")),
-                    "failure_reason": connection.failure_reason,
-                    "consecutive_failures": connection.consecutive_failures,
-                }
-                self.registry.update_state(
-                    config_id, state, device_id=str(connection.entry["device_id"])
-                )
-                if connection.consecutive_failures == 1 and previous.get("last_success_at"):
-                    self._emit(
-                        connection,
-                        "plex.server.unavailable",
-                        {"reason": connection.failure_reason},
-                        severity="warning",
-                    )
-                return state
+            except (httpx.HTTPError, ValueError, HTTPException, ParseError):
+                return self._unavailable(connection, "provider_unavailable")
             return await self._publish(connection)
 
+    def _unavailable(self, connection: PlexConnection, reason: str) -> dict[str, Any]:
+        config_id = str(connection.entry["config_id"])
+        connection.consecutive_failures += 1
+        connection.failure_reason = reason
+        previous = self.registry.state_snapshots.get(config_id, {}).get("state", {})
+        state = {
+            **previous,
+            "connected": False,
+            "available": False,
+            "stale": True,
+            "failure_reason": reason,
+            "consecutive_failures": connection.consecutive_failures,
+        }
+        self.registry.update_state(config_id, state, device_id=str(connection.entry["device_id"]))
+        if connection.consecutive_failures == 1 and previous.get("last_success_at"):
+            self._emit(connection, "plex.server.unavailable", {"reason": reason}, severity="warning")
+        return state
+
     async def _discover(self, connection: PlexConnection) -> None:
-        client = self.simulator_client if connection.config.simulation_mode else self.client
-        discovered = await client.discover(
-            connection.config.token.get_secret_value(),
-            base_url=connection.config.base_url,
-            host=connection.config.host,
-            include_remote=connection.config.include_remote_servers,
-        )
+        DeviceConfig.model_validate(connection.config)
+        try:
+            discovered = await self.client.discover(
+                connection.config.token.get_secret_value(),
+                base_url=connection.config.base_url,
+                host=connection.config.host,
+                include_remote=connection.config.include_remote_servers,
+            )
+        except (ValueError, ParseError):
+            raise HTTPException(status_code=502, detail="Invalid Plex discovery response") from None
         if not discovered:
             raise HTTPException(status_code=502, detail="No Plex servers were discovered")
         connection.servers = {server.machine_id: server for server in discovered}
@@ -98,39 +97,30 @@ class PlexRuntimeService:
     async def _publish(self, connection: PlexConnection) -> dict[str, Any]:
         config_id = str(connection.entry["config_id"])
         previous = self.registry.state_snapshots.get(config_id, {}).get("state")
-        sessions: list[dict[str, Any]] = []
+        active_sessions = transcode_sessions = 0
         for server in connection.servers.values():
             try:
-                client = self._client_for_server(server)
-                payload = await client.request(server, "/status/sessions")
-                for session in client.metadata(payload):
-                    user = self._first_mapping(session.get("User"))
-                    player = self._first_mapping(session.get("Player"))
-                    sessions.append(
-                        {
-                            "server_id": server.machine_id,
-                            "session_id": str(
-                                session.get("sessionKey") or session.get("ratingKey") or ""
-                            ),
-                            "title": str(
-                                session.get("title") or session.get("grandparentTitle") or "Unknown"
-                            ),
-                            "kind": str(session.get("type") or "unknown"),
-                            "user": str(user.get("title") or session.get("user") or ""),
-                            "player": str(player.get("title") or ""),
-                            "state": str(player.get("state") or ""),
-                            "transcode": bool(session.get("TranscodeSession")),
-                        }
-                    )
-            except (httpx.HTTPError, ValueError, HTTPException):
-                continue
+                payload = await self.client.request(server, "/status/sessions")
+                container = payload.get("MediaContainer", payload)
+                if not isinstance(container, dict):
+                    raise ValueError("Invalid Plex session response")
+                sessions = self.client.metadata(payload)
+                if "size" in container:
+                    if str(container["size"]) != str(len(sessions)):
+                        raise ValueError("Inconsistent Plex session count")
+                elif not sessions and container.get("Metadata") != []:
+                    raise ValueError("Missing Plex session data")
+                active_sessions += len(sessions)
+                transcode_sessions += sum(bool(s.get("TranscodeSession")) for s in sessions)
+            except (httpx.HTTPError, ValueError, HTTPException, ParseError):
+                return self._unavailable(connection, "sessions_unavailable")
         state = {
             "connected": bool(connection.servers),
             "available": True,
             "stale": False,
             "server_count": len(connection.servers),
-            "active_sessions": len(sessions),
-            "transcode_sessions": sum(1 for session in sessions if session["transcode"]),
+            "active_sessions": active_sessions,
+            "transcode_sessions": transcode_sessions,
             "servers": [
                 self._public_server(config_id, server) for server in connection.servers.values()
             ],
@@ -144,7 +134,7 @@ class PlexRuntimeService:
         if previous is not None:
             if previous.get("available") is False:
                 self._emit(connection, "plex.server.recovered")
-            if previous.get("active_sessions") != state["active_sessions"]:
+            if "active_sessions" in previous and previous["active_sessions"] != active_sessions:
                 self._emit(
                     connection,
                     "plex.sessions.changed",
@@ -206,8 +196,16 @@ class PlexRuntimeService:
 
     async def close(self) -> None:
         async with self._lock:
-            for config_id in list(self.connections):
-                await self._remove_locked(config_id)
+            tasks = [
+                connection.task
+                for connection in self.connections.values()
+                if connection.task is not None and connection.task is not asyncio.current_task()
+            ]
+            self.connections.clear()
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _remove_locked(self, config_id: str) -> None:
         connection = self.connections.pop(config_id, None)
@@ -244,7 +242,7 @@ class PlexRuntimeService:
 
     async def collections(self, instance_id: str) -> list[dict[str, Any]]:
         config_id, server = self.resolve_server(instance_id)
-        client = self._client_for_server(server)
+        client = self.client
         payload = await client.request(server, "/library/sections")
         return [
             normalize_collection(item, config_id=config_id, server=server)
@@ -276,7 +274,7 @@ class PlexRuntimeService:
             )
         else:
             path, params = "/library/recentlyAdded", {"X-Plex-Container-Size": limit}
-        client = self._client_for_server(server)
+        client = self.client
         payload = await client.request(server, path, params=params)
         raw_items = client.metadata(payload)
         if not raw_items:
@@ -291,7 +289,7 @@ class PlexRuntimeService:
 
     async def resolve(self, instance_id: str, item_id: str) -> dict[str, Any]:
         config_id, server = self.resolve_server(instance_id)
-        client = self._client_for_server(server)
+        client = self.client
         payload = await client.request(server, f"/library/metadata/{item_id}")
         items = client.metadata(payload)
         if not items:
@@ -350,7 +348,7 @@ class PlexRuntimeService:
             raise HTTPException(status_code=400, detail=f"Unsupported Plex action: {action}")
         if action != "scan_library" and not item_id:
             raise HTTPException(status_code=422, detail="item_id is required")
-        await self._client_for_server(server).request(server, path, params=params)
+        await self.client.request(server, path, params=params)
         return {
             "ok": True,
             "action": action,
@@ -363,10 +361,7 @@ class PlexRuntimeService:
         _config_id, server = self.resolve_server(instance_id)
         if not path.startswith("/") or ".." in path or "\\" in path:
             raise HTTPException(status_code=400, detail="Invalid Plex asset path")
-        return await self._client_for_server(server).bytes(server, path)
-
-    def _client_for_server(self, server: PlexServer):
-        return self.simulator_client if server.base_url.startswith("simulator://") else self.client
+        return await self.client.bytes(server, path)
 
     @staticmethod
     def _public_server(config_id: str, server: PlexServer) -> dict[str, Any]:
@@ -388,11 +383,3 @@ class PlexRuntimeService:
                 "playback",
             ],
         }
-
-    @staticmethod
-    def _first_mapping(value: Any) -> dict[str, Any]:
-        if isinstance(value, dict):
-            return value
-        if isinstance(value, list) and value and isinstance(value[0], dict):
-            return value[0]
-        return {}

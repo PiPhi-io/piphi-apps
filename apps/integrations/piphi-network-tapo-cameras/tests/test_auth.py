@@ -30,7 +30,7 @@ async def test_runtime_token_is_constant_time_boundary(monkeypatch) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         assert (await client.get("/entities")).status_code == 401
-        assert (await client.get("/entities", headers={"X-PiPhi-Integration-Token": "wrong"})).status_code == 401
-        response = await client.get("/entities", headers={"X-PiPhi-Integration-Token": "expected-token"})
+        assert (await client.get("/entities", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "wrong"})).status_code == 401
+        response = await client.get("/entities", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "expected-token"})
         assert response.status_code == 200
         assert response.json()["entities"] == []

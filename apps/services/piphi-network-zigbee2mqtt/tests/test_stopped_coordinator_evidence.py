@@ -141,11 +141,15 @@ def test_core_managed_restore_rejects_missing_evidence() -> None:
 async def test_managed_restore_uses_verified_evidence_instead_of_local_probe(
     tmp_path,
     monkeypatch,
+    provider_headers,
 ) -> None:
     monkeypatch.setenv("PIPHI_COORDINATOR_EVIDENCE_KEY", _SECRET)
-    monkeypatch.setenv("PIPHI_COORDINATOR_EVIDENCE_LEDGER_PATH", str(tmp_path / "evidence.db"))
-    monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_ALLOWED_DATA_ROOTS", str(tmp_path))
+    # The sidecar replay ledger must outlive restores of the bridge data directory.
+    monkeypatch.setenv("PIPHI_COORDINATOR_EVIDENCE_LEDGER_PATH", str(tmp_path / "evidence.sqlite3"))
     monkeypatch.setattr(bridge, "claim_store", CoordinatorClaimStore(tmp_path / "claims"))
+    tmp_path = tmp_path / "bridge"
+    tmp_path.mkdir()
+    monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_ALLOWED_DATA_ROOTS", str(tmp_path))
     monkeypatch.setattr(
         bridge,
         "probe_coordinator",
@@ -159,6 +163,7 @@ async def test_managed_restore_uses_verified_evidence_instead_of_local_probe(
     evidence = _evidence(now=datetime.now(UTC), nonce="stop.route-test")
 
     async with httpx.AsyncClient(
+        headers=provider_headers,
         transport=httpx.ASGITransport(app=app),
         base_url="http://test",
     ) as client:
@@ -180,3 +185,7 @@ async def test_managed_restore_uses_verified_evidence_instead_of_local_probe(
     assert response.status_code == 200, response.text
     assert response.json()["restored"] is True
     assert (tmp_path / "configuration.yaml").read_text() == "before: true\n"
+    with pytest.raises(ValueError, match="already been used"):
+        verify_stopped_coordinator_evidence(
+            evidence, operation="network_restore", coordinator_identity=_IDENTITY
+        )

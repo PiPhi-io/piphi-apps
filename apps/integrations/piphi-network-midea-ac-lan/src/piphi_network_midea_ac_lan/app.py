@@ -7,9 +7,11 @@ from collections.abc import Awaitable, Callable
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
+from .auth import check_config_json, identity, managed, pin_auth
 from .lifecycle import lifespan
 from .routes import routers
 from .settings import INTEGRATION_NAME
+from .state import runtime
 
 
 def create_app() -> FastAPI:
@@ -21,21 +23,32 @@ def create_app() -> FastAPI:
     ) -> Response:
         if request.url.path.rstrip("/") == "/health":
             return await call_next(request)
-        expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
+        scope, expected = identity()
         allow_unauthenticated = (
-            os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").strip().lower() == "true"
+            not managed() and not scope
+            and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").strip().lower() == "true"
         )
-        if not expected and not allow_unauthenticated:
+        if (not expected and not allow_unauthenticated) or (managed() and not scope):
             return JSONResponse(
                 status_code=503,
                 content={"detail": "runtime authentication is not configured"},
             )
-        supplied = request.headers.get("X-PiPhi-Integration-Token", "")
-        if expected and not hmac.compare_digest(supplied, expected):
+        supplied = request.headers.getlist("X-PiPhi-Integration-Token")
+        if (
+            request.headers.getlist("X-Container-Id") != ([scope] if scope else [])
+            or len(supplied) != int(bool(expected))
+            or (expected and not hmac.compare_digest(supplied[0].encode(), expected.encode()))
+        ):
             return JSONResponse(
                 status_code=401,
-                content={"detail": "invalid runtime token"},
+                content={"detail": "invalid runtime authentication"},
             )
+        if request.method == "POST" and request.url.path in {"/config", "/config/sync", "/deconfigure"}:
+            try:
+                check_config_json(await request.body(), scope, expected)
+            except (ValueError, RecursionError):
+                return JSONResponse(status_code=400, content={"detail": "invalid configuration scope"})
+        pin_auth(runtime)
         return await call_next(request)
 
     for router in routers:

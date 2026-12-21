@@ -14,12 +14,12 @@ from piphi_runtime_kit_python import (
 from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 from pydantic import ValidationError
 
+from .. import sensors
 from ..sensors import preflight_target
 from ..state import (
     I2CSensorRuntimeConfig,
     append_runtime_event,
     config_to_sensor_config,
-    primary_config,
     read_state,
     registry,
     run_hardware_operation,
@@ -42,21 +42,19 @@ automation_registry = AutomationRegistry(
 async def _refresh_sensor(
     action_request: AutomationActionRequest,
 ) -> AutomationActionResult:
-    config_id = (
-        action_request.entity_id
-        or action_request.device_id
-        or (registry.ids()[0] if registry.ids() else primary_config().id)
-    )
-    entry = registry.get(config_id) or registry.primary_entry()
+    config_id = action_request.config_id or action_request.entity_id or action_request.device_id
+    entry = registry.get(config_id) if config_id else None
+    if not entry:
+        return AutomationActionResult.failure("Unknown I2C target", metadata={"status_code": 404})
     raw_config = entry.get("config") if entry else None
-    if isinstance(raw_config, dict) and raw_config.get("adapter", "mock") != "mock":
+    if isinstance(raw_config, dict) and raw_config.get("adapter") != "mock":
         return AutomationActionResult.failure(
             "I2C operation failed (physical_backend_not_deployable)",
             retryable=False,
             metadata={"status_code": 400},
         )
     try:
-        config = I2CSensorRuntimeConfig.model_validate(entry["config"]) if entry else primary_config()
+        config = I2CSensorRuntimeConfig.model_validate(entry["config"])
     except ValidationError:
         return AutomationActionResult.failure(
             "I2C operation failed (invalid_or_unsupported_config)",
@@ -116,6 +114,8 @@ async def command(
 ) -> dict[str, object]:
     if payload.command != "refresh":
         raise HTTPException(status_code=400, detail=f"Unsupported command: {payload.command}")
+    # Reject before a legacy successful receipt can be replayed.
+    sensors.require_backend()
     result = await dispatch_automation_action_from_fastapi(
         automation_registry,
         request,

@@ -59,6 +59,14 @@ isolation for both.
 
 See [Sense library research](docs/sense-library-research.md) and the [Core single-instance contract](docs/core-single-instance-contract.md) for implementation constraints and the Core-side enforcement design.
 
+Missing or invalid home power marks the last successful reading stale and stops
+telemetry for that poll. Missing daily usage preserves the previous totals and
+period with stale `daily_trends` freshness. Realtime-only polls do not resend
+daily metrics. A failed trend request does not discard current power. Extended
+power telemetry includes only newly observed values, including measured zero.
+Cached values remain available in state; `private_activity` stays stale after
+a partial refresh until all extended endpoints return valid data.
+
 ## Simulator
 
 The companion `piphi-integration-simulators` repository provides a `sense`
@@ -91,7 +99,8 @@ registry-proposal evidence.
 
 Both the release candidate and exact published digest are qualified with the
 network-disabled deterministic account fixture in
-`scripts/qualify_release_image.py`. It verifies fail-closed routes, stable
+`scripts/qualify_release_image.py`. The script mounts `tests/qualification_account.py`
+read-only as a test launcher outside the installed package. It verifies fail-closed routes, stable
 identity, privacy, period/freshness semantics, non-root execution, and a
 read-only root filesystem. This is simulator evidence only and **does not claim
 live-account qualification**. Registry synchronization remains a separate,

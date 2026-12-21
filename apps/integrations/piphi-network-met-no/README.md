@@ -41,7 +41,13 @@ npx --yes @piphi-network/cli@0.6.1 inspect -C .
 npx --yes @piphi-network/cli@0.6.1 publish-check -C .
 ```
 
-Non-health endpoints fail closed unless Core provides `PIPHI_INTEGRATION_INTERNAL_TOKEN`. For local non-production tests only, set `PIPHI_ALLOW_UNAUTHENTICATED=true`.
+Provision `PIPHI_INTEGRATION_INTERNAL_TOKEN` and `PIPHI_CONTAINER_ID` before
+startup. All routes except `/health` require matching `X-PiPhi-Integration-Token`
+and `X-Container-Id` headers. The unauthenticated test flag has no effect.
+Missing provisioning disables restore and polling. When Core sets
+`PIPHI_INTEGRATION_ID`, requests and saved locations are scoped to that installed
+UUID and the current container ID. The manifest ID is a fallback only when the
+variable is absent. Reapply older unscoped locations via Core.
 
 ## Container
 
@@ -51,6 +57,10 @@ The manifest requires a read-only, all-capabilities-dropped container and persis
 docker build -t piphi-network-met-no:0.1.2 .
 pdm run python scripts/qualify_release_image.py --image piphi-network-met-no:0.1.2 --version 0.1.2 --revision "$(git rev-parse HEAD)"
 ```
+
+Fresh installs use the volume key `piphi-network-met-no-data`. Core scopes the Docker volume name to the installation and integration and mounts it read-write at `/var/lib/piphi/met-no` for both `runtime.json` and `automation-actions.sqlite3`. Keep Docker copy-up enabled for private ownership (UID/GID `10001`, mode `0700`).
+
+For replacement use the inspected volume name (including an older anonymous volume) or bind source at that destination. Do not remove the predecessor volume or start with an empty ledger. Stop for migration if the mount is missing or unwritable.
 
 Qualification runs the exact image with networking disabled for deterministic fresh/stale/recovery transitions, restarts it over the same persistent volume, verifies restored-last-good behavior through the authenticated runtime API, rejects unauthenticated state access, proves the root filesystem is read-only, and observes health throughout a 65-second soak.
 

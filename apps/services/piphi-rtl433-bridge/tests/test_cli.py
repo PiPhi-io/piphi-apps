@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from click import BadParameter
@@ -11,6 +13,134 @@ from piphi_rtl433_bridge.cli import (
     main,
 )
 from piphi_rtl433_bridge.config import build_bridge_config
+
+
+@pytest.mark.parametrize(
+    "args", [["run"], ["run", "--dry-run"], ["print-config"], ["ping-runtime"]]
+)
+def test_legacy_simulation_rejected_before_cli_effects(monkeypatch, args):
+    def forbidden(*args, **kwargs):
+        pytest.fail("attempted radio or runtime access")
+
+    monkeypatch.setattr("piphi_rtl433_bridge.cli.Rtl433Bridge", forbidden)
+    monkeypatch.setattr("piphi_rtl433_bridge.cli._ping_runtime", forbidden)
+    result = CliRunner().invoke(main, args, env={"RTL433_SIMULATION_MODE": "true"})
+    assert result.exit_code == 2
+    assert "RTL433_SIMULATION_MODE" in result.output
+
+
+@pytest.mark.parametrize("command", ["run", "ping-runtime", "print-config"])
+@pytest.mark.parametrize("state", ['{"simulation_mode":false}', "{", '{"frequency":"invalid"}'])
+def test_cli_rejects_bad_state_before_io(monkeypatch, tmp_path, command, state):
+    path = tmp_path / "radio.json"
+    path.write_text(state)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("attempted radio or runtime access")
+
+    monkeypatch.setattr("piphi_rtl433_bridge.cli.Rtl433Bridge", forbidden)
+    monkeypatch.setattr("piphi_rtl433_bridge.cli._ping_runtime", forbidden)
+    result = CliRunner().invoke(main, [command], env={"PIPHI_RTL433_STATE_PATH": str(path)})
+    assert result.exit_code == 2
+    assert "state" in result.output
+
+
+@pytest.mark.parametrize("command", ["run", "ping-runtime"])
+def test_cli_restores_state_and_forwards_token_to_configured_runtime(
+    monkeypatch, tmp_path, command
+):
+    path = tmp_path / "radio.json"
+    path.write_text('{"frequency":"915M"}')
+    captured = []
+
+    async def run(bridge):
+        captured.append(bridge.config)
+
+    async def ping(config):
+        captured.append(config)
+        return {"reachable": True}
+
+    monkeypatch.setattr("piphi_rtl433_bridge.cli.Rtl433Bridge.run_forever", run)
+    monkeypatch.setattr("piphi_rtl433_bridge.cli._ping_runtime", ping)
+    url = "https://runtime.test/ingest/rtl433"
+    result = CliRunner().invoke(
+        main,
+        [command],
+        env={
+            "PIPHI_RTL433_STATE_PATH": str(path),
+            "RUNTIME_INGEST_URL": url,
+            "RTL433_INGEST_TOKEN": "private-token",
+        },
+    )
+    assert result.exit_code == 0
+    assert captured[0].frequency == "915M"
+    assert captured[0].runtime_ingest_url == url
+    assert captured[0].extra_headers == {"X-PiPhi-Bridge-Token": "private-token"}
+    assert "private-token" not in result.output
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"RTL433_INGEST_TOKEN": "private-token"},
+        {"BRIDGE_EXTRA_HEADERS_JSON": '{"Authorization":"private-token"}'},
+    ],
+)
+@pytest.mark.parametrize("url", ["https://other.test/ingest/rtl433", "https://runtime.test/other"])
+def test_cli_cannot_redirect_ambient_credentials(monkeypatch, env, url):
+    monkeypatch.setattr("piphi_rtl433_bridge.cli._ping_runtime", lambda _: pytest.fail("ping"))
+    result = CliRunner().invoke(
+        main,
+        ["ping-runtime", "--runtime-ingest-url", url],
+        env={**env, "RUNTIME_INGEST_URL": "https://runtime.test/ingest/rtl433"},
+    )
+    assert result.exit_code == 2
+    assert "private-token" not in result.output
+
+
+@pytest.mark.parametrize(
+    "option,value", [("--mqtt-hostname", "other.test"), ("--mqtt-port", "1884")]
+)
+def test_cli_cannot_redirect_broker_password(option, value):
+    result = CliRunner().invoke(
+        main,
+        ["run", "--dry-run", "--mqtt-enabled", "--no-http-forward-enabled", option, value],
+        env={"MQTT_PASSWORD": "private-password"},
+    )
+    assert result.exit_code == 2
+    assert "private-password" not in result.output
+
+
+@pytest.mark.parametrize("args", [["print-config"], ["run", "--dry-run"]])
+def test_diagnostics_omit_all_credentials(args):
+    result = CliRunner().invoke(
+        main,
+        [*args, "--header", "X-Other=private-header"],
+        env={
+            "RTL433_INGEST_TOKEN": "private-token",
+            "BRIDGE_EXTRA_HEADERS_JSON": '{"Authorization":"private-json"}',
+            "MQTT_PASSWORD": "private-password",
+        },
+    )
+    assert result.exit_code == 0
+    assert "private-" not in result.output
+    assert "extra_headers" not in json.loads(result.output)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--header", "private-value"],
+        ["--header", "=private-value"],
+        ["--runtime-ingest-url", "https://user:private-value@runtime.test/ingest/rtl433"],
+        ["--runtime-ingest-url", "https://runtime.test/ingest/rtl433?token=private-value"],
+        ["--header", "Host=private-value"],
+    ],
+)
+def test_invalid_credentials_and_destinations_are_not_echoed(args):
+    result = CliRunner().invoke(main, ["print-config", *args], env={"RTL433_INGEST_TOKEN": "token"})
+    assert result.exit_code == 2
+    assert "private-value" not in result.output
 
 
 def test_print_config_supports_repeatable_header_option() -> None:
@@ -30,8 +160,7 @@ def test_print_config_supports_repeatable_header_option() -> None:
     )
 
     assert result.exit_code == 0
-    assert '"X-One": "1"' in result.output
-    assert '"X-Two": "2"' in result.output
+    assert json.loads(result.output)["extra_header_count"] == 2
 
 
 def test_run_dry_run_prints_resolved_config() -> None:
@@ -195,16 +324,17 @@ async def test_ping_runtime_returns_failure_on_transport_error(monkeypatch) -> N
             return False
 
         async def get(self, url, headers):
-            raise httpx.ConnectError("refused", request=httpx.Request("GET", url))
+            raise httpx.ConnectError("private-token", request=httpx.Request("GET", url))
 
     monkeypatch.setattr(
-        "piphi_rtl433_bridge.cli.httpx.AsyncClient", lambda timeout: FailingAsyncClient()
+        "piphi_rtl433_bridge.cli.httpx.AsyncClient", lambda **kw: FailingAsyncClient()
     )
 
     result = await _ping_runtime(config)
 
     assert result["reachable"] is False
-    assert "refused" in result["error"]
+    assert "private-token" not in str(result)
+    assert result["error"] == "ConnectError"
 
 
 @pytest.mark.anyio
@@ -232,7 +362,7 @@ async def test_ping_runtime_success_passes_headers(monkeypatch) -> None:
             return type("Response", (), {"status_code": 204})()
 
     monkeypatch.setattr(
-        "piphi_rtl433_bridge.cli.httpx.AsyncClient", lambda timeout: SuccessAsyncClient()
+        "piphi_rtl433_bridge.cli.httpx.AsyncClient", lambda **kw: SuccessAsyncClient()
     )
 
     result = await _ping_runtime(config)

@@ -33,5 +33,5 @@ VOLUME ["/var/lib/piphi/aqara"]
 EXPOSE 3671
 USER piphi
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import json, urllib.request; json.load(urllib.request.urlopen('http://127.0.0.1:3671/health', timeout=3))" || exit 1
-CMD ["uvicorn", "piphi_network_aqara.app:app", "--host", "0.0.0.0", "--port", "3671"]
+  CMD ["python", "-c", "from piphi_network_aqara.settings import check_health; check_health()"]
+CMD ["python", "-m", "piphi_network_aqara.app"]

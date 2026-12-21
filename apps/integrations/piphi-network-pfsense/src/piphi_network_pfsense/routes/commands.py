@@ -28,30 +28,22 @@ async def command(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         payload.get("device_id") or target.get("device_id") or "pfsense-firewall"
     )
     config_id = str(payload.get("config_id") or target.get("config_id") or device_id)
-    requirements = payload.get("capability_requirements")
-    requested_capabilities = [
-        str(item).strip()
-        for item in (
-            [payload.get("capability")]
-            + (requirements if isinstance(requirements, list) else [])
-        )
-        if str(item or "").strip()
-    ]
-    unsupported_capability = next(
-        (
-            capability
-            for capability in requested_capabilities
-            if capability not in {"device.refresh", f"action.{command_name}"}
-        ),
-        None,
-    )
-    if unsupported_capability:
+    requirements = payload.get("capability_requirements", [])
+    expected = "device.refresh" if command_name == "refresh" else f"action.{command_name}"
+    claims = [payload["capability"]] if "capability" in payload else []
+    if "capability_id" in payload and payload["capability_id"] != command_name:
+        claims.append(payload["capability_id"])
+    if (
+        not isinstance(requirements, list)
+        or (command_name != "refresh" and not claims and not requirements)
+        or any(item != expected for item in [*claims, *requirements])
+    ):
         raise HTTPException(
             status_code=400,
             detail={
                 "ok": False,
                 "error": "unsupported_capability",
-                "message": f"This runtime does not support capability {unsupported_capability}",
+                "message": f"{command_name} requires {expected}",
             },
         )
     result = await dispatch_automation_action_from_fastapi(

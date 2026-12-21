@@ -57,7 +57,7 @@ class FakePlexClient:
 
 
 @pytest.mark.anyio
-async def test_multiple_server_provider_contract():
+async def test_multiple_server_provider_contract(runtime_headers):
     original = plex_service.client
     fake = FakePlexClient()
     plex_service.client = fake
@@ -71,7 +71,7 @@ async def test_multiple_server_provider_contract():
         await apply_config(home)
         await apply_config(shared)
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=runtime_headers) as client:
             instances = (await client.get("/provider/instances")).json()
             assert {item["id"] for item in instances["instances"]} == {
                 "config-1:home-primary",
@@ -119,9 +119,9 @@ async def test_multiple_server_provider_contract():
 
 
 @pytest.mark.anyio
-async def test_live_widget_bundle_is_served_with_no_unresolved_sdk_import():
+async def test_live_widget_bundle_is_served_with_no_unresolved_sdk_import(runtime_headers):
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=httpx.ASGITransport(app=app), base_url="http://test", headers=runtime_headers
     ) as client:
         response = await client.get("/widgets/recently-added/dist/widget.js")
     assert response.status_code == 200
@@ -130,7 +130,7 @@ async def test_live_widget_bundle_is_served_with_no_unresolved_sdk_import():
 
 
 @pytest.mark.anyio
-async def test_provider_rejects_unknown_actions_and_unsafe_assets():
+async def test_provider_rejects_unknown_actions_and_unsafe_assets(runtime_headers):
     original = plex_service.client
     plex_service.client = FakePlexClient()
     config = DeviceConfig(
@@ -142,7 +142,7 @@ async def test_provider_rejects_unknown_actions_and_unsafe_assets():
     try:
         await apply_config(config)
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test", headers=runtime_headers) as client:
             unsupported = await client.post(
                 "/provider/config-safe:home-primary/actions",
                 json={"action": "delete_library", "collection_id": "1"},

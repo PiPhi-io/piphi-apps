@@ -7,10 +7,13 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
 TOKEN = "octopus-release-runtime-token"
 CONFIG_ID = "octopus-release-qualification"
+CONTAINER_ID = "octopus-isolated-test"
+INSTALLED_ID = "eca9b3b4-1954-4c3f-a980-232335235231"
 
 
 def run(*command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -35,6 +38,7 @@ def request_json(container: str, path: str, *, method: str = "GET", authenticate
     headers = {"Accept": "application/json"}
     if authenticated:
         headers["X-PiPhi-Integration-Token"] = TOKEN
+        headers["X-Container-Id"] = CONTAINER_ID
     body = b"" if payload is None else json.dumps(payload).encode()
     if body:
         headers["Content-Type"] = "application/json"
@@ -54,8 +58,14 @@ def inspect_image(image: str, args: argparse.Namespace) -> None:
             raise AssertionError(f"{key} mismatch")
 
 
-def start(image: str, container: str, volume: str) -> None:
-    run("docker", "run", "--detach", "--name", container, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "--volume", f"{volume}:/var/lib/piphi/octopus", "--env", f"PIPHI_INTEGRATION_INTERNAL_TOKEN={TOKEN}", "--env", "PIPHI_OCTOPUS_FAKE_API=release-qualification-v1", image)
+def start(image: str, container: str, volume: str, *, peer: bool = False) -> None:
+    command = ["python", "-c", Path(__file__).with_name("qualification_peer.py").read_text()] if peer else []
+    run("docker", "run", "--detach", "--name", container, "--network", "none",
+        "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m", "--volume", f"{volume}:/var/lib/piphi/octopus",
+        "--env", f"PIPHI_INTEGRATION_INTERNAL_TOKEN={TOKEN}",
+        "--env", f"PIPHI_INTEGRATION_ID={INSTALLED_ID}",
+        "--env", f"PIPHI_CONTAINER_ID={CONTAINER_ID}", image, *command)
 
 
 def wait(container: str) -> None:
@@ -69,30 +79,59 @@ def wait(container: str) -> None:
     raise AssertionError(logs.stdout + logs.stderr)
 
 
-def assert_runtime(container: str, *, configure: bool) -> None:
+def assert_auth(container: str) -> None:
     for path in ("/state", "/entities", "/events", "/diagnostics", "/ui-config", "/docs", "/openapi.json"):
         request_json(container, path, authenticated=False, expected=401)
     request_json(container, "/config", method="POST", authenticated=False, payload={}, expected=401)
     request_json(container, "/command", method="POST", authenticated=False, payload={}, expected=401)
+
+
+def assert_runtime(container: str, *, configure: bool) -> str:
     if configure:
         request_json(container, "/config", method="POST", payload={"id": CONFIG_ID, "product_code": "AGILE-FLEX-22-11-25", "tariff_code": "E-1R-AGILE-FLEX-22-11-25-A"})
     entities = request_json(container, "/entities")["entities"]
     if len(entities) != 1 or [item["id"] for item in entities[0]["available_commands"]] != ["refresh"]:
         raise AssertionError("exact read-only entity contract missing")
-    rendered = json.dumps(request_json(container, "/state"), sort_keys=True)
-    if "current_rate" not in rendered or "api_key" in rendered:
+    payload = request_json(container, "/state")
+    state = payload["entries"][CONFIG_ID]["latest_state"]
+    if (state["current_rate"], state["next_rate"]) != (12.5, 18.25) or "api_key" in json.dumps(payload):
         raise AssertionError("last-good tariff state missing or sensitive scope leaked")
+    if state["connected"] != configure or state["data_stale"] == configure:
+        raise AssertionError("unexpected tariff freshness")
+    return state["fetched_at"]
 
 
 def qualify(args: argparse.Namespace) -> dict[str, Any]:
     inspect_image(args.image, args)
     suffix = f"{os.getpid()}-{int(time.time())}"; container = f"piphi-octopus-qualification-{suffix}"; volume = f"piphi-octopus-data-{suffix}"
+    clean = volume + "-clean"
+    run("docker", "volume", "create", clean)
+    try:
+        start(args.image, container, clean)
+        wait(container)
+        assert_auth(container)
+        if request_json(container, "/state")["entries"] or request_json(container, "/entities")["entities"]:
+            raise AssertionError("unconfigured image reported tariff data")
+    finally:
+        run("docker", "rm", "--force", container, check=False)
+        run("docker", "volume", "rm", "--force", clean, check=False)
+
     run("docker", "volume", "create", volume)
     try:
-        start(args.image, container, volume); wait(container); assert_runtime(container, configure=True)
+        start(args.image, container, volume, peer=True)
+        wait(container)
+        assert_auth(container)
+        fetched = assert_runtime(container, configure=True)
         run("docker", "rm", "--force", container)
-        start(args.image, container, volume); wait(container); assert_runtime(container, configure=False)
-        return {"status": "passed", "image": args.image, "network": "none", "read_only_rootfs": True, "live_account_qualification": False, "restart_persistence": True}
+        start(args.image, container, volume, peer=True)
+        wait(container)
+        if assert_runtime(container, configure=False) != fetched:
+            raise AssertionError("restart did not preserve the original fetch")
+        assert_auth(container)
+        return {"status": "passed", "image": args.image, "network": "none", "read_only_rootfs": True,
+                "live_account_qualification": False, "live_provider_qualification": False,
+                "untouched_image": {"health": True, "authentication": True, "empty_state": True},
+                "injected_http_peer": {"config": True, "entities": True, "rates": True, "restart_persistence": True}}
     finally:
         run("docker", "rm", "--force", container, check=False); run("docker", "volume", "rm", "--force", volume, check=False)
 

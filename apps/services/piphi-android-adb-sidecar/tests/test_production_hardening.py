@@ -104,7 +104,7 @@ async def test_startup_rehydrates_core_managed_configs(monkeypatch: pytest.Monke
     async def fake_rehydrate_runtime_configs(**kwargs) -> None:
         captured.update(kwargs)
 
-    apply_snapshot = AsyncMock(return_value={"ok": True})
+    apply_snapshot = AsyncMock(return_value=SimpleNamespace(status="synced", generation=None))
     monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", fake_rehydrate_runtime_configs)
     monkeypatch.setattr(lifecycle, "config_sync", SimpleNamespace(apply_snapshot=apply_snapshot))
     await lifecycle.startup_sync(object(), object())

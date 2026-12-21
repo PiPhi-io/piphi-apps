@@ -6,6 +6,19 @@ Windows executable development: [native pilot](docs/windows-native-pilot.md).
 CI produces an unsigned EXE; the pilot guide also covers local test signing.
 No Chief-installable release has been published and Windows is not yet qualified.
 
+## Container state
+
+New Core installs mount a named volume (key `piphi-network-awair-element-data`) at `/var/lib/piphi`
+for the configuration snapshot and automation ledger. Core replacements retain
+an existing bind at `/var/lib/piphi/awair-element` on the host. If it is
+root-owned, stop the worker, back up the directory, and grant UID/GID
+`10001:10001` write access to the directory and its state files before restart.
+Switching to the named volume requires an explicit offline data migration.
+
+Only authenticated Core configuration starts device polling. Mounted snapshots
+alone cannot restore a device. Refresh receipts are scoped to the provisioned
+container, device, configuration and request; older unbound receipts are ignored.
+
 ## Supported contract
 
 - verified mDNS discovery for `AWAIR-ELEM-*` services
@@ -17,17 +30,42 @@ No Chief-installable release has been published and Windows is not yet qualified
 
 The runtime does **not** control the device, send notifications, infer missing readings, or claim that a device exists without mDNS plus a successful local API probe. Historical endpoints remain outside this release.
 
+## Telemetry release order
+
+This push change requires a **distinct Awair app release** through the normal
+release workflow. Upgrade push installations before deploying Core's rejection
+of `metrics.timestamp`. Do not reuse an existing artifact or override its version.
+
+In push mode each poll sends health at runtime UTC. `available` and
+`last_success_at` describe successful local reads. Measurements are sent
+separately using the device's ISO timestamp (with `Z` or an explicit offset)
+only when the observation is between zero and five minutes old. This limit
+applies even when the configured poll interval is longer.
+
+A reachable device with a missing, malformed, future, expired or out-of-order timestamp
+remains available but reports `stale: true`. Refresh returns 503. Local state
+retains only previously accepted measurements and their original timestamp,
+if any. Cached `/state` reads also check age. A transport failure additionally
+sets `available: false`. An equal, still-current observation can restore health
+at its original device time. Aggregate refresh attempts every device and reports
+a failed receipt if any read fails, while retaining the other devices' results.
+
 ## Security boundary
 
 - only `/health` is public
 - all other routes require `X-PiPhi-Integration-Token` matching `PIPHI_INTEGRATION_INTERNAL_TOKEN`
-- startup fails closed for protected routes when runtime authentication is not configured
+- provision `PIPHI_CONTAINER_ID` independently and send the same `X-Container-Id` on managed requests
+- missing identity or token prevents discovery, restore, Core sync and protected route access
 - device destinations must resolve exclusively to allowed local addresses
 - requests are pinned to the validated address, ignore proxy environment variables, and reject redirects
 - diagnostics omit configured addresses, mDNS names, payloads, and credentials
 - the container runs as UID/GID `10001`, uses a digest-pinned base, hash-locked dependencies, and a non-writable application tree
 
-`PIPHI_ALLOW_UNAUTHENTICATED=true` exists only for isolated test/development harnesses and must not be set in production.
+`PIPHI_ALLOW_UNAUTHENTICATED` cannot bypass authentication. Native pull-only
+workers also require a provisioned ID; their caller can omit the container header.
+All supplied container and integration scopes must match the worker. When Core
+sets `PIPHI_INTEGRATION_ID`, only that installed UUID matches, including on
+startup restore. The manifest ID is a fallback only when the variable is absent.
 
 ## Development
 

@@ -2,11 +2,35 @@
 
 This sidecar owns only authenticated serial transport, framing, arbitration,
 queueing, recovery, and operational snapshots. It advertises no entities,
-capabilities, commands, or behaviors. `/health` is public; all configuration and
-`/v1/modbus/*` routes require the shared parent/sidecar Bearer token.
+capabilities, commands, or behaviors. `/health` is public and returns only
+`{"status":"ok","integration":{"id":"piphi-modbus-rtu-sidecar"},"runtime":{}}`.
+All other routes, including `/diagnostics` for readiness and bus counts, require
+the dedicated parent/sidecar Bearer token. Core credentials cannot substitute for it.
+Startup never reads a mounted snapshot to configure hardware. The authenticated
+parent reissues its current registrations through `POST /config` after restart.
+The parent container ID does not replace the sidecar's Core identity. A live
+Core query using that identity can reconcile only explicitly sidecar-scoped
+rows. A successful `[]` removes only registrations in that scope. Missing,
+malformed, unavailable or conflicting responses authorize no changes.
+Live `POST /config/sync` and startup share the same reconciliation scope.
+Registrations created by `POST /config` belong to the parent even when the
+container ID is omitted or matches the sidecar. A snapshot cannot replace or
+remove them. A conflicting key rejects the snapshot before reconciliation;
+the parent likewise cannot claim a snapshot-owned key through `POST /config`.
+Duplicate fields and conflicting nested container IDs invalidate the whole snapshot.
 
-Core supplies exact stable adapter grants and restores authoritative config
-snapshots after restart. Production profiles must pass digest/signature
+The journal beside the automation ledger stores hashed registration keys,
+ownership, snapshot generations and normalized configuration fingerprints.
+An equal-generation replay requires matching durable membership and settings;
+row order is immaterial. A live Core omission, including `[]` after a cold
+restart, retires previously recorded members even without open descriptors.
+An unavailable response does not change that evidence. A stale replay returns
+`stale_ignored`, not `synced`. A snapshot containing a retired ID is ignored unless its
+generation is strictly newer than the recorded retirement and latest sync.
+Without a known retirement generation, use a live authenticated `POST /config`.
+Journal failures cannot acknowledge a removal. Shutdown alone is not removal.
+
+Core supplies exact stable adapter grants. Production profiles must pass digest/signature
 verification before a descriptor is opened. Writes are independently disabled
 by default and remain profile-ID/range/confirmation/read-back constrained.
 
@@ -42,6 +66,6 @@ the authenticated, profile-bound `/v1/modbus/*` transport API.
 - `GET /state`
 - `GET /contract`
 - `GET /events`
-- `POST /telemetry/example`
+- Legacy event and telemetry example POSTs (including device paths) return HTTP 410 with `ok: false` and publish nothing.
 
 Keep `manifest.json`, the contract source file, and route handlers in sync.

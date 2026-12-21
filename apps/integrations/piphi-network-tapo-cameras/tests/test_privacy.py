@@ -30,7 +30,7 @@ async def test_credentials_and_transport_identity_do_not_escape_public_surfaces(
     )
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://test", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}) as client:
         payloads = [
             registry.entries,
             (await client.get("/state")).json(),

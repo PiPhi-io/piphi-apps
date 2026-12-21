@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import AsyncMock
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,13 @@ FIXTURES = json.loads(
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None:
+    monkeypatch.setattr("piphi_network_sonoff_lan.state.read_switch_state", AsyncMock(return_value=True))
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
+    ) as client:
         try:
             for fixture in FIXTURES["cases"]:
                 response = await client.request(

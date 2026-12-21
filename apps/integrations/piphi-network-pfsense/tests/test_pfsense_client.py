@@ -11,6 +11,99 @@ from piphi_network_pfsense.pfsense_client import PfRestV2Client, PfSenseError
 from piphi_network_pfsense.schemas import DeviceConfig
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("outcome", [False, None, "timeout", "server_error", "limited"])
+async def test_unconfirmed_restart_never_invites_replay(outcome) -> None:
+    writes = []
+
+    def peer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": 7, "name": "telegraf"}]})
+        writes.append(json.loads(request.content))
+        if outcome == "timeout":
+            raise httpx.ReadTimeout("lost reply")
+        if outcome == "server_error":
+            return httpx.Response(503)
+        if outcome == "limited":
+            return httpx.Response(429, headers={"Retry-After": "60"})
+        return httpx.Response(200, json={
+            "status": "ok", "data": {"id": 7, "name": "telegraf", "status": outcome}
+        })
+
+    client = PfRestV2Client(
+        DeviceConfig(id="test", host="firewall.invalid", api_key="test-only"),
+        transport=httpx.MockTransport(peer),
+    )
+    try:
+        with pytest.raises(PfSenseError) as error:
+            await client.restart_service("telegraf")
+        assert error.value.retryable is False
+        assert error.value.remediation != "retry"
+        assert error.value.retry_after_seconds is None
+        assert writes == [{"id": 7, "action": "restart"}]
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"status": "error"},
+        {"status": None},
+        {"code": 500},
+        {"success": False},
+        {"response_id": "ERROR"},
+        {"data": {"name": "telegraf", "id": 7, "status": True, "success": False}},
+        {"data": {"name": "other", "id": 7, "status": True}},
+        {"data": {"name": "telegraf", "id": 8, "status": True}},
+        {"data": {"status": True}},
+        {"data": None},
+    ],
+)
+async def test_restart_requires_matching_service_and_api_success(override):
+    methods = []
+
+    def peer(request):
+        methods.append(request.method)
+        service = {"id": 7, "name": "telegraf", "status": True}
+        if request.method == "GET":
+            return httpx.Response(200, json={"status": "ok", "data": [service]})
+        return httpx.Response(200, json={"status": "ok", "data": service, **override})
+
+    client = PfRestV2Client(config(), transport=httpx.MockTransport(peer))
+    try:
+        with pytest.raises(PfSenseError) as error:
+            await client.restart_service("telegraf")
+        assert error.value.retryable is False
+        assert error.value.remediation == "verify_service_status"
+        assert methods == ["GET", "POST"]
+    finally:
+        await client.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"name": "telegraf", "id": True}],
+        [{"name": "telegraf", "id": 1}, {"name": "TELEGRAF", "id": 2}],
+        [{"name": "telegraf", "id": 1}, {"name": "other", "id": 1}],
+    ],
+)
+async def test_ambiguous_service_identity_blocks_write(rows):
+    def peer(request):
+        assert request.method == "GET"
+        return httpx.Response(200, json={"status": "ok", "data": rows})
+
+    client = PfRestV2Client(config(), transport=httpx.MockTransport(peer))
+    try:
+        with pytest.raises(PfSenseError):
+            await client.restart_service("telegraf")
+    finally:
+        await client.close()
+
+
 def config(**changes) -> DeviceConfig:
     values = {
         "id": "firewall-1",
@@ -323,7 +416,11 @@ async def test_operational_actions_use_typed_write_endpoints() -> None:
         if request.url.path == "/api/v2/status/service":
             return httpx.Response(
                 200,
-                json={"data": {"id": 7, "name": "unbound", "status": True}},
+                json={
+                    "status": "ok",
+                    "code": 200,
+                    "data": {"id": 7, "name": "unbound", "status": True},
+                },
             )
         if request.url.path == "/api/v2/services/wake_on_lan/send":
             return httpx.Response(200, json={"data": body})

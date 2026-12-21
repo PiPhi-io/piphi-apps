@@ -44,6 +44,7 @@ test("diagnostics, discovery, registry, and commissioning expose bounded public 
   const diagnostics = await app.inject({ method: "GET", url: "/diagnostics" });
   assert.deepEqual(diagnostics.json().security, {
     backend_bound_to_loopback: true,
+    backend_loopback_basis: "configured_destination_only",
     ble_enabled: true,
     credentials_exposed: "[REDACTED]",
   });
@@ -85,6 +86,14 @@ test("diagnostics, discovery, registry, and commissioning expose bounded public 
   const invalidCommission = await app.inject({ method: "POST", url: "/v1/commission/code", payload: {} });
   assert.equal(invalidCommission.statusCode, 400);
   assert.equal(invalidCommission.json().error, "internal_error");
+});
+
+test("unmanaged loopback diagnostics use the destination, not the unused listener host", async (t) => {
+  const { app } = await fixture({ backendUrl: "ws://example.invalid:5580/ws" });
+  t.after(() => app.close());
+  const { security } = (await app.inject({ method: "GET", url: "/diagnostics" })).json();
+  assert.equal(security.backend_bound_to_loopback, false);
+  assert.equal(security.backend_loopback_basis, "configured_destination_only");
 });
 
 test("BLE Wi-Fi provisioning uses an isolated credential slot and always clears it", async (t) => {
@@ -218,17 +227,28 @@ test("transport events and command aliases reject invalid input and accept alter
 
   const missingTarget = await app.inject({ method: "POST", url: "/command", payload: { command: "refresh" } });
   assert.equal(missingTarget.statusCode, 400);
+  const toggle = { command: "toggle", device_id: "1234", entity_id: 1, params: {} };
+  assert.equal((await app.inject({ method: "POST", url: "/command", payload: toggle })).statusCode, 400);
+  assert.equal(backend.invocations.length, 0);
+  const turnOff = { ...toggle, command: "turn_off" };
   const command = await app.inject({
     method: "POST",
     url: "/command",
     headers: { "x-piphi-idempotency-key": "alternate-command-shape" },
-    payload: { command: "toggle", device_id: "1234", entity_id: 1, params: {} },
+    payload: turnOff,
   });
   assert.equal(command.statusCode, 200, command.body);
+  assert.deepEqual(command.json().readback, { controller_identity_hash: "fabric-test", path: "1/6/0", value: false });
+  const replay = await app.inject({
+    method: "POST", url: "/command", headers: { "x-piphi-idempotency-key": "alternate-command-shape" }, payload: turnOff,
+  });
+  assert.equal(replay.statusCode, 422);
+  assert.equal(replay.json().retryable, false);
+  assert.equal(backend.invocations.length, 1);
   assert.deepEqual(backend.invocations.at(-1), {
     nodeId: "1234",
     endpointId: 1,
-    command: "toggle",
+    command: "turn_off",
     args: {},
   });
   const targeted = await app.inject({

@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import HTTPException
-from starlette.requests import Request
 
 from piphi_network_nut.lifecycle import lifespan, startup_sync
 from piphi_network_nut.protocol import NUTAuthenticationError, NUTProtocolError
@@ -15,18 +14,15 @@ from piphi_network_nut.security import UnsafeAddressError
 from piphi_network_nut.settings import DEFAULT_PORT, runtime_port
 
 
-def empty_request() -> Request:
-    return Request({"type": "http", "method": "POST", "path": "/config", "headers": []})
-
-
 @pytest.mark.asyncio
 async def test_config_route_success_and_failure_classification(monkeypatch) -> None:
     config = DeviceConfig(id="nut", config_id="nut", container_id="container", device_id="nut", host="upsd.lan")
-    monkeypatch.setattr(config_routes, "sync_runtime_auth_from_fastapi_payload", lambda *_args, **_kwargs: None)
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "fixture")
 
     async def succeeds(_config): return None
     monkeypatch.setattr(config_routes, "apply_config", succeeds)
-    response = await config_routes.configure(config, empty_request())
+    response = await config_routes.configure(config)
     assert response.status == "configured"
 
     for error, expected_status in [
@@ -38,7 +34,7 @@ async def test_config_route_success_and_failure_classification(monkeypatch) -> N
         async def fails(_config, failure=error): raise failure
         monkeypatch.setattr(config_routes, "apply_config", fails)
         with pytest.raises(HTTPException) as raised:
-            await config_routes.configure(config, empty_request())
+            await config_routes.configure(config)
         assert raised.value.status_code == expected_status
 
 

@@ -36,17 +36,17 @@ async def test_authenticated_contract_and_narrow_registration_scope() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.method == "PUT":
-            assert request.headers["Authorization"] == "Bearer top-secret"
+            assert request.headers["Authorization"] == "Bearer top-secret-capability"
             body = json.loads(request.content)
             assert body["matcher"] == {"device_handles": ["ble_00000000000000000000000000000006"], "service_uuids": [BTHOME_UUID]}
             assert body["scan_mode"] == "passive"
             assert body["queue_capacity"] == 128
             assert body["schema_version"] == "piphi.ble.consumer.v1"
             return httpx.Response(204)
-        assert request.headers["Authorization"] == "Bearer top-secret"
+        assert request.headers["Authorization"] == "Bearer top-secret-capability"
         return httpx.Response(200, json={"observations": [wire_observation()], "cursor": 1, "receiver_healthy": True})
 
-    client = GatewayClient("https://gateway.test", "top-secret", transport=httpx.MockTransport(handler))
+    client = GatewayClient("https://gateway.test", "top-secret-capability", transport=httpx.MockTransport(handler))
     try:
         await client.register("consumer one", "ble_00000000000000000000000000000006")
         page = await client.observations("consumer one", after=0, limit=9999)
@@ -59,7 +59,7 @@ async def test_authenticated_contract_and_narrow_registration_scope() -> None:
 
 @pytest.mark.anyio
 async def test_auth_failure_is_actionable_without_echoing_token() -> None:
-    client = GatewayClient("https://gateway.test", "do-not-leak", transport=httpx.MockTransport(lambda _request: httpx.Response(401)))
+    client = GatewayClient("https://gateway.test", "do-not-leak-capability", transport=httpx.MockTransport(lambda _request: httpx.Response(401)))
     try:
         with pytest.raises(GatewayError, match="authentication") as caught:
             await client.snapshot("consumer")
@@ -73,7 +73,7 @@ async def test_malformed_observation_isolated_with_bounded_hex() -> None:
     malformed = wire_observation(1)
     malformed["service_data"] = {BTHOME_UUID: "zz"}
     transport = httpx.MockTransport(lambda _request: httpx.Response(200, json={"observations": [malformed, wire_observation(2)], "cursor": 2}))
-    client = GatewayClient("https://gateway.test", "token", transport=transport)
+    client = GatewayClient("https://gateway.test", "test-consumer-capability", transport=transport)
     try:
         page = await client.observations("consumer", after=0)
         assert [item.sequence for item in page.observations] == [2]

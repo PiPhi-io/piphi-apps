@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from piphi_network_nut.persistence import StateStore
+from piphi_network_nut.normalization import stable_server_id
 from piphi_network_nut.protocol import NUTServerSnapshot
 from piphi_network_nut.schemas import DeviceConfig
 from piphi_network_nut.service import NUTRuntimeService
@@ -48,7 +49,65 @@ def snapshot(status: str, *, charge: str = "90") -> NUTServerSnapshot:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ['"containerId":"container",', '"container_id":"other",', '',
+                                   '"containerId":"container","metadata":[{"container_id":"other"}],',
+                                   '"container_id":"other","container_id":"container",'])
+async def test_restart_only_uses_matching_baseline(monkeypatch, tmp_path, scope):
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "fixture")
+    events = []
+    monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **kw: None)
+    monkeypatch.setattr("piphi_network_nut.service.schedule_event_delivery", lambda **kw: events.append(kw))
+    store = StateStore(str(tmp_path / "state.json"))
+    endpoint = stable_server_id("upsd.lan", 3493)
+    store.path.write_text('{"server":{"server_id":"' + endpoint + '",' + scope + '"baseline":{"ups1":{"on_battery":true,"low_battery":false}}}}')
+    registry = Registry()
+    service = NUTRuntimeService(
+        registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()),
+        telemetry=object(), event_client=object(), record_event=registry.append_event,
+        client_factory=lambda _: Client([snapshot("OL")]), store=store,
+    )
+    try:
+        await service.configure(DeviceConfig(id="server", container_id="container", host="upsd.lan"),
+                                {"config_id": "server", "container_id": "container", "device_id": "server"})
+        assert len(events) == int(scope == '"containerId":"container",')
+        assert store.load()["server"]["container_id"] == "container"
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host,port,expected", [
+    ("upsd.lan", 3493, ["ups.on_battery"]), ("other.lan", 3493, []), ("upsd.lan", 3494, []),
+])
+async def test_restart_baseline_bound_to_server_endpoint(monkeypatch, tmp_path, host, port, expected):
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "fixture")
+    events = []
+    monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **kw: None)
+    monkeypatch.setattr("piphi_network_nut.service.schedule_event_delivery", lambda **kw: events.append(kw))
+    registry = Registry()
+    for hostname, number, status in [("upsd.lan", 3493, "OL"), (host, port, "OB")]:
+        service = NUTRuntimeService(
+            registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()),
+            telemetry=object(), event_client=object(), record_event=registry.append_event,
+            client_factory=lambda _: Client([snapshot(status)]), store=StateStore(str(tmp_path / "state.json")),
+        )
+        try:
+            await service.configure(DeviceConfig(id="server", container_id="container", host=hostname, port=number),
+                                    {"config_id": "server", "container_id": "container", "device_id": "server"})
+        finally:
+            await service.close()
+    assert [event["event_type"] for event in events] == expected
+    for event in events:
+        device = event["device"]
+        assert device["parent_device_id"] == device["server_id"] == stable_server_id(host, port)
+
+
+@pytest.mark.asyncio
 async def test_multi_ups_baseline_dedupe_stale_recovery_and_restart(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "fixture")
     telemetry, events = [], []
     monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **kwargs: telemetry.append(kwargs))
     monkeypatch.setattr("piphi_network_nut.service.schedule_event_delivery", lambda **kwargs: events.append(kwargs))
@@ -96,7 +155,8 @@ def test_retry_is_exponentially_bounded() -> None:
 
 @pytest.mark.asyncio
 async def test_stale_threshold_disconnect_storm_and_recovery(monkeypatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **_kwargs: None)
+    deliveries = []
+    monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **kw: deliveries.append(kw))
     monkeypatch.setattr("piphi_network_nut.service.schedule_event_delivery", lambda **_kwargs: None)
     clock = Clock()
     client = Client([snapshot("OL"), OSError("one"), OSError("two"), OSError("three"), snapshot("OL")])
@@ -110,17 +170,37 @@ async def test_stale_threshold_disconnect_storm_and_recovery(monkeypatch, tmp_pa
     config = DeviceConfig(id="server", config_id="server", device_id="server", host="upsd.lan", stale_after_seconds=30)
     entry = {"config_id": "server", "device_id": "server"}
     await service.configure(config, entry)
+    good = registry.states["server"]["state"]["upses"]
+    saved = service.store.path.read_bytes()
+
+    def check_children(stale):
+        expected = {"connected": False, "available": not stale, "stale": stale}
+        children = registry.states["server"]["state"]["upses"]
+        assert set(children) == {"ups1", "ups2"}
+        for device in entry["devices"]:
+            name = device["ups_name"]
+            assert children[name] == device["state"] == {**good[name], **expected}
+            assert good[name]["connected"] is True
+        assert service.store.path.read_bytes() == saved
+        assert {row["device_id"] for row in deliveries[-2:]} == {d["device_id"] for d in entry["devices"]}
+        assert all(row["metrics"] == expected for row in deliveries[-2:])
+
     clock.advance(10)
     with pytest.raises(OSError): await service.refresh("server")
     assert registry.states["server"]["state"]["available"] is True
     assert registry.states["server"]["state"]["stale"] is False
-    clock.advance(21)
+    check_children(False)
+    clock.advance(20)
     for _ in range(2):
         with pytest.raises(OSError): await service.refresh("server")
+        check_children(True)
     assert registry.states["server"]["state"]["available"] is False
     assert registry.states["server"]["state"]["stale"] is True
     recovered = await service.refresh("server")
     assert recovered["connected"] is True and recovered["stale"] is False
+    for child in recovered["upses"].values():
+        assert child["connected"] and child["available"] and not child["stale"]
+    assert deliveries[-2]["metrics"]["battery_charge_percent"] == 90
     assert service.poll_status["server"]["failure_count"] == 0
     await service.close()
 
@@ -266,17 +346,19 @@ async def test_corrupt_persistence_recovers_atomically_and_deconfigure_removes_s
 
 @pytest.mark.asyncio
 async def test_structurally_corrupt_persistence_is_filtered(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "fixture")
     monkeypatch.setattr("piphi_network_nut.service.schedule_telemetry_delivery", lambda **_kwargs: None)
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"server":{"last_good":{"ups":["bad"]},"baseline":{"ups":"bad","other":{"on_battery":1,"low_battery":false}}}}')
+    state_path.write_text('{"server":{"server_id":"' + stable_server_id("upsd.lan", 3493) + '","container_id":"container","last_good":{"ups":["bad"]},"baseline":{"ups":"bad","other":{"on_battery":1,"low_battery":false}}}}')
     registry = Registry()
     service = NUTRuntimeService(
         registry=registry, runtime=SimpleNamespace(process_state=object(), auth=object()), telemetry=object(),
         event_client=object(), record_event=registry.append_event, client_factory=lambda _config: Client([snapshot("OL")]),
         store=StateStore(str(state_path)),
     )
-    config = DeviceConfig(id="server", config_id="server", device_id="server", host="upsd.lan")
-    await service.configure(config, {"config_id": "server", "device_id": "server"})
+    config = DeviceConfig(id="server", config_id="server", device_id="server", container_id="container", host="upsd.lan")
+    await service.configure(config, {"config_id": "server", "device_id": "server", "container_id": "container"})
     assert service._active["server"].baseline["ups1"] == {"on_battery": False, "low_battery": False}
     assert "other" not in service._active["server"].baseline
     await service.close()

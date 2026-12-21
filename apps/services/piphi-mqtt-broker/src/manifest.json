@@ -271,6 +271,33 @@
       "MQTT_TLS_ENABLED": "true"
     }
   },
+  "marketplace": {
+    "metadata_version": 2,
+    "display_name": "MQTT Broker",
+    "summary": "Route local MQTT messages between PiPhi integrations and helpers using Mosquitto with per-client topic permissions.",
+    "category": "networking",
+    "device_types": ["MQTT broker service"],
+    "protocols": ["MQTT", "TLS"],
+    "regions": ["WW"],
+    "languages": ["en"],
+    "discovery_methods": [],
+    "connectivity": "local",
+    "offline_support": "full",
+    "publisher": {
+      "name": "PiPhi Network",
+      "website_url": "https://piphi.io",
+      "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+      "security_contact": "support@piphi.io"
+    },
+    "access": [
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Stores broker configuration and client access rules. With MQTT persistence enabled, retained messages and durable client sessions survive restarts.",
+        "required": true
+      }
+    ]
+  },
   "onboarding": {
     "mode": "service"
   },

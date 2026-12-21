@@ -18,7 +18,7 @@
     {
       "id": "io.piphi.home-health",
       "type": "widget",
-      "version": "0.1.0",
+      "version": "0.1.2",
       "manifest": "package.source.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",

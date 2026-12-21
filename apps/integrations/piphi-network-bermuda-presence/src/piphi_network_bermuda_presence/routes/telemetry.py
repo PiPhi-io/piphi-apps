@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from piphi_runtime_kit_python import schedule_telemetry_delivery
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
 from ..state import coordinators, get_entry_or_404, registry, runtime, telemetry
 
@@ -26,24 +25,23 @@ def _metrics(state: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/telemetry/example")
-async def telemetry_example(request: Request) -> dict[str, Any]:
+async def telemetry_example() -> dict[str, Any]:
     entry = registry.primary_entry()
     if entry is None:
         return {"ok": False, "reason": "no configured devices"}
-    return await _queue(str(entry["config_id"]), request)
+    return await _queue(str(entry["config_id"]))
 
 
 @router.post("/telemetry/device/{config_id}/example")
-async def telemetry_for_device(config_id: str, request: Request) -> dict[str, Any]:
-    return await _queue(config_id, request)
+async def telemetry_for_device(config_id: str) -> dict[str, Any]:
+    return await _queue(config_id)
 
 
-async def _queue(config_id: str, request: Request) -> dict[str, Any]:
+async def _queue(config_id: str) -> dict[str, Any]:
     entry = get_entry_or_404(config_id)
     coordinator = coordinators.get(config_id)
     if coordinator is None:
         return {"ok": False, "reason": "presence coordinator unavailable"}
-    sync_runtime_auth_from_fastapi_payload(runtime, request, entry)
     states = coordinator.entity_states()
     for state in states:
         schedule_telemetry_delivery(

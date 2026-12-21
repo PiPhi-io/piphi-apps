@@ -13,9 +13,12 @@ FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformanc
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(container_headers, monkeypatch) -> None:
+    from piphi_network_waste_collection import state
+
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **kwargs: None)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=container_headers) as client:
         try:
             for fixture in FIXTURES["cases"]:
                 response = await client.request(

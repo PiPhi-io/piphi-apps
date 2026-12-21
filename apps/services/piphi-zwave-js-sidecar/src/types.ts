@@ -150,6 +150,7 @@ export interface DriverSession {
   execute(command: DriverCommand): Promise<Record<string, unknown>>;
   snapshot(): DriverSnapshot;
   nodesSnapshot(): ZWaveNodeSnapshot[];
+  watchAdministration?(kind: "inclusion" | "exclusion", ended: () => void): () => void;
   beginInclusion(options: { dsk: string; securityClasses: string[] }): Promise<boolean>;
   stopInclusion(): Promise<boolean>;
   beginExclusion(): Promise<boolean>;
@@ -157,7 +158,6 @@ export interface DriverSession {
   removeFailedNode(nodeId: number): Promise<void>;
   replaceFailedNode(nodeId: number, options: { dsk: string; securityClasses: string[] }): Promise<boolean>;
   backupNVM(): Promise<Uint8Array>;
-  restoreNVM(data: Uint8Array): Promise<void>;
 }
 
 export type DriverSessionFactory = (options: {

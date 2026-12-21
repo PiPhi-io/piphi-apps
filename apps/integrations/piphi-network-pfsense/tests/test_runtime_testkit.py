@@ -104,7 +104,7 @@ class SequencedPfSenseClient:
 
 @pytest.mark.anyio
 async def test_testkit_captures_runtime_telemetry_entities_and_transition_events(
-    monkeypatch,
+    monkeypatch, runtime_headers,
 ) -> None:
     mock_core = MockCoreServer()
     previous_telemetry_url = telemetry.core_base_url
@@ -134,7 +134,7 @@ async def test_testkit_captures_runtime_telemetry_entities_and_transition_events
 
     try:
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://testserver"
+            transport=transport, base_url="http://testserver", headers=runtime_headers
         ) as client:
             configured = await client.post("/config", json=payload, headers=headers)
             assert configured.status_code == 200

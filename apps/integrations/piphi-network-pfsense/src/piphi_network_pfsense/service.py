@@ -22,9 +22,9 @@ from .pfsense_client import (
     PfSenseError,
     PfSenseSnapshot,
     redact_log_text,
+    require_service_acceptance,
 )
 from .schemas import DeviceConfig, classify_service_control
-from .simulator import SimulatedPfSenseClient
 
 
 @dataclass(slots=True)
@@ -51,9 +51,6 @@ ClientFactory = Callable[[DeviceConfig], PfSenseClient]
 
 
 def default_client_factory(config: DeviceConfig) -> PfSenseClient:
-    """Select only the transport; simulation and live share all projection logic."""
-    if config.simulation_mode:
-        return SimulatedPfSenseClient(config)
     return PfRestV2Client(config)
 
 
@@ -211,7 +208,8 @@ class PfSenseRuntimeService:
                 detail="service control is not explicitly classified as low risk",
             )
         async with active.operation_lock:
-            return await active.client.restart_service(allowed_service)
+            result = await active.client.restart_service(allowed_service)
+            return require_service_acceptance(result, allowed_service)
 
     async def start_service(
         self, config_id: str, *, service_name: str
@@ -230,7 +228,8 @@ class PfSenseRuntimeService:
                 detail="service control is not explicitly classified as low risk",
             )
         async with active.operation_lock:
-            return await active.client.start_service(allowed_service)
+            result = await active.client.start_service(allowed_service)
+            return require_service_acceptance(result, allowed_service)
 
     async def wake_on_lan(self, config_id: str, *, target_id: str) -> dict[str, Any]:
         active = self._get_active(config_id)

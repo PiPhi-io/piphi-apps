@@ -10,6 +10,15 @@ from wled import Device
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def isolated_storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from piphi_network_wled import persistence
+
+    monkeypatch.setenv("PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "state.json"))
+    monkeypatch.setattr(persistence, "_known_snapshots", set())
+    monkeypatch.setattr(persistence, "storage_ready", None)
+
+
 def load_device(name: str = "rgb") -> Device:
     data = json.loads((FIXTURES / f"{name}.json").read_text())
     data["presets"] = json.loads((FIXTURES / "presets.json").read_text())
@@ -48,9 +57,27 @@ class FakeClient:
         self.connected = False
 
     async def update(self) -> Device:
+        self.last_observation = None
         if error := self.errors.get(self.host):
             raise error
-        return self.devices.setdefault(self.host, load_device())
+        device = self.devices.setdefault(self.host, load_device())
+        state = device.state
+        self.last_observation = {
+            "info": {"mac": device.info.mac_address},
+            "state": {
+                "on": state.on, "bri": state.brightness, "ps": state.preset_id,
+                "seg": [
+                    {
+                        "id": s.segment_id, "on": s.on, "bri": s.brightness,
+                        "col": [list(s.color.primary)] if s.color and s.color.primary else [],
+                        "cct": s.cct, "fx": s.effect_id, "pal": s.palette_id,
+                        "sx": s.speed, "ix": s.intensity,
+                    }
+                    for s in state.segments.values()
+                ],
+            },
+        }
+        return device
 
     async def connect(self) -> None:
         self.connected = True
@@ -92,14 +119,13 @@ class FakeClient:
 
 
 @pytest.fixture
-def fake_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def fake_client(monkeypatch: pytest.MonkeyPatch):
     from piphi_network_wled import state
 
     FakeClient.devices = {}
     FakeClient.errors = {}
     state.registry.recent_events.clear()
     monkeypatch.setattr(state, "client_factory", FakeClient)
-    monkeypatch.setenv("PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "state.json"))
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
     monkeypatch.setattr(state, "schedule_event_delivery", lambda **_kwargs: _done_task())
     return FakeClient

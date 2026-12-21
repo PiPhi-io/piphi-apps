@@ -119,10 +119,10 @@ def test_implemented_behavior_events_and_conditions_are_declared() -> None:
 
 
 @pytest.mark.anyio
-async def test_config_apply_emits_the_implemented_behavior_event(mock_mqtt) -> None:
+async def test_config_apply_emits_the_implemented_behavior_event(mock_mqtt, runtime_headers) -> None:
     transport = httpx.ASGITransport(app=app)
     config_id = "capability-catalog-test"
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         try:
             response = await client.post(
                 "/config",
@@ -141,9 +141,9 @@ async def test_config_apply_emits_the_implemented_behavior_event(mock_mqtt) -> N
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["set_power", "identify", "send_arbitrary_command"])
-async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
+async def test_unimplemented_and_unsafe_commands_fail_closed(command: str, runtime_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         response = await client.post(
             "/command",
             json={

@@ -11,9 +11,11 @@ from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from piphi_runtime_kit_python import (
     AutomationActionRequest,
@@ -68,7 +70,7 @@ from .cloud.models import (
 )
 from .cloud.registry import capability_for_resource, command_bindings_for_capabilities
 from .manifest import load_manifest
-from .oauth import AqaraOAuthSettings, oauth_flows
+from .oauth import AqaraOAuthError, AqaraOAuthSettings, oauth_flows
 from .persistence import AqaraConfigStore
 from .security import redact_recursive
 
@@ -111,11 +113,11 @@ _automation_ledger_path = Path(
         "/.piphinetwork/automation-actions.sqlite3",
     )
 )
-automation_registry = AutomationRegistry(
-    idempotency_store=SQLiteAutomationIdempotencyStore(_automation_ledger_path)
-)
 config_store = AqaraConfigStore(
     Path(os.getenv("PIPHI_AQARA_CONFIG_STORE", "/var/lib/piphi/aqara/configs.json"))
+)
+automation_registry = AutomationRegistry(
+    idempotency_store=SQLiteAutomationIdempotencyStore(_automation_ledger_path)
 )
 cloud_operation_semaphore = asyncio.Semaphore(MAX_CONCURRENT_CLOUD_OPERATIONS)
 poll_tasks: dict[str, asyncio.Task[Any]] = {}
@@ -181,7 +183,7 @@ BOOLEAN_CAPABILITIES = {
     "carbon_monoxide_detected",
     "connected",
 }
-DEFAULT_ALLOWED_WIDGETS = ["sensor-card", "stat", "line-chart", "tile"]
+DEFAULT_ALLOWED_WIDGETS = ["stat", "line-chart", "tile"]
 ELECTRICAL_CAPABILITIES = {"power_w", "energy_kwh", "voltage_v", "current_a", "frequency_hz", "power_factor"}
 CAMERA_WIDGET_CAPABILITIES = {"privacy_mode", "recording_enabled", "person_detected", "audio_detected", "doorbell_pressed"}
 CAMERA_EVENT_CAPABILITIES = {"motion_detected", "person_detected", "audio_detected", "doorbell_pressed"}
@@ -224,6 +226,11 @@ class AqaraCloudConfig(RuntimeConfig):
     device_model: str | None = None
     poll_interval_seconds: int = Field(default=DEFAULT_POLL_INTERVAL_SECONDS, ge=60, le=86400)
 
+    @field_validator("app_id", "key_id", "open_id")
+    @classmethod
+    def normalize_identity(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
 
 class DeconfigurePayload(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
@@ -242,6 +249,7 @@ async def reset_runtime_state() -> None:
         except asyncio.CancelledError:
             pass
     poll_tasks.clear()
+    _grants.clear()
     poll_status.clear()
     processed_push_msg_ids.clear()
     processed_push_msg_id_set.clear()
@@ -270,13 +278,172 @@ async def reset_runtime_state() -> None:
     oauth_flows.clear()
 
 
-def _persist_active_configs() -> None:
-    configs = {
-        config_id: dict(entry.get("config") or {})
-        for config_id, entry in registry.entries.items()
-        if isinstance(entry.get("config"), dict)
+def _check_runtime_scope(payload: object) -> None:
+    if os.getenv("PIPHI_RUNTIME_MODE") != "managed":
+        return
+    owner = os.getenv("PIPHI_CONTAINER_ID", "").strip()
+    if not owner or getattr(payload, "container_id", None) not in (None, owner):
+        raise HTTPException(status_code=403, detail="runtime identity mismatch")
+
+
+class _GrantIdentityChanged(AqaraCloudAuthError):
+    """The provider issued a replacement for a different account."""
+
+
+class _Grant:
+    """Concurrent operations sharing a grant get one refresh attempt."""
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.attempted = False
+        self.tokens: AqaraAuthTokens | None = None
+
+
+# Keep no grant material once the last operation for that grant finishes.
+_grants: WeakValueDictionary[tuple[str, ...], _Grant] = WeakValueDictionary()
+
+
+def _identity(record: dict[str, Any]) -> tuple[str, ...]:
+    return (
+        str(record.get("region", "us")).strip().lower(),
+        *(str(record.get(key) or "").strip() for key in ("app_id", "key_id", "open_id")),
+    )
+
+
+def _fingerprint(token: str) -> str:
+    return hashlib.sha256(token.strip().encode()).hexdigest()
+
+
+def _grant(credentials: AqaraCloudCredentials) -> _Grant:
+    fingerprint = _fingerprint(credentials.refresh_token or credentials.access_token)
+    key = (credentials.region, credentials.app_id, credentials.key_id, credentials.open_id, fingerprint)
+    return _grants.setdefault(key, _Grant())
+
+
+class _RefreshUncertain(AqaraCloudAuthError):
+    def __init__(self) -> None:
+        super().__init__("Aqara refresh outcome uncertain. Reauthenticate with a fresh authorization.")
+
+
+def _blocked(token: str | None) -> bool:
+    return bool(token and _fingerprint(token) in config_store.uncertain_refresh)
+
+
+def _matches_grant(record: dict[str, Any], credentials: AqaraCloudCredentials) -> bool:
+    return _identity(record) == (
+        credentials.region, credentials.app_id, credentials.key_id, credentials.open_id,
+    ) and record.get("refresh_token") == credentials.refresh_token
+
+
+def _grant_target(records: dict[str, dict[str, Any]], credentials: AqaraCloudCredentials) -> str | None:
+    if not credentials.refresh_token:
+        return None
+    return next((key for key, record in records.items() if _matches_grant(record, credentials)), None)
+
+
+def _save_rotation(
+    previous: AqaraCloudCredentials, refreshed: AqaraCloudCredentials, *, target: str | None,
+) -> bool:
+    """Save all surviving grant holders; separately authorize the caller's retry."""
+    updates = {
+        "access_token": refreshed.access_token, "refresh_token": refreshed.refresh_token,
+        "open_id": refreshed.open_id, "app_id": refreshed.app_id, "key_id": refreshed.key_id,
     }
-    config_store.save(configs)
+    configs = config_store.load()
+    changed = []
+    for config_id, record in configs.items():
+        if config_id == target and record.get("access_token") != previous.access_token:
+            continue
+        if _matches_grant(record, previous):
+            record.update(updates)
+            changed.append(config_id)
+    if changed or target is None:
+        # Publish successful rotation and retire its pending marker atomically.
+        marker = _fingerprint(previous.refresh_token or "")
+        config_store.uncertain_refresh.discard(marker)
+        try:
+            config_store.save(configs)
+        except (OSError, ValueError):
+            config_store.uncertain_refresh.add(marker)
+            raise
+        for config_id in changed:
+            entry = registry.get(config_id)
+            if entry and _matches_grant(entry, previous):
+                entry.update(updates)
+                entry["config"].update(updates)
+    return target is None or target in changed
+
+
+async def _refresh_grant(
+    grant: _Grant, credentials: AqaraCloudCredentials, *, target: str | None,
+) -> AqaraCloudCredentials:
+    # Removing a device cancels its poll, but the provider may already have
+    # spent the grant shared by other devices. Only the exchange and durable
+    # publication outlive that caller, never its device operation.
+    async def exchange() -> AqaraCloudCredentials | AqaraCloudError | None:
+        try:
+            return await _rotate_grant(grant, credentials, target=target)
+        except AqaraCloudError as exc:
+            # The SDK logs uncaught task exceptions verbatim. Keep provider
+            # errors on the normal request path, where they are sanitized.
+            return exc
+
+    task = create_tracked_task(exchange(), process_state=runtime.process_state)
+    refreshed = await asyncio.shield(task)
+    if isinstance(refreshed, AqaraCloudError):
+        raise refreshed
+    if refreshed is None:
+        raise AqaraCloudRequestError("Aqara grant changed during refresh; refusing a stale retry.")
+    return refreshed
+
+
+async def _rotate_grant(
+    grant: _Grant, credentials: AqaraCloudCredentials, *, target: str | None,
+) -> AqaraCloudCredentials | None:
+    async with grant.lock:
+        configs = config_store.load()
+        if target is not None:
+            saved = configs.get(target)
+            if not saved or _identity(saved) != (
+                credentials.region, credentials.app_id, credentials.key_id, credentials.open_id,
+            ):
+                raise AqaraCloudRequestError("Aqara grant no longer available.")
+            # A different device may have rotated while this request was in flight.
+            if not _matches_grant(saved, credentials) or saved.get("access_token") != credentials.access_token:
+                return _entry_credentials(saved)
+        if not credentials.refresh_token:
+            raise AqaraCloudAuthError("Aqara refresh token required.")
+        if _blocked(credentials.refresh_token):
+            raise _RefreshUncertain()
+        if grant.attempted:
+            if grant.tokens is None:
+                raise AqaraCloudRequestError("Concurrent Aqara refresh did not complete.")
+            return credentials.with_tokens(grant.tokens)
+        # A crash or a lost response can consume the grant. Keep the marker
+        # outside config rows so discovery and removed devices are covered too.
+        config_store.uncertain_refresh.add(_fingerprint(credentials.refresh_token))
+        try:
+            config_store.save(configs)
+        except OSError:
+            config_store.uncertain_refresh.discard(_fingerprint(credentials.refresh_token))
+            raise AqaraCloudRequestError("Cannot persist Aqara refresh intent.") from None
+        grant.attempted = True
+        try:
+            tokens = await cloud_client.refresh_access_token(credentials)
+        except AqaraCloudAuthError:
+            raise
+        except (AqaraCloudError, ValueError, TypeError, OSError, httpx.RequestError):
+            raise _RefreshUncertain() from None
+        if tokens.open_id and credentials.open_id and not hmac.compare_digest(tokens.open_id, credentials.open_id):
+            raise _GrantIdentityChanged("Aqara token refresh returned a different account identity.")
+        refreshed = credentials.with_tokens(tokens)
+        try:
+            if not _save_rotation(credentials, refreshed, target=target):
+                return None
+        except (OSError, ValueError):
+            raise _RefreshUncertain() from None
+        grant.tokens = tokens
+        return refreshed
 
 
 async def _resolve_credentials(
@@ -334,14 +501,15 @@ async def _resolve_credentials(
 
 
 def _entry_credentials(entry: dict[str, Any]) -> AqaraCloudCredentials:
+    region, app_id, key_id, open_id = _identity(entry)
     return AqaraCloudCredentials(
-        region=str(entry["region"]),
-        app_id=str(entry["app_id"]),
-        key_id=str(entry["key_id"]),
+        region=region,
+        app_id=app_id,
+        key_id=key_id,
         app_key=str(entry["app_key"]),
         access_token=str(entry.get("access_token") or ""),
         refresh_token=str(entry.get("refresh_token") or "") or None,
-        open_id=str(entry.get("open_id") or ""),
+        open_id=open_id,
         account=str(entry.get("account") or "") or None,
         account_type=int(entry.get("account_type") or 0),
         custom_api_domain=str(entry.get("custom_api_domain") or "") or None,
@@ -524,54 +692,57 @@ def _update_poll_status(config_id: str, **updates: Any) -> None:
     poll_status[config_id] = current
 
 
+def _require_current_entry(entry: dict[str, Any]) -> None:
+    if registry.get(entry["config_id"]) is not entry:
+        raise AqaraCloudRequestError("Aqara device was removed or replaced during refresh.")
+
+
 async def _call_with_entry_refresh(
     entry: dict[str, Any],
     operation,
 ):
+    _require_current_entry(entry)
     credentials = _entry_credentials(entry)
+    grant = _grant(credentials)
+    if not grant.lock.locked() and _blocked(credentials.refresh_token):
+        error = _RefreshUncertain()
+        _mark_reauth_required(entry, reason="refresh_uncertain", error=error)
+        raise error
     try:
-        return await operation(credentials)
+        result = await operation(credentials)
     except AqaraCloudAuthError as initial_exc:
+        _require_current_entry(entry)
         if not credentials.refresh_token:
             _mark_reauth_required(entry, reason="missing_refresh_token", error=initial_exc)
             raise
         try:
-            tokens = await cloud_client.refresh_access_token(credentials)
+            refreshed = await _refresh_grant(grant, credentials, target=entry["config_id"])
+        except _RefreshUncertain as exc:
+            _mark_reauth_required(entry, reason="refresh_uncertain", error=exc)
+            raise
+        except _GrantIdentityChanged as exc:
+            _mark_reauth_required(entry, reason="account_identity_changed", error=exc)
+            raise
         except AqaraCloudAuthError as refresh_exc:
             _mark_reauth_required(entry, reason="refresh_token_rejected", error=refresh_exc)
             raise AqaraCloudAuthError(
                 "Aqara authorization expired or was revoked. Replace the account credentials to reauthenticate."
             ) from refresh_exc
-        if tokens.open_id and credentials.open_id and not hmac.compare_digest(tokens.open_id, credentials.open_id):
-            identity_error = AqaraCloudAuthError(
-                "Aqara token refresh returned a different account identity. Reauthenticate and verify the configured region."
-            )
-            _mark_reauth_required(entry, reason="account_identity_changed", error=identity_error)
-            raise identity_error
-        refreshed = credentials.with_tokens(tokens)
-        entry["access_token"] = refreshed.access_token
-        entry["refresh_token"] = refreshed.refresh_token
-        entry["open_id"] = refreshed.open_id
-        config = dict(entry.get("config") or {})
-        config.update(
-            {
-                "access_token": refreshed.access_token,
-                "refresh_token": refreshed.refresh_token,
-                "open_id": refreshed.open_id,
-            }
-        )
-        entry["config"] = config
+        _require_current_entry(entry)
         entry.update({"auth_state": "authenticated", "reauth_reason": None, "reauth_required_at": None})
         try:
-            return await operation(refreshed)
+            result = await operation(refreshed)
         except AqaraCloudAuthError as retry_exc:
             _mark_reauth_required(entry, reason="refreshed_credentials_rejected", error=retry_exc)
             raise AqaraCloudAuthError(
                 "Aqara rejected the refreshed credentials. Replace the account credentials to reauthenticate."
             ) from retry_exc
+    _require_current_entry(entry)
+    return result
 
 
 def _mark_reauth_required(entry: dict[str, Any], *, reason: str, error: Exception) -> None:
+    _require_current_entry(entry)
     timestamp = datetime.now(tz=UTC).isoformat()
     message = _safe_error(error)
     entry.update(
@@ -602,52 +773,39 @@ def _mark_reauth_required(entry: dict[str, Any], *, reason: str, error: Exceptio
 def _capability_widgets(capabilities: list[str]) -> list[str]:
     capability_set = set(capabilities)
 
-    def ordered(*widget_ids: str) -> list[str]:
-        seen: set[str] = set()
-        result: list[str] = []
-        for widget_id in widget_ids:
-            if widget_id in seen:
-                continue
-            seen.add(widget_id)
-            result.append(widget_id)
-        return result
-
     if "cover_position" in capability_set:
-        return ordered("cover-card", "tile", "sensor-card")
+        return ["cover-card", "tile", "stat"]
     if capability_set & {"brightness_percent", "color_temperature", "hue_degrees", "saturation_percent"}:
-        return ordered("light-card", "tile", "sensor-card")
+        return ["tile", "stat"]
     if capability_set & {"target_temperature_c", "hvac_mode"}:
-        return ordered("thermostat", "room-climate-card", "tile", "sensor-card")
-    if capability_set & {"fan_speed_percent", "filter_life_percent"}:
-        return ordered("fan", "air-quality-card", "tile", "sensor-card")
+        return ["thermostat", "stat", "tile"]
+    for sensor in ("fan_speed_percent", "fan_mode", "swing_mode", "airflow_direction"):
+        if sensor in capability_set:
+            dashboard = manifest["capabilities"][sensor]["dashboard"]
+            return list(dict.fromkeys([dashboard["default_widget"], *dashboard["allowed_widgets"]]))
+    if "filter_life_percent" in capability_set:
+        return ["status-list", "stat"]
     if "switch_on" in capability_set:
         if capability_set & ELECTRICAL_CAPABILITIES:
-            return ordered("tile", "stat", "line-chart", "sensor-card")
-        return ordered("tile", "sensor-card", "stat")
+            return ["tile", "stat", "line-chart"]
+        return ["tile", "stat"]
     if capability_set & ELECTRICAL_CAPABILITIES:
-        return ordered("stat", "line-chart", "sensor-card", "tile")
+        return list(DEFAULT_ALLOWED_WIDGETS)
     if capability_set & CAMERA_WIDGET_CAPABILITIES:
         widgets = ["camera"]
         if capability_set & CAMERA_EVENT_CAPABILITIES:
             widgets.append("camera-events-card")
-        widgets.extend(["tile", "sensor-card"])
-        return ordered(*widgets)
+        return [*widgets, "tile", "stat"]
     if capability_set & {"locked", "tamper_detected", "lock_jammed"}:
-        return ordered("access-control-card", "tile", "sensor-card")
+        return ["access-control-card", "tile", "stat"]
     if "battery_low" in capability_set:
-        return ordered("device-health-card", "maintenance-card", "tile", "sensor-card")
+        return ["status-list", "tile", "stat"]
     if capability_set & {"leak_detected", "smoke_alarm", "gas_alarm", "carbon_monoxide_detected"}:
-        return ordered("safety-overview-card", "sensor-card", "tile")
+        return ["safety-overview-card", "stat", "tile"]
     if capability_set & {"temperature_c", "humidity_percent", "co2_ppm", "voc_ppb", "pm1_ugm3", "pm25_ugm3", "pm10_ugm3"}:
-        widgets: list[str] = []
-        if capability_set & {"temperature_c", "humidity_percent"}:
-            widgets.append("room-climate-card")
-        if capability_set & {"co2_ppm", "voc_ppb", "pm1_ugm3", "pm25_ugm3", "pm10_ugm3"}:
-            widgets.append("air-quality-card")
-        widgets.extend(["sensor-card", "stat", "line-chart"])
-        return ordered(*widgets)
+        return ["stat", "line-chart"]
     if "presence_detected" in capability_set or "motion_detected" in capability_set:
-        return ordered("presence-card", "tile", "sensor-card")
+        return ["presence-card", "tile", "stat"]
     return list(DEFAULT_ALLOWED_WIDGETS)
 
 
@@ -804,6 +962,9 @@ def _build_trait_snapshot(
     }
     state: dict[str, Any] = {}
     capabilities: set[str] = set()
+    sample_times: dict[str, str | None] = {}
+    trait_times: dict[str, int] = {}
+    trait_sources: dict[str, str] = {}
     # Consequential trait writes are disabled until an authoritative,
     # package-reviewed per-model allowlist is available.
     command_bindings: dict[str, dict[str, Any]] = {}
@@ -830,10 +991,19 @@ def _build_trait_snapshot(
         if label is None:
             continue
         state[capability] = label
+        trait_sources[capability] = _trait_code_path(info)
+        millis = _timestamp_millis(value.timestamp_ms)
+        sample_times[capability] = _iso_timestamp_from_millis(millis)
+        if millis is not None:
+            trait_times[trait_sources[capability]] = millis
         capabilities.add(capability)
 
+    if trait_times:
+        state["raw_trait_timestamps_ms"] = trait_times
     return {
         "state": state,
+        "sample_times": sample_times,
+        "trait_sources": trait_sources,
         "capabilities": sorted(capabilities),
         "command_bindings": command_bindings,
     }
@@ -1049,38 +1219,78 @@ async def _refresh_scene_bindings(entry: dict[str, Any]) -> None:
     _cache_discovered_scenes(entry, scenes)
 
 
+TelemetryGroups = dict[str, dict[str, Any]]
+
+
 def _schedule_state_telemetry(
     *,
     entry: dict[str, Any],
-    state: dict[str, Any],
-    capabilities: list[str],
-    units: dict[str, str] | None,
+    groups: TelemetryGroups,
+    connected: bool,
 ) -> None:
-    metrics = {**{cap: state.get(cap) for cap in capabilities}, "connected": bool(state.get("connected", True)), "read_failed": False}
-    filtered_metrics, filtered_units = _filtered_telemetry_payload(metrics=metrics, units=units)
-    schedule_telemetry_delivery(
-        process_state=runtime.process_state,
-        telemetry_client=telemetry_client,
-        auth_context=runtime.auth,
-        config_id=str(entry["config_id"]),
-        device_id=str(entry["did"]),
-        metrics=filtered_metrics,
-        container_id=entry.get("container_id"),
-        units=filtered_units,
-        timestamp=str(state.get("sampled_at") or datetime.now(tz=UTC).isoformat()),
-        on_error=_handle_telemetry_delivery_error,
-        on_skipped=_handle_telemetry_delivery_skipped,
+    groups.setdefault(datetime.now(tz=UTC).isoformat(), {}).update(
+        connected=connected, read_failed=False
     )
+    for timestamp, metrics in groups.items():
+        filtered_metrics, filtered_units = _filtered_telemetry_payload(metrics=metrics, units=CAPABILITY_UNITS)
+        schedule_telemetry_delivery(
+            process_state=runtime.process_state,
+            telemetry_client=telemetry_client,
+            auth_context=runtime.auth,
+            config_id=str(entry["config_id"]),
+            device_id=str(entry["did"]),
+            metrics=filtered_metrics,
+            container_id=entry.get("container_id"),
+            units=filtered_units,
+            timestamp=timestamp,
+            on_error=_handle_telemetry_delivery_error,
+            on_skipped=_handle_telemetry_delivery_skipped,
+        )
 
 
-def _iso_timestamp_from_millis(raw_time: Any) -> str:
-    try:
-        millis = int(str(raw_time or "").strip())
-    except (TypeError, ValueError):
-        return datetime.now(tz=UTC).isoformat()
-    if millis <= 0:
-        return datetime.now(tz=UTC).isoformat()
+def _timestamp_millis(raw_time: Any) -> int | None:
+    if isinstance(raw_time, str):
+        text = raw_time.strip()
+        if len(text) > 13 or not text.isascii() or not text.isdecimal():
+            return None
+        raw_time = int(text)
+    if type(raw_time) is not int or not 0 < raw_time <= int(datetime.now(tz=UTC).timestamp() * 1000):
+        return None
+    return raw_time
+
+
+def _iso_timestamp_from_millis(raw_time: Any) -> str | None:
+    millis = _timestamp_millis(raw_time)
+    if millis is None:
+        return None
     return datetime.fromtimestamp(millis / 1000.0, tz=UTC).isoformat()
+
+
+def _accept_report_time(
+    state: dict[str, Any], kind: str, key: str, millis: int | None, *, event_only: bool = False
+) -> bool:
+    times_key = f"raw_{kind}_timestamps_ms"
+    watermark_key = f"{kind}_watermarks_ms"
+    times = dict(state.get(times_key) or {})
+    watermarks = dict(state.get(watermark_key) or {})
+    previous = _timestamp_millis(watermarks.get(key, times.get(key)))
+    if previous is not None:
+        # Distinct button actions may share a millisecond or lack a time.
+        # Replacing dated state, however, requires strictly newer evidence.
+        if event_only:
+            stale = millis is not None and millis < previous
+        else:
+            stale = millis is None or millis <= previous
+        if stale:
+            _mark_push_stale()
+            return False
+    if millis is None:
+        return True
+    times[key] = millis
+    watermarks[key] = millis
+    state[times_key] = times
+    state[watermark_key] = watermarks
+    return True
 
 
 def _sanitized_trigger_source(value: Any) -> dict[str, Any] | None:
@@ -1122,8 +1332,8 @@ def _emit_camera_transition_events(
     entry: dict[str, Any],
     previous_state: dict[str, Any],
     current_state: dict[str, Any],
+    sample_times: dict[str, str | None],
 ) -> None:
-    sampled_at = str(current_state.get("sampled_at") or "")
     for capability, event_types in (
         ("motion_detected", ("aqara.camera.motion.detected", "aqara.camera.motion.cleared")),
         ("person_detected", ("aqara.camera.person.detected", "aqara.camera.person.cleared")),
@@ -1132,7 +1342,7 @@ def _emit_camera_transition_events(
         ("privacy_mode", ("aqara.camera.privacy_mode.enabled", "aqara.camera.privacy_mode.disabled")),
         ("recording_enabled", ("aqara.camera.recording.enabled", "aqara.camera.recording.disabled")),
     ):
-        if capability not in previous_state or capability not in current_state:
+        if capability not in sample_times or capability not in previous_state or capability not in current_state:
             continue
         previous_value = previous_state.get(capability)
         current_value = current_state.get(capability)
@@ -1146,7 +1356,7 @@ def _emit_camera_transition_events(
             event_type=event_type,
             previous_value=previous_value,
             current_value=current_value,
-            sampled_at=sampled_at or None,
+            sampled_at=sample_times.get(capability),
             capability=capability,
         )
 
@@ -1156,8 +1366,8 @@ def _emit_security_transition_events(
     entry: dict[str, Any],
     previous_state: dict[str, Any],
     current_state: dict[str, Any],
+    sample_times: dict[str, str | None],
 ) -> None:
-    sampled_at = str(current_state.get("sampled_at") or "")
     for capability, event_types, severity in (
         (
             "smoke_alarm",
@@ -1185,7 +1395,7 @@ def _emit_security_transition_events(
             "critical",
         ),
     ):
-        if capability not in previous_state or capability not in current_state:
+        if capability not in sample_times or capability not in previous_state or capability not in current_state:
             continue
         previous_value = previous_state.get(capability)
         current_value = current_state.get(capability)
@@ -1200,7 +1410,7 @@ def _emit_security_transition_events(
             event_type=event_types[0] if current_value else event_types[1],
             previous_value=previous_value,
             current_value=current_value,
-            sampled_at=sampled_at or None,
+            sampled_at=sample_times.get(capability),
             capability=capability,
             severity=severity,
         )
@@ -1236,19 +1446,25 @@ def _persist_state(
     config_id: str,
     entry: dict[str, Any],
     state: dict[str, Any],
-    units: dict[str, str] | None = None,
+    previous_state: dict[str, Any] | None = None,
+    sample_times: dict[str, str | None] | None = None,
+    pending: TelemetryGroups | None = None,
     emit_camera_events: bool = True,
     emit_resource_events: list[dict[str, Any]] | None = None,
 ) -> None:
-    previous_state = _existing_state(config_id)
+    if previous_state is None:
+        previous_state = _existing_state(config_id)
     current_state = redact_recursive(state, secret_values=_known_private_values())
     registry.update_state(config_id, current_state)
     if emit_camera_events and {"privacy_mode", "recording_enabled", "motion_detected", "person_detected", "audio_detected", "doorbell_pressed"} & set(current_state):
-        _emit_camera_transition_events(entry=entry, previous_state=previous_state, current_state=current_state)
+        _emit_camera_transition_events(
+            entry=entry, previous_state=previous_state, current_state=current_state, sample_times=sample_times or {}
+        )
     _emit_security_transition_events(
         entry=entry,
         previous_state=previous_state,
         current_state=current_state,
+        sample_times=sample_times or {},
     )
     for resource_event in emit_resource_events or []:
         capability = str(resource_event.get("capability") or "").strip()
@@ -1264,33 +1480,20 @@ def _persist_state(
             previous_value=previous_value,
             current_value=current_value,
             resource_id=str(resource_event.get("resource_id") or ""),
-            sampled_at=str(resource_event.get("sampled_at") or current_state.get("sampled_at") or ""),
+            sampled_at=resource_event.get("sampled_at"),
             trigger_source=resource_event.get("trigger_source") if isinstance(resource_event.get("trigger_source"), dict) else None,
             event_type=str(resource_event.get("event_type") or "aqara.resource_report"),
         )
-    _schedule_state_telemetry(
-        entry=entry,
-        state=current_state,
-        capabilities=list(entry.get("capabilities") or []),
-        units=units,
-    )
-
-
-def _snapshot_timestamp(values: list[AqaraResourceValue]) -> str:
-    if not values:
-        return datetime.now(tz=UTC).isoformat()
-    latest = max((value.timestamp_ms or 0) for value in values)
-    if latest <= 0:
-        return datetime.now(tz=UTC).isoformat()
-    return datetime.fromtimestamp(latest / 1000.0, tz=UTC).isoformat()
-
-
-def _timestamp_millis(raw_time: Any) -> int | None:
-    try:
-        millis = int(str(raw_time or "").strip())
-    except (TypeError, ValueError):
-        return None
-    return millis if millis > 0 else None
+    # Capture each reported value before the next item mutates the cache.
+    # Cached siblings and undated values have no evidence in this report.
+    groups = pending if pending is not None else {}
+    for capability, timestamp in (sample_times or {}).items():
+        if timestamp is not None and current_state.get(capability) is not None:
+            groups.setdefault(timestamp, {})[capability] = current_state[capability]
+    if pending is None:
+        _schedule_state_telemetry(
+            entry=entry, groups=groups, connected=bool(current_state.get("connected", True))
+        )
 
 
 def _build_snapshot(
@@ -1306,11 +1509,15 @@ def _build_snapshot(
     units: dict[str, str] = {}
     raw_resources: dict[str, Any] = {}
     raw_resource_timestamps_ms: dict[str, int] = {}
+    sample_times: dict[str, str | None] = {}
     resource_by_id = {resource.resource_id: resource for resource in resources}
     for value in values:
+        if value.resource_id in raw_resources:
+            continue
         raw_resources[value.resource_id] = value.value
-        if value.timestamp_ms and value.timestamp_ms > 0:
-            raw_resource_timestamps_ms[value.resource_id] = int(value.timestamp_ms)
+        millis = _timestamp_millis(value.timestamp_ms)
+        if millis is not None:
+            raw_resource_timestamps_ms[value.resource_id] = millis
         resource = resource_by_id.get(value.resource_id)
         if resource is None:
             continue
@@ -1318,14 +1525,14 @@ def _build_snapshot(
         if not capability or capability in capability_bindings:
             continue
         capability_bindings[capability] = value.resource_id
+        sample_times[capability] = _iso_timestamp_from_millis(millis)
         state[capability] = _normalize_capability_value(capability, value.value)
         unit = CAPABILITY_UNITS.get(capability)
         if unit:
             units[capability] = unit
     state.update(
         {
-            "sampled_at": _snapshot_timestamp(values),
-            "connected": bool(int(entry.get("device_state") or 1)),
+            "connected": bool(int(entry["device_state"])) if entry.get("device_state") is not None else True,
             "data_quality": "fresh",
             "did": entry["did"],
             "device_model": entry.get("device_model"),
@@ -1341,6 +1548,9 @@ def _build_snapshot(
     command_bindings: dict[str, dict[str, Any]] = {}
     trait_snapshot = _build_trait_snapshot(traits=list(traits or []), values=list(trait_values or []))
     state.update(trait_snapshot["state"])
+    sample_times.update(trait_snapshot["sample_times"])
+    times = set(sample_times.values())
+    state["sampled_at"] = times.pop() if len(times) == 1 else None
     capabilities = sorted(set(capabilities) | set(trait_snapshot["capabilities"]))
     command_bindings.update(trait_snapshot["command_bindings"])
     return {
@@ -1348,6 +1558,8 @@ def _build_snapshot(
         "units": units,
         "capabilities": capabilities,
         "capability_bindings": capability_bindings,
+        "trait_sources": trait_snapshot["trait_sources"],
+        "sample_times": sample_times,
         "command_bindings": command_bindings,
         "trait_definitions": [_serialize_trait_info(trait) for trait in traits or []],
         "trait_bindings": _build_trait_push_bindings(list(traits or [])),
@@ -1389,7 +1601,61 @@ async def _fetch_device_snapshot(
     return await _call_with_entry_refresh(entry, operation)
 
 
-def _update_state_snapshot(*, config_id: str, entry: dict[str, Any], snapshot: dict[str, Any]) -> None:
+def _reconcile_poll(snapshot: dict[str, Any], previous: dict[str, Any]) -> None:
+    """Merge against the state at publication, including pushes received during the read."""
+    state = snapshot["state"]
+    raw = state["raw_resources"]
+    prior_raw = previous.get("raw_resources") or {}
+    for kind, sources in (
+        ("resource", snapshot["capability_bindings"]),
+        ("trait", snapshot["trait_sources"]),
+    ):
+        times_key = f"raw_{kind}_timestamps_ms"
+        watermark_key = f"{kind}_watermarks_ms"
+        prior_times = previous.get(times_key) or {}
+        protected = previous.get(watermark_key) or {}
+        incoming = state.get(times_key, {})
+        capabilities = {key: cap for cap, key in sources.items()}
+        watermarks = {}
+        for key, latest in {**prior_times, **protected}.items():
+            observed = incoming.get(key)
+            if observed is not None and observed > latest:
+                continue
+            capability = capabilities.get(key)
+            if capability is not None:
+                # Restored values are neither new measurements nor transitions.
+                snapshot["sample_times"].pop(capability, None)
+                state["sampled_at"] = None
+            if kind == "resource" and key in raw and key in prior_raw and prior_times.get(key) == latest:
+                # Several resource IDs can map to the same capability. The
+                # previous winner need not be the winner of this poll.
+                raw[key] = prior_raw[key]
+                incoming[key] = latest
+                if capability is not None:
+                    state[capability] = _normalize_capability_value(capability, raw[key])
+            elif kind == "trait" and capability in previous and prior_times.get(key) == latest:
+                state[capability] = previous[capability]
+                incoming[key] = latest
+            else:
+                # Keep the ordering guard even if its source disappeared.
+                watermarks[key] = latest
+                if capability is not None:
+                    state.pop(capability, None)
+                incoming.pop(key, None)
+                if kind == "resource":
+                    raw.pop(key, None)
+        if watermarks:
+            state[watermark_key] = watermarks
+        if incoming:
+            state[times_key] = incoming
+
+
+def _update_state_snapshot(
+    *, config_id: str, entry: dict[str, Any], snapshot: dict[str, Any], same_scope: bool = True
+) -> None:
+    previous = _existing_state(config_id) if same_scope else {}
+    if previous:
+        _reconcile_poll(snapshot, previous)
     entry["capabilities"] = list(snapshot["capabilities"])
     entry["capability_bindings"] = dict(snapshot["capability_bindings"])
     entry["command_bindings"] = dict(snapshot["command_bindings"])
@@ -1399,7 +1665,8 @@ def _update_state_snapshot(*, config_id: str, entry: dict[str, Any], snapshot: d
         config_id=config_id,
         entry=entry,
         state=dict(snapshot["state"]),
-        units=dict(snapshot["units"]),
+        previous_state=previous,
+        sample_times=snapshot["sample_times"],
     )
 
 
@@ -1417,86 +1684,88 @@ async def _read_and_store(config_id: str) -> dict[str, Any]:
         trait_values=trait_values,
     )
     _update_state_snapshot(config_id=config_id, entry=entry, snapshot=snapshot)
-    _update_poll_status(config_id, last_poll_succeeded=snapshot["state"]["sampled_at"], last_poll_error=None)
+    _update_poll_status(config_id, last_poll_succeeded=datetime.now(tz=UTC).isoformat(), last_poll_error=None)
     return snapshot
 
 
-async def _poll_config(config_id: str, interval_seconds: int) -> None:
-    first_iteration = True
-    while True:
+async def _poll_config(
+    config_id: str, interval_seconds: int, *, origin: dict[str, Any] | None = None
+) -> None:
+    entry = registry.get(config_id) if origin is None else origin
+    if entry is None or registry.get(config_id) is not entry:
+        return
+    _update_poll_status(config_id, next_poll_due=asyncio.get_running_loop().time() + interval_seconds)
+    while registry.get(config_id) is entry:
+        await asyncio.sleep(interval_seconds)
+        if registry.get(config_id) is not entry:
+            return
         try:
-            if first_iteration:
-                first_iteration = False
-                _update_poll_status(config_id, next_poll_due=(asyncio.get_running_loop().time() + interval_seconds))
-                await asyncio.sleep(interval_seconds)
             snapshot = await _read_and_store(config_id)
+            if registry.get(config_id) is not entry:
+                return
             _update_poll_status(config_id, next_poll_due=(asyncio.get_running_loop().time() + interval_seconds))
             _schedule_runtime_event_delivery(
                 event_type="aqara.cloud.snapshot.updated",
-                device=registry.get(config_id) or {"config_id": config_id},
+                device=entry,
                 payload={"sampled_at": snapshot["state"]["sampled_at"]},
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            entry = registry.get(config_id)
-            if entry is not None:
-                error_message = _safe_error(exc)
-                auth_state = str(entry.get("auth_state") or "authenticated")
-                last_good = _existing_state(config_id)
-                last_good.update(
-                    {
-                        "connected": False,
-                        "data_quality": "stale" if last_good.get("sampled_at") else "unavailable",
-                        "last_good_at": last_good.get("sampled_at"),
-                        "did": entry["did"],
-                        "device_model": entry.get("device_model"),
-                        "name": _entry_name(entry),
-                        "last_error": error_message,
-                        "auth_state": auth_state,
-                        "reauth_reason": entry.get("reauth_reason"),
-                    }
-                )
-                registry.update_state(
-                    config_id,
-                    last_good,
-                )
-                schedule_telemetry_delivery(
-                    process_state=runtime.process_state,
-                    telemetry_client=telemetry_client,
-                    auth_context=runtime.auth,
-                    config_id=str(config_id),
-                    device_id=str(entry["did"]),
-                    metrics={"connected": False, "read_failed": True},
-                    container_id=entry.get("container_id"),
-                    timestamp=registry.state_snapshots.get(config_id, {}).get("last_updated"),
-                    on_error=_handle_telemetry_delivery_error,
-                    on_skipped=_handle_telemetry_delivery_skipped,
-                )
-                _schedule_runtime_event_delivery(
-                    event_type="aqara.cloud.snapshot.failed",
-                    device=entry,
-                    payload={"error": error_message, "auth_state": auth_state},
-                    severity="warning",
-                )
-                _update_poll_status(config_id, last_poll_error=error_message, auth_state=auth_state)
-        await asyncio.sleep(interval_seconds)
+            if registry.get(config_id) is not entry:
+                return
+            error_message = _safe_error(exc)
+            auth_state = str(entry.get("auth_state") or "authenticated")
+            last_good = _existing_state(config_id)
+            last_good.update(
+                {
+                    "connected": False,
+                    "data_quality": "stale" if last_good.get("sampled_at") else "unavailable",
+                    "last_good_at": last_good.get("sampled_at"),
+                    "did": entry["did"],
+                    "device_model": entry.get("device_model"),
+                    "name": _entry_name(entry),
+                    "last_error": error_message,
+                    "auth_state": auth_state,
+                    "reauth_reason": entry.get("reauth_reason"),
+                }
+            )
+            registry.update_state(config_id, last_good)
+            schedule_telemetry_delivery(
+                process_state=runtime.process_state,
+                telemetry_client=telemetry_client,
+                auth_context=runtime.auth,
+                config_id=str(config_id),
+                device_id=str(entry["did"]),
+                metrics={"connected": False, "read_failed": True},
+                container_id=entry.get("container_id"),
+                timestamp=registry.state_snapshots.get(config_id, {}).get("last_updated"),
+                on_error=_handle_telemetry_delivery_error,
+                on_skipped=_handle_telemetry_delivery_skipped,
+            )
+            _schedule_runtime_event_delivery(
+                event_type="aqara.cloud.snapshot.failed",
+                device=entry,
+                payload={"error": error_message, "auth_state": auth_state},
+                severity="warning",
+            )
+            _update_poll_status(config_id, last_poll_error=error_message, auth_state=auth_state)
 
 
 async def _list_devices_with_credentials(
     credentials: AqaraCloudCredentials,
 ) -> tuple[list[AqaraCloudDevice], AqaraCloudCredentials]:
+    grant = _grant(credentials)
+    # Discovery may be for a brand new account with no durable target yet.
+    target = _grant_target(config_store.load(), credentials) or _grant_target(registry.entries, credentials)
+    if not grant.lock.locked() and _blocked(credentials.refresh_token):
+        raise _RefreshUncertain()
     try:
         return await cloud_client.list_devices(credentials), credentials
     except AqaraCloudAuthError:
         if not credentials.refresh_token:
             raise
-        tokens = await cloud_client.refresh_access_token(credentials)
-        if tokens.open_id and credentials.open_id and not hmac.compare_digest(tokens.open_id, credentials.open_id):
-            raise AqaraCloudAuthError(
-                "Aqara token refresh returned a different account identity. Reauthenticate and verify the configured region."
-            )
-        refreshed = credentials.with_tokens(tokens)
+        refreshed = await _refresh_grant(grant, credentials, target=target)
         return await cloud_client.list_devices(refreshed), refreshed
 
 
@@ -1511,8 +1780,19 @@ async def _ensure_known_device(
     raise HTTPException(status_code=404, detail=f"Aqara device {config.did} was not found for the provided credentials.")
 
 
-async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
+def _check_snapshot_generation(generation: int | None) -> None:
+    if generation is None:
+        return
+    for latest in (config_store.generation, runtime.process_state.current_generation):
+        if latest is not None and generation < latest:
+            raise HTTPException(status_code=409, detail="A newer Aqara snapshot was already applied.")
+
+
+async def apply_config(config: AqaraCloudConfig, *, snapshot_generation: int | None = None) -> dict[str, Any]:
+    _check_runtime_scope(config)
     config_id = _config_id(config)
+    before = config_store.load()
+    _check_snapshot_generation(snapshot_generation)
     oauth_session = str(config.oauth_session or "").strip()
     reauth_target: str | None = None
     if oauth_session:
@@ -1542,7 +1822,7 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
     existing = registry.get(config_id)
     if existing is None and len(registry.ids()) >= MAX_ACTIVE_CONFIGS:
         raise HTTPException(status_code=429, detail=f"At most {MAX_ACTIVE_CONFIGS} Aqara configs may be active.")
-    if reauth_target and existing is None:
+    if reauth_target and existing is None and config_id not in before:
         raise HTTPException(status_code=404, detail="Unknown Aqara reauthentication target.")
     if existing is not None:
         existing_region = str(existing.get("region") or "").strip().lower()
@@ -1566,6 +1846,18 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
         auth_code=config.auth_code,
         custom_api_domain=config.custom_api_domain,
     )
+    saved = before.get(config_id)
+    if saved and (existing is None or _blocked(saved.get("refresh_token"))):
+        if saved.get("did") != config.did or _identity(saved) != (
+            credentials.region, credentials.app_id, credentials.key_id, credentials.open_id,
+        ):
+            raise HTTPException(status_code=409, detail="Aqara reauthorization identity mismatch.")
+        if _blocked(saved.get("refresh_token")) and (
+            not credentials.refresh_token or credentials.access_token == saved.get("access_token")
+        ):
+            raise _RefreshUncertain()
+    # A new device can share an existing grant without having its own record.
+    source_id = config_id if config_id in before else _grant_target(before, credentials)
     device, credentials = await _ensure_known_device(config, credentials)
     if existing is not None and str(existing.get("open_id") or "") != credentials.open_id:
         raise HTTPException(status_code=409, detail="Reauthentication account identity does not match the existing config.")
@@ -1601,7 +1893,10 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
         "reauth_reason": None,
         "reauth_required_at": None,
         "config": {
-            **config.model_dump(),
+            **config.model_dump(include=set(AqaraCloudConfig.model_fields)),
+            "region": credentials.region,
+            "app_id": credentials.app_id,
+            "key_id": credentials.key_id,
             "access_token": credentials.access_token,
             "refresh_token": credentials.refresh_token,
             "open_id": credentials.open_id,
@@ -1644,15 +1939,46 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
         traits=traits,
         trait_values=trait_values,
     )
-    if existing is not None:
-        await remove_config(config_id)
-    registry.set(config_id, entry)
-    _update_state_snapshot(config_id=config_id, entry=entry, snapshot=snapshot)
-    _update_poll_status(config_id, configured_at=registry.state_snapshots[config_id]["last_updated"])
+    grant = _grant(credentials)
+    async with grant.lock:
+        # Device validation above can overlap a poll or another device's
+        # enumeration. Never write the pre-validation grant over its successor.
+        latest = config_store.load()
+        _check_snapshot_generation(snapshot_generation)
+        if config_id not in before and config_id in latest:
+            raise HTTPException(status_code=409, detail="Aqara config was created during validation.")
+        if source_id is not None and latest.get(source_id) != before[source_id]:
+            current = latest.get(source_id)
+            if not current or _identity(current) != _identity(entry):
+                raise HTTPException(status_code=409, detail="Aqara config changed during validation.")
+            for key in ("access_token", "refresh_token", "app_key"):
+                entry[key] = entry["config"][key] = current.get(key)
+        if _blocked(entry["refresh_token"]):
+            raise _RefreshUncertain()
+        # No await between the durable comparison and publication. Stop the
+        # old poll synchronously; provider unsubscription runs after the swap.
+        config_store.put(config_id, entry["config"])
+        previous = registry.get(config_id)
+        old_task = poll_tasks.pop(config_id, None)
+        if old_task is not None:
+            old_task.cancel()
+        poll_status.pop(config_id, None)
+        registry.set(config_id, entry)
+        _update_state_snapshot(
+            config_id=config_id, entry=entry, snapshot=snapshot,
+            same_scope=(
+                previous is not None and previous.get("did") == entry["did"]
+                and _identity(previous) == _identity(entry)
+            ),
+        )
+        _update_poll_status(config_id, configured_at=registry.state_snapshots[config_id]["last_updated"])
+    await _retire_config(previous, old_task)
     await _sync_resource_subscription(entry, subscribe=True)
     await _sync_trait_subscription(entry, subscribe=True)
+    if registry.get(config_id) is not entry:
+        raise HTTPException(status_code=409, detail="Aqara config was superseded during setup.")
     poll_tasks[config_id] = create_tracked_task(
-        _poll_config(config_id, entry["poll_interval_seconds"]),
+        _poll_config(config_id, entry["poll_interval_seconds"], origin=entry),
         process_state=runtime.process_state,
     )
     _schedule_runtime_event_delivery(
@@ -1665,22 +1991,28 @@ async def apply_config(config: AqaraCloudConfig) -> dict[str, Any]:
             "initial_error": None,
         },
     )
-    _persist_active_configs()
     return entry
 
 
 async def remove_config(config_id: str) -> bool:
+    deleted = config_store.remove(config_id)
     task = poll_tasks.pop(config_id, None)
     if task is not None:
         task.cancel()
+    removed = registry.remove(config_id)
+    poll_status.pop(config_id, None)
+    await _retire_config(removed, task)
+    return removed is not None or deleted
+
+
+async def _retire_config(removed: dict[str, Any] | None, task: asyncio.Task[Any] | None) -> None:
+    if task is not None:
         try:
             await task
         except asyncio.CancelledError:
             pass
-    removed = registry.remove(config_id)
-    poll_status.pop(config_id, None)
     if removed is None:
-        return False
+        return
     await _sync_resource_subscription(removed, subscribe=False)
     await _sync_trait_subscription(removed, subscribe=False)
     _schedule_runtime_event_delivery(
@@ -1688,8 +2020,6 @@ async def remove_config(config_id: str) -> bool:
         device=removed,
         payload={"did": removed.get("did")},
     )
-    _persist_active_configs()
-    return True
 
 
 async def _discover_devices(
@@ -1727,16 +2057,17 @@ async def _discover_devices(
 
 
 def _raise_http_for_cloud_error(exc: AqaraCloudError) -> None:
-    message = _safe_error(exc)
+    if isinstance(exc, _RefreshUncertain):
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
     if isinstance(exc, AqaraCloudAuthError):
         raise HTTPException(
             status_code=401,
             detail="Aqara credentials were rejected. Replace the credentials and verify the configured account region.",
         ) from exc
     if isinstance(exc, AqaraCloudRateLimitError):
-        raise HTTPException(status_code=429, detail=message) from exc
+        raise HTTPException(status_code=429, detail="Aqara cloud rate limit exceeded.") from exc
     if isinstance(exc, AqaraCloudRequestError):
-        raise HTTPException(status_code=502, detail=message) from exc
+        raise HTTPException(status_code=502, detail="Aqara cloud request failed.") from exc
     raise exc
 
 
@@ -1946,6 +2277,7 @@ async def discover(request: Request, payload: IntegrationDiscoveryRequest | None
 
 @router.post("/config")
 async def config(payload: AqaraCloudConfig, request: Request) -> RuntimeConfigApplyResponse:
+    _check_runtime_scope(payload)
     sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     try:
         entry = await apply_config(payload)
@@ -1958,29 +2290,101 @@ async def config(payload: AqaraCloudConfig, request: Request) -> RuntimeConfigAp
     )
 
 
+async def _apply_replayed_config(item: AqaraCloudConfig, *, generation: int | None) -> None:
+    # Snapshot generations describe Core config changes, not provider token
+    # rotations. Reauthorization is explicit via /config.
+    saved = config_store.load().get(_config_id(item))
+    if saved:
+        region, app_id, key_id, open_id = _identity(saved)
+        if (
+            saved.get("did") != item.did or region != item.region.strip().lower()
+            or (item.open_id and open_id != item.open_id)
+            or (item.app_id and app_id != item.app_id)
+            or (item.key_id and key_id != item.key_id)
+        ):
+            raise HTTPException(status_code=409, detail="Aqara snapshot identity mismatch")
+        item = item.model_copy(update={
+            key: saved.get(key) for key in (
+                "app_id", "key_id", "app_key", "open_id", "access_token", "refresh_token",
+            )
+        } | {"auth_code": None, "oauth_session": None})
+    await apply_config(item, snapshot_generation=generation)
+    _check_snapshot_generation(generation)
+
+
+async def apply_startup_snapshot(payload: RuntimeConfigSnapshot) -> None:
+    # The SDK converts the startup GET into unversioned rows. Omission in
+    # that response is not evidence that a local grant has been revoked.
+    _check_runtime_scope(payload)
+    if config_sync.is_stale(payload):
+        return
+    failed = False
+    for item in payload.configs:
+        try:
+            await _apply_replayed_config(AqaraCloudConfig.model_validate(item.model_dump()), generation=payload.generation)
+        except (HTTPException, ValidationError, AqaraCloudError, AqaraOAuthError) as exc:
+            failed = True
+            logger.warning("aqara_startup_snapshot_entry_failed error_type=%s", type(exc).__name__)
+    if not failed and payload.generation is not None:
+        for config_id in payload.deleted_config_ids:
+            await remove_config(config_id)
+        config_store.mark_generation(payload.generation)
+        config_sync.mark_generation(payload.generation)
+
+
 async def apply_runtime_config_snapshot(payload: RuntimeConfigSnapshot) -> RuntimeConfigSyncResponse:
-    typed_snapshot = payload.model_copy(
-        update={
-            "configs": validate_typed_configs(
-                [config.model_dump() if hasattr(config, "model_dump") else config for config in payload.configs],
-                AqaraCloudConfig,
-            ),
-        }
-    )
-    return await config_sync.apply_snapshot(
+    _check_runtime_scope(payload)
+    try:
+        configs = validate_typed_configs(payload.configs, AqaraCloudConfig)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid Aqara config snapshot") from None
+    for item in configs:
+        _check_runtime_scope(item)
+    typed_snapshot = payload.model_copy(update={
+        "configs": [item.model_copy(update={"id": _config_id(item)}) for item in configs],
+    })
+
+    # The SDK diffs and removes before applying. Defer destructive changes
+    # until all incoming records pass identity checks and provider reads.
+    pending_removals: list[str] = []
+
+    async def defer_removal(config_id: str) -> bool:
+        pending_removals.append(config_id)
+        return True
+
+    async def apply_item(item: AqaraCloudConfig) -> None:
+        await _apply_replayed_config(item, generation=payload.generation)
+
+    active_ids = list(config_store.load())
+    durable = config_store.generation
+    current = runtime.process_state.current_generation
+    if durable is not None and (current is None or durable > current):
+        config_sync.mark_generation(durable)
+    result = await config_sync.apply_snapshot(
         snapshot=typed_snapshot,
-        active_config_ids=registry.ids(),
-        apply_config=apply_config,
-        remove_config=remove_config,
-        get_active_config_ids=registry.ids,
+        active_config_ids=active_ids,
+        apply_config=apply_item,
+        remove_config=defer_removal,
+        get_active_config_ids=lambda: [key for key in registry.ids() if key not in pending_removals],
     )
+    for config_id in pending_removals:
+        _check_snapshot_generation(payload.generation)
+        await remove_config(config_id)
+    generation = runtime.process_state.current_generation
+    if generation is not None and generation != config_store.generation:
+        config_store.mark_generation(generation)
+    return result
 
 
 @router.post("/configs/sync")
 @router.post("/config/sync")
 async def configs_sync(payload: RuntimeConfigSnapshot, request: Request) -> RuntimeConfigSyncResponse:
+    _check_runtime_scope(payload)
     sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
-    return await apply_runtime_config_snapshot(payload)
+    try:
+        return await apply_runtime_config_snapshot(payload)
+    except AqaraCloudError as exc:
+        _raise_http_for_cloud_error(exc)
 
 
 @router.post("/deconfigure")
@@ -2081,6 +2485,7 @@ async def aqara_push(request: Request) -> dict[str, Any]:
             return {"status": "ok", "handled": 0, "duplicate": True, "message_type": message_type}
         _remember_push_msg_id(dedupe_key)
     handled = 0
+    pending: dict[str, TelemetryGroups] = {}
 
     if msg_type == "spec_report":
         data_items = payload.get("data")
@@ -2127,25 +2532,17 @@ async def aqara_push(request: Request) -> dict[str, Any]:
             if action is None:
                 continue
             current_state = _existing_state(config_id)
-            incoming_timestamp_ms = _timestamp_millis(item.get("time") or payload.get("time"))
-            trait_timestamps = dict(current_state.get("raw_trait_timestamps_ms") or {})
-            existing_timestamp_ms = _timestamp_millis(trait_timestamps.get(code_path))
-            if (
-                incoming_timestamp_ms is not None
-                and existing_timestamp_ms is not None
-                and incoming_timestamp_ms < existing_timestamp_ms
-            ):
-                _mark_push_stale()
-                continue
-            if incoming_timestamp_ms is not None:
-                trait_timestamps[code_path] = incoming_timestamp_ms
-            current_state["raw_trait_timestamps_ms"] = trait_timestamps
-            sampled_at = _iso_timestamp_from_millis(item.get("time") or payload.get("time"))
+            incoming_timestamp_ms = _timestamp_millis(item.get("time"))
             capability = str(binding.get("capability") or "").strip()
+            if not _accept_report_time(
+                current_state, "trait", code_path, incoming_timestamp_ms, event_only=not capability
+            ):
+                continue
+            sampled_at = _iso_timestamp_from_millis(incoming_timestamp_ms)
             if capability:
                 current_state.update(
                     {
-                        "sampled_at": sampled_at,
+                        "sampled_at": None,
                         "connected": True,
                         "last_error": None,
                         "did": entry["did"],
@@ -2158,7 +2555,8 @@ async def aqara_push(request: Request) -> dict[str, Any]:
                     config_id=config_id,
                     entry=entry,
                     state=current_state,
-                    units={key: CAPABILITY_UNITS[key] for key in entry.get("capabilities") or [] if key in CAPABILITY_UNITS},
+                    sample_times={capability: sampled_at},
+                    pending=pending.setdefault(config_id, {}),
                     emit_resource_events=[
                         {
                             "capability": capability,
@@ -2187,10 +2585,7 @@ async def aqara_push(request: Request) -> dict[str, Any]:
                     },
                 )
             handled += 1
-        _mark_push_processed(handled=handled)
-        return {"status": "ok", "handled": handled, "duplicate": False, "message_type": msg_type}
-
-    if msg_type == "resource_report":
+    elif msg_type == "resource_report":
         data_items = payload.get("data")
         if not isinstance(data_items, list):
             _mark_push_error("resource_report missing data array")
@@ -2219,46 +2614,41 @@ async def aqara_push(request: Request) -> dict[str, Any]:
             if not capability:
                 continue
             current_state = _existing_state(config_id)
-            current_state["sampled_at"] = _iso_timestamp_from_millis(item.get("time") or payload.get("time"))
+            incoming_timestamp_ms = _timestamp_millis(item.get("time"))
+            if not _accept_report_time(current_state, "resource", resource_id, incoming_timestamp_ms):
+                continue
+            sampled_at = _iso_timestamp_from_millis(incoming_timestamp_ms)
+            current_state["sampled_at"] = None
             current_state["connected"] = True
             current_state["last_error"] = None
             current_state["did"] = entry["did"]
             current_state["device_model"] = entry.get("device_model")
             current_state["name"] = _entry_name(entry)
-            incoming_timestamp_ms = _timestamp_millis(item.get("time") or payload.get("time"))
-            existing_timestamp_ms = _timestamp_millis(
-                (current_state.get("raw_resource_timestamps_ms") or {}).get(resource_id)
-            )
-            if (
-                incoming_timestamp_ms is not None
-                and existing_timestamp_ms is not None
-                and incoming_timestamp_ms < existing_timestamp_ms
-            ):
-                _mark_push_stale()
-                continue
             raw_resources = dict(current_state.get("raw_resources") or {})
-            raw_resources[resource_id] = str(item.get("value") or "")
+            raw_resources[resource_id] = str(item["value"]) if item.get("value") is not None else ""
             current_state["raw_resources"] = raw_resources
-            raw_resource_timestamps_ms = dict(current_state.get("raw_resource_timestamps_ms") or {})
-            if incoming_timestamp_ms is not None:
-                raw_resource_timestamps_ms[resource_id] = incoming_timestamp_ms
-            current_state["raw_resource_timestamps_ms"] = raw_resource_timestamps_ms
-            current_state[capability] = _normalize_capability_value(capability, str(item.get("value") or ""))
+            current_state[capability] = _normalize_capability_value(capability, raw_resources[resource_id])
             _persist_state(
                 config_id=config_id,
                 entry=entry,
                 state=current_state,
-                units={key: CAPABILITY_UNITS[key] for key in entry.get("capabilities") or [] if key in CAPABILITY_UNITS},
+                sample_times={capability: sampled_at},
+                pending=pending.setdefault(config_id, {}),
                 emit_resource_events=[
                     {
                         "capability": capability,
                         "resource_id": resource_id,
-                        "sampled_at": current_state["sampled_at"],
+                        "sampled_at": sampled_at,
                         "trigger_source": item.get("triggerSource"),
                     }
                 ],
             )
             handled += 1
+
+    if msg_type in {"resource_report", "spec_report"}:
+        for config_id, entry in matches:
+            if config_id in pending:
+                _schedule_state_telemetry(entry=entry, groups=pending[config_id], connected=True)
         _mark_push_processed(handled=handled)
         return {"status": "ok", "handled": handled, "duplicate": False, "message_type": msg_type}
 
@@ -2292,7 +2682,6 @@ async def aqara_push(request: Request) -> dict[str, Any]:
             current_state.update(
                 {
                     "connected": True,
-                    "sampled_at": _iso_timestamp_from_millis(data.get("time") or payload.get("time")),
                     "last_error": None,
                     "did": entry["did"],
                     "device_model": entry.get("device_model"),
@@ -2303,7 +2692,6 @@ async def aqara_push(request: Request) -> dict[str, Any]:
                 config_id=config_id,
                 entry=entry,
                 state=current_state,
-                units={key: CAPABILITY_UNITS[key] for key in entry.get("capabilities") or [] if key in CAPABILITY_UNITS},
                 emit_camera_events=False,
             )
             _schedule_runtime_event_delivery(event_type=f"aqara.{event_type}", device=entry, payload=payload)
@@ -2313,7 +2701,6 @@ async def aqara_push(request: Request) -> dict[str, Any]:
             current_state.update(
                 {
                     "connected": False,
-                    "sampled_at": _iso_timestamp_from_millis(data.get("time") or payload.get("time")),
                     "did": entry["did"],
                     "device_model": entry.get("device_model"),
                     "name": _entry_name(entry),
@@ -2323,7 +2710,6 @@ async def aqara_push(request: Request) -> dict[str, Any]:
                 config_id=config_id,
                 entry=entry,
                 state=current_state,
-                units={key: CAPABILITY_UNITS[key] for key in entry.get("capabilities") or [] if key in CAPABILITY_UNITS},
                 emit_camera_events=False,
             )
             _schedule_runtime_event_delivery(event_type=f"aqara.{event_type}", device=entry, payload=payload, severity="warning")
@@ -2334,12 +2720,10 @@ async def aqara_push(request: Request) -> dict[str, Any]:
                 entry["device_name"] = device_name
                 current_state = _existing_state(config_id)
                 current_state["name"] = device_name
-                current_state["sampled_at"] = _iso_timestamp_from_millis(data.get("time") or payload.get("time"))
                 _persist_state(
                     config_id=config_id,
                     entry=entry,
                     state=current_state,
-                    units={key: CAPABILITY_UNITS[key] for key in entry.get("capabilities") or [] if key in CAPABILITY_UNITS},
                     emit_camera_events=False,
                 )
             _schedule_runtime_event_delivery(event_type="aqara.dev_name_change", device=entry, payload=payload)
@@ -2485,118 +2869,9 @@ async def _execute_registered_command(
             }
         )
 
-    binding = (entry.get("command_bindings") or {}).get(action_request.command)
-    if not binding:
-        return AutomationActionResult.failure(
-            f"Unsupported command: {action_request.command}",
-            metadata={"status_code": 400},
-        )
-    if binding.get("transport") == "scene":
-        if "scene_id" in action_request.args:
-            return AutomationActionResult.failure(
-                "run_scene does not accept vendor scene IDs.",
-                metadata={"status_code": 400},
-            )
-        try:
-            scene = _discovered_scene(binding=binding, value=action_request.args.get("scene"))
-        except HTTPException as exc:
-            return AutomationActionResult.failure(str(exc.detail), metadata={"status_code": exc.status_code})
-
-        async def run_scene_operation(credentials: AqaraCloudCredentials) -> None:
-            await cloud_client.run_scene(credentials, scene_id=str(scene["scene_id"]))
-
-        try:
-            await _call_with_entry_refresh(entry, run_scene_operation)
-        except AqaraCloudError as exc:
-            try:
-                _raise_http_for_cloud_error(exc)
-            except HTTPException as http_exc:
-                return AutomationActionResult.failure(
-                    str(http_exc.detail),
-                    retryable=http_exc.status_code >= 500 or http_exc.status_code == 429,
-                    metadata={"status_code": http_exc.status_code},
-                )
-            return AutomationActionResult.failure(_safe_error(exc), metadata={"status_code": 500})
-        _schedule_runtime_event_delivery(
-            event_type="aqara.scene.executed",
-            device=entry,
-            payload={"scene": str(action_request.args.get("scene") or ""), "name": scene.get("name")},
-        )
-        return AutomationActionResult.success(
-            {
-                "status": "ok",
-                "config_id": config_id,
-                "command": action_request.command,
-                "scene": str(action_request.args.get("scene") or ""),
-                "name": scene.get("name"),
-            }
-        )
-    value = str(binding.get("value") or "")
-    if binding.get("enum_values"):
-        argument = str(binding.get("argument") or "mode")
-        if argument not in action_request.args:
-            return AutomationActionResult.failure(
-                f"{action_request.command} requires args.{argument}.",
-                metadata={"status_code": 400},
-            )
-        try:
-            value = _bounded_enum_value(
-                action_request.args[argument],
-                binding=binding,
-                command=action_request.command,
-            )
-        except HTTPException as exc:
-            return AutomationActionResult.failure(str(exc.detail), metadata={"status_code": exc.status_code})
-    if binding.get("dynamic"):
-        argument = str(binding.get("argument") or "value")
-        requested_value = action_request.args.get(argument)
-        if requested_value is None:
-            return AutomationActionResult.failure(
-                f"{action_request.command} requires args.{argument}.",
-                metadata={"status_code": 400},
-            )
-        try:
-            value = _bounded_dynamic_value(requested_value, binding=binding, command=action_request.command)
-        except HTTPException as exc:
-            return AutomationActionResult.failure(str(exc.detail), metadata={"status_code": exc.status_code})
-
-    async def operation(credentials: AqaraCloudCredentials):
-        if binding.get("transport") == "trait":
-            await cloud_client.write_trait(
-                credentials,
-                device_id=str(entry["did"]),
-                endpoint_id=int(binding["endpoint_id"]),
-                function_code=str(binding["function_code"]),
-                trait_code=str(binding["trait_code"]),
-                value=value,
-            )
-        else:
-            await cloud_client.write_resource(
-                credentials,
-                subject_id=str(entry["did"]),
-                resource_id=str(binding["resource_id"]),
-                value=value,
-            )
-    try:
-        await _call_with_entry_refresh(entry, operation)
-        snapshot = await _read_and_store(config_id)
-    except AqaraCloudError as exc:
-        try:
-            _raise_http_for_cloud_error(exc)
-        except HTTPException as http_exc:
-            return AutomationActionResult.failure(
-                str(http_exc.detail),
-                retryable=http_exc.status_code >= 500 or http_exc.status_code == 429,
-                metadata={"status_code": http_exc.status_code},
-            )
-        return AutomationActionResult.failure(_safe_error(exc), metadata={"status_code": 500})
-    return AutomationActionResult.success(
-        {
-            "status": "ok",
-            "config_id": config_id,
-            "command": action_request.command,
-            "state": redact_recursive(snapshot["state"], secret_values=_known_private_values()),
-        }
+    return AutomationActionResult.failure(
+        f"Unsupported command: {action_request.command}",
+        metadata={"status_code": 400},
     )
 
 
@@ -2606,6 +2881,7 @@ for _command_name in sorted(AUTOMATION_COMMANDS):
 
 @router.post("/command")
 async def command(payload: IntegrationCommandRequest, request: Request) -> dict[str, Any]:
+    _check_runtime_scope(payload)
     sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     config_id = _resolve_command_config_id(payload)
     _validate_command_request(payload, config_id)

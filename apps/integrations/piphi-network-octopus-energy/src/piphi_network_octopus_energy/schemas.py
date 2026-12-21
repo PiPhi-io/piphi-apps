@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import Field, field_validator, model_validator
-from piphi_runtime_kit_python import RuntimeConfig
+from pydantic import AliasChoices, Field, field_validator, model_validator
+from piphi_runtime_kit_python import RuntimeConfig, RuntimeConfigSnapshot
 
 from .tariffs import normalize_codes
 
@@ -46,3 +46,9 @@ class DeviceConfig(RuntimeConfig):
         if self.host != "api.octopus.energy":
             raise ValueError("The Octopus API origin is fixed")
         return self
+
+
+class DeviceSnapshot(RuntimeConfigSnapshot):
+    container_id: str = Field(validation_alias=AliasChoices("container_id", "containerId"))
+    integration_id: str | None = Field(default=None, validation_alias=AliasChoices("integration_id", "integrationId"))
+    configs: list[DeviceConfig] = Field(default_factory=list)

@@ -19,7 +19,7 @@ Version 0.2.5 deliberately supports a smaller surface than Home Assistant KNX, b
 - Standalone persistence followed by authoritative PiPhi Core snapshot rehydration on restart
 - Private/link-local unicast tunnel trust boundaries; public, loopback, unspecified, reserved, and multicast endpoints are rejected
 - Stable topology-redacted entity identities derived from configuration, group address, and DPT
-- Runtime-token authentication for every operational endpoint; only `/health` and `/ready` are public
+- Container-scoped authentication for every operational endpoint; only `/health` and `/ready` are public
 
 ## Intentionally unsupported in 0.2.5
 
@@ -78,7 +78,7 @@ Use a dedicated tunnel endpoint. Verify every group address, DPT, and read/write
 
 ## Operations
 
-PiPhi Core must inject `PIPHI_INTEGRATION_INTERNAL_TOKEN`. Without it, operational routes fail closed with 503. `PIPHI_ALLOW_UNAUTHENTICATED=true` exists only for isolated tests and local development. `/health` reports process liveness and `/ready` reports completion of restart rehydration without exposing configuration or topology.
+PiPhi Core must inject `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN` before startup. Each operational request must send exactly one matching `X-Container-Id` and `X-PiPhi-Integration-Token`. `/health` reports process liveness and `/ready` reports completion of restart rehydration without exposing configuration or topology.
 
 Persistent state is stored under `/app/data`, mounted from `/var/lib/piphi/knx`. Back up this directory before replacement. Removal stops the tunnel and removes the persisted config.
 
@@ -87,7 +87,7 @@ Troubleshooting:
 1. Confirm the interface has a free tunnel slot and no other client shares it.
 2. Confirm UDP/TCP port 3671 is reachable from the runtime network.
 3. Confirm ETS filter tables permit each mapped group address.
-4. Check `/diagnostics` with the runtime token; host and group-address topology are not returned.
+4. Check `/diagnostics` with both identity headers; host and group-address topology are not returned.
 5. If a write outcome is unknown, inspect bus/actuator feedback before manually retrying.
 
 ## Development and release gates

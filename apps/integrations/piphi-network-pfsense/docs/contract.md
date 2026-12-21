@@ -46,7 +46,7 @@ Return `{"ok": true, ...}` for accepted commands. For validation failures, retur
 - `GET /state`
 - `GET /contract`
 - `GET /events`
-- `POST /telemetry/example`
+- `POST /telemetry/example` and `POST /telemetry/device/{config_id}/example` are retired (HTTP 410, `ok: false`). Neither sends telemetry.
 
 Keep `manifest.json`, the contract source file, and route handlers in sync.
 
@@ -65,9 +65,9 @@ Log events are content-hash deduplicated after a silent initial baseline.
 Certificate alerts fire as a certificate crosses 30, 14, 7, 1, and 0 days.
 CARP virtual IP child entities report primary/backup role transitions.
 
-`simulation_mode=true` replaces only the pfREST client and accepts an empty
-host/API key. Its snapshots flow through the same normalization, entity,
-telemetry, transition, action allow-list, and widget contracts as live data.
+The runtime rejects `simulation_mode=true`, including during restore.
+Offline tests inject a pfREST peer without selecting a real firewall.
+Use a new authorized configuration for a live connection.
 
 The pfSense overview widget is the integration-owned aggregate for firewall
 resources, gateways, services, and VPN status. The clients/security widget owns

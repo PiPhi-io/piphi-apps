@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 
@@ -36,6 +38,8 @@ class ExtendedSenseSnapshot:
     always_on_power_w: float | None = None
     other_power_w: float | None = None
     timeline_events: tuple[SenseTimelineEvent, ...] = field(default_factory=tuple)
+    observed: frozenset[str] = frozenset()
+    observed_at: dict[str, datetime] = field(default_factory=dict)
 
 
 class SenseExtendedApi:
@@ -55,29 +59,31 @@ class SenseExtendedApi:
         appliances = await self._best_effort(
             f"app/monitors/{self._monitor_id}/devices",
             parser=_parse_appliances,
-            fallback=self._snapshot.appliances,
         )
         always_on_power_w = await self._best_effort(
             f"app/monitors/{self._monitor_id}/devices/always_on",
             parser=_parse_power_w,
-            fallback=self._snapshot.always_on_power_w,
         )
         other_power_w = await self._best_effort(
             f"app/monitors/{self._monitor_id}/devices/unknown",
             parser=_parse_power_w,
-            fallback=self._snapshot.other_power_w,
         )
         timeline_events = await self._best_effort(
             f"users/{self._user_id}/timeline",
             payload={"n_items": max(1, min(timeline_items, 100))},
             parser=_parse_timeline,
-            fallback=self._snapshot.timeline_events,
         )
-        self._snapshot = ExtendedSenseSnapshot(
-            appliances=appliances,
-            always_on_power_w=always_on_power_w,
-            other_power_w=other_power_w,
-            timeline_events=timeline_events,
+        # Track successful parses independent of value equality (including zero).
+        samples = {
+            "appliances": appliances,
+            "always_on_power_w": always_on_power_w,
+            "other_power_w": other_power_w,
+            "timeline_events": timeline_events,
+        }
+        observed = {key: value for key, (value, _) in samples.items() if value is not None}
+        times = {key: at for key, (_, at) in samples.items() if at is not None}
+        self._snapshot = replace(
+            self._snapshot, observed=frozenset(observed), observed_at=times, **observed
         )
         return self._snapshot
 
@@ -89,13 +95,14 @@ class SenseExtendedApi:
         parsed = _parse_appliances(data)
         return parsed[0] if parsed else None
 
-    async def _best_effort(self, endpoint, *, parser, fallback, payload=None):
+    async def _best_effort(self, endpoint, *, parser, payload=None):
         try:
-            parsed = parser(await self._api_call(endpoint, payload or {}))
-            return fallback if parsed is None else parsed
+            response = await self._api_call(endpoint, payload or {})
+            received_at = datetime.now(UTC)
+            value = parser(response)
+            return value, received_at if value is not None else None
         except Exception:
-            # Preserve the last good value when an unofficial endpoint changes.
-            return fallback
+            return None, None
 
 
 def _parse_appliances(data: Any) -> tuple[SenseApplianceDetails, ...]:
@@ -107,7 +114,7 @@ def _parse_appliances(data: Any) -> tuple[SenseApplianceDetails, ...]:
         elif "id" in data:
             entries = [data]
         else:
-            entries = []
+            raise ValueError("unexpected Sense appliance response")
     elif isinstance(data, list):
         entries = data
     else:
@@ -139,13 +146,13 @@ def _parse_appliances(data: Any) -> tuple[SenseApplianceDetails, ...]:
 
 def _parse_power_w(data: Any) -> float | None:
     if isinstance(data, (int, float)) and not isinstance(data, bool):
-        return float(data)
+        return float(data) if isfinite(data) else None
     if not isinstance(data, Mapping):
         return None
     for key in ("w", "watts", "power_w", "always_on", "unknown"):
         value = data.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
+            return float(value) if isfinite(value) else None
     for key in ("device", "usage", "total"):
         nested = data.get(key)
         if isinstance(nested, Mapping):

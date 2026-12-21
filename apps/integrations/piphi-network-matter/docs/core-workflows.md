@@ -13,6 +13,10 @@ be copied into logs, events, diagnostics, task state, or browser history.
 1. Start the sidecar with host networking, its dedicated persistent volume, and a generated
    sidecar token.
 2. Start the parent with the loopback sidecar URL/token and Core runtime identity/token.
+   `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_ID` are the installed Core UUIDs.
+   `PIPHI_MATTER_SIDECAR_TOKEN` must be distinct from the internal runtime tokens of
+   both processes. Direct Core callers of the sidecar also need this dedicated credential.
+   Keep managed activation on hold until provisioning and restore are verified together.
 3. Wait for `GET /health` to return `200`.
 4. Call `GET /preflight`; require `ready_for_on_network: true` for the qualified flow and
    `ready_for_ble_wifi: true` before showing experimental factory-reset Wi-Fi provisioning.
@@ -90,12 +94,18 @@ the same time.
 
 ## Remove a device or integration
 
-Removing one endpoint configuration is not Matter decommissioning. To remove fabric membership:
+Removing one endpoint configuration via `/deconfigure` revokes control without asking a node to leave.
+To request node removal:
 
 1. Show the whole node and every affected endpoint.
 2. Require explicit confirmation.
-3. Send `POST /nodes/:nodeId/decommission` with the exact same node ID in `confirm_node_id`.
-4. Refresh entities and confirm the node disappeared before reporting success.
+3. Send `POST /nodes/:nodeId/decommission` with the reviewed `controller_identity_hash` and
+   the exact same node ID in `confirm_node_id`. If `/registry` supplied `enrollment_id`,
+   pass the value the user reviewed in `confirm_enrollment_id`. Never refresh a confirmation.
+4. Unknown or multiple owners block dispatch. Pending requests are reconciled by checking
+   controller inventory, never by repeating the physical operation. Report only controller
+   absence, never physical fabric removal: the upstream controller may delete a local record
+   after a failed device operation.
 
 Uninstalling the parent must retain the sidecar volume by default. A full controller retirement is
 a separate destructive flow: decommission reachable nodes, optionally take a final backup, stop

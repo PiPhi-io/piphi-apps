@@ -118,7 +118,7 @@ def _safe_enum_like(value: Any) -> Any:
 
 
 def _to_float(value: Any) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         return float(value)
@@ -164,16 +164,14 @@ def _extract_features(device: Any) -> dict[str, dict[str, Any]]:
 def _match_feature(
     features: dict[str, dict[str, Any]],
     *,
-    id_tokens: list[str],
-    name_tokens: list[str] | None = None,
+    ids: tuple[str, ...],
+    names: tuple[str, ...],
 ) -> tuple[float | None, str | None]:
-    name_tokens = name_tokens or []
     for feature in features.values():
-        fid = str(feature.get("id", "")).lower()
-        fname = str(feature.get("name", "")).lower()
-        if any(token in fid for token in id_tokens) or any(
-            token in fname for token in name_tokens
-        ):
+        fid = str(feature.get("id", "")).strip().lower()
+        fname = str(feature.get("name", "")).strip().lower()
+        # Substring matches also pick up power errors and protection settings.
+        if fid in ids or fname in names:
             value = _to_float(feature.get("value"))
             if value is not None:
                 return value, str(feature.get("unit", "") or "")
@@ -183,23 +181,19 @@ def _match_feature(
 def _extract_energy_metrics(features: dict[str, dict[str, Any]]) -> dict[str, float]:
     power_value, power_unit = _match_feature(
         features,
-        id_tokens=[
-            "power",
-            "current_power",
-            "emeter_power",
-            "current_consumption",
-        ],
-        name_tokens=["power", "current consumption"],
+        ids=("power", "current_power", "current_power_w", "emeter_power", "current_consumption"),
+        names=("power", "current power", "current consumption"),
     )
     today_value, today_unit = _match_feature(
         features,
-        id_tokens=["today", "daily", "day_energy", "consumption_today"],
-        name_tokens=["today", "daily"],
+        ids=("today", "daily", "day_energy", "consumption_today", "energy_today", "today_kwh"),
+        names=("today", "daily", "today's consumption", "daily consumption"),
     )
     month_value, month_unit = _match_feature(
         features,
-        id_tokens=["month", "monthly", "this_month", "consumption_month"],
-        name_tokens=["month", "monthly"],
+        ids=("month", "monthly", "this_month", "consumption_month", "consumption_this_month",
+             "energy_this_month", "month_kwh"),
+        names=("month", "monthly", "this month's consumption", "monthly consumption"),
     )
 
     metrics: dict[str, float] = {}
@@ -424,6 +418,11 @@ def _to_int(value: Any, arg_name: str) -> int:
         raise RuntimeError(f"Invalid integer for '{arg_name}': {value}") from exc
 
 
+def _switch_state(device: Any) -> dict[str, bool]:
+    value = getattr(device, "is_on", None)
+    return {"is_on": value} if isinstance(value, bool) else {}
+
+
 def _serialize_child(child: Any) -> dict[str, Any]:
     child_features = _extract_features(child)
     child_energy = _extract_energy_metrics(child_features)
@@ -431,7 +430,7 @@ def _serialize_child(child: Any) -> dict[str, Any]:
         "id": str(getattr(child, "device_id", "") or getattr(child, "alias", "")),
         "alias": getattr(child, "alias", None),
         "model": getattr(child, "model", None),
-        "is_on": bool(getattr(child, "is_on", False)),
+        **_switch_state(child),
         "features": child_features,
         "energy": child_energy,
         "capabilities": _derive_capabilities_from_features(child_features),
@@ -453,7 +452,7 @@ def _serialize_device(device: Any) -> dict[str, Any]:
         "name": device.alias,
         "alias": device.alias,
         "model": device.model,
-        "is_on": bool(getattr(device, "is_on", False)),
+        **_switch_state(device),
         "device_type": str(device.device_type),
         "mac": device.mac,
         "signal_strength": signal,

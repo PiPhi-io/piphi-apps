@@ -13,6 +13,7 @@ import review_deployments as review
 
 def test_pinned_package_refresh_protects_every_other_package_and_future_edits():
     old = {
+        "kind": "platform_service",
         "id": "piphi.service.mqtt-broker", "manifest": "apps/services/piphi-mqtt-broker/src/manifest.json",
         "preserved_manifest_sha256": "a" * 64, "source_inputs": {
             "apps/services/piphi-mqtt-broker/src/manifest.json": "b" * 64,
@@ -21,6 +22,7 @@ def test_pinned_package_refresh_protects_every_other_package_and_future_edits():
     }
     baseline = {"packages": {"piphi-mqtt-broker": old, "unrelated": {"protected": True}}}
     candidate = {
+        "kind": "platform_service",
         "id": old["id"], "version": "0.5.0", "platforms": ["linux", "windows"],
         "runtime": {"windows": {"type": "container"}}, "deployment_review": {"ignored": True},
         "deployment_options": {"schema_version": 1, "platforms": {"windows": {

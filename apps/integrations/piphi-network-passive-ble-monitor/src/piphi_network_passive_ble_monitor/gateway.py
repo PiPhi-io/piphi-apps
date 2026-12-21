@@ -10,6 +10,7 @@ from urllib.parse import quote
 import httpx
 
 from .bthome import BTHOME_UUID
+from .destination import check_capability, gateway_url
 
 SCHEMA_VERSION = "piphi.ble.observation.v1"
 MAX_DATA_ITEMS = 32
@@ -125,8 +126,11 @@ class ObservationPage:
 
 class GatewayClient:
     def __init__(self, base_url: str, token: str, *, timeout_seconds: float = 10, transport=None) -> None:
+        check_capability(token)
         self._client = httpx.AsyncClient(
-            base_url=base_url.rstrip("/"),
+            base_url=gateway_url(base_url),
+            trust_env=False,
+            follow_redirects=False,
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             timeout=httpx.Timeout(timeout_seconds),
             transport=transport,
@@ -146,7 +150,7 @@ class GatewayClient:
             raise GatewayError("BLE gateway authentication rejected")
         if response.status_code == 409:
             raise SequenceGap("BLE observation cursor gap")
-        if response.is_error:
+        if not response.is_success:
             raise GatewayError(f"BLE gateway returned HTTP {response.status_code}")
         if not response.content:
             return {}

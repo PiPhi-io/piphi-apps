@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from piphi_runtime_kit_python import (
     RuntimeConfig,
     RuntimeConfigSnapshot,
@@ -10,7 +10,6 @@ from piphi_runtime_kit_python import (
     build_config_remove_response,
     validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
 from ..schemas import DeviceConfig
 from ..state import (
@@ -18,15 +17,13 @@ from ..state import (
     config_sync,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
 
 
 @router.post("/config")
-async def configure(payload: DeviceConfig, request: Request) -> Any:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+async def configure(payload: DeviceConfig) -> Any:
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
@@ -36,8 +33,7 @@ async def configure(payload: DeviceConfig, request: Request) -> Any:
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request) -> Any:
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
+async def sync_config(snapshot: RuntimeConfigSnapshot) -> Any:
     typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
 
     async def apply_runtime_config(config: RuntimeConfig) -> None:

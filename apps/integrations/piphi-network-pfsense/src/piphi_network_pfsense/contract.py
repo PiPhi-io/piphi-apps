@@ -133,12 +133,11 @@ CONFIG_SCHEMA: dict[str, Any] = {
     "schema": {
         "title": "pfSense REST API Setup",
         "type": "object",
-        "required": [],
+        "required": ["host", "api_key"],
         "properties": {
             "host": {
                 "type": "string",
                 "title": "pfSense hostname or IP",
-                "default": "simulated-pfsense.local",
             },
             "alias": {
                 "type": "string",
@@ -261,11 +260,6 @@ CONFIG_SCHEMA: dict[str, Any] = {
                     },
                 },
             },
-            "simulation_mode": {
-                "type": "boolean",
-                "title": "Use simulated pfSense firewall",
-                "default": False,
-            },
         },
     },
     "uiSchema": {
@@ -276,9 +270,6 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "allowed_ping_hosts": {"ui:options": {"orderable": False}},
         "allowed_services": {"ui:options": {"orderable": False}},
         "wake_on_lan_targets": {"ui:options": {"orderable": False}},
-        "simulation_mode": {
-            "ui:help": "Developer mode: use deterministic firewall, gateway, VPN, client, certificate, and HA data without contacting pfSense."
-        },
     },
 }
 

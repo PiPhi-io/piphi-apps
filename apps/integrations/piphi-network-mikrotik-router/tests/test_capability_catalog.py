@@ -126,7 +126,7 @@ async def test_config_apply_emits_the_implemented_behavior_event(
     transport = httpx.ASGITransport(app=app)
     config_id = "capability-catalog-test"
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}
     ) as client:
         try:
             response = await client.post(
@@ -160,7 +160,7 @@ async def test_config_rejects_auth_failure_without_saving(monkeypatch) -> None:
     monkeypatch.setattr(state, "fetch_resources", denied)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}
     ) as client:
         response = await client.post(
             "/config",
@@ -181,7 +181,7 @@ async def test_config_rejects_auth_failure_without_saving(monkeypatch) -> None:
 async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}
     ) as client:
         response = await client.post(
             "/command",

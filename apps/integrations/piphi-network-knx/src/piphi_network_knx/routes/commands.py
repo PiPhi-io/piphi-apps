@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 
-from ..state import automations, commands
+from ..state import automation_registry, commands
 
 router = APIRouter(tags=["commands"])
 
@@ -50,7 +50,7 @@ async def command(payload: dict[str, Any], request: Request) -> dict[str, Any]:
             },
         )
     result = await dispatch_automation_action_from_fastapi(
-        automations,
+        automation_registry(),
         request,
         {
             **payload,

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from piphi_runtime_kit_python import (
+    AutomationActionResult,
     AutomationRegistry,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
@@ -76,11 +77,20 @@ async def apply_config(config: DeviceConfig) -> None:
     if existing_ids:
         raise HTTPException(status_code=409, detail="BLE gateway is a singleton platform service")
     diagnostics = await gateway.diagnostics()
+    registry.set(config.id, entry)
+    _update_snapshot(entry, diagnostics)
+    append_runtime_event(
+        "runtime.config.applied",
+        entry,
+        {"alias": config.alias},
+    )
+
+
+def _update_snapshot(entry: dict[str, Any], diagnostics: dict[str, Any]) -> None:
     consumers = list(diagnostics.get("consumers", {}).values())
     platform = diagnostics.get("platform_capabilities", {})
-    registry.set(config.id, entry)
     registry.update_state(
-        config.id,
+        entry["config_id"],
         {
             "service_available": gateway.service_available,
             "receiver_healthy": gateway.receiver_healthy,
@@ -102,15 +112,10 @@ async def apply_config(config: DeviceConfig) -> None:
             "adapter_discovering": platform.get("adapter_discovering"),
             "rfkill_soft_blocked": platform.get("rfkill_soft_blocked"),
             "rfkill_hard_blocked": platform.get("rfkill_hard_blocked"),
-            "alias": config.alias,
+            "alias": entry["alias"],
             "config_id": entry["config_id"],
         },
         device_id=entry["device_id"],
-    )
-    append_runtime_event(
-        "runtime.config.applied",
-        entry,
-        {"alias": config.alias},
     )
 
 
@@ -128,12 +133,21 @@ async def remove_config(config_id: str) -> bool:
 
 def _register_automation_actions() -> None:
     for command_name, command_definition in commands.items():
-        def handler(request, *, _command_name=command_name):
+        async def handler(request, *, _command_name=command_name):
             target = getattr(request, "target", None)
             target = target if isinstance(target, dict) else {}
-            device_id = str(request.device_id or target.get("device_id") or "ble-gateway-service")
-            config_id = str(request.config_id or target.get("config_id") or device_id)
-            entry = get_entry_or_404(config_id)
+            config_id = request.config_id
+            entry = registry.get(config_id)
+            if entry is None or entry["device_id"] != request.device_id:
+                return AutomationActionResult.failure("Unknown BLE gateway")
+            device_id = entry["device_id"]
+            try:
+                diagnostics = await gateway.diagnostics()
+                if registry.get(config_id) is not entry:
+                    return AutomationActionResult.failure("BLE gateway configuration changed")
+                _update_snapshot(entry, diagnostics)
+            except Exception:
+                return AutomationActionResult.failure("BLE gateway diagnostics unavailable")
             event = append_runtime_event(
                 "runtime.command.received",
                 entry,
@@ -146,6 +160,7 @@ def _register_automation_actions() -> None:
                 },
             )
             return {
+                "refreshed": True,
                 "event": event,
                 "command": _command_name,
                 "device_id": device_id,

@@ -59,9 +59,16 @@ PIPHI_ALLOW_UNAUTHENTICATED=true \
 ```bash
 docker build -t ghcr.io/piphi-io/piphi-network-tapo-cameras:0.2.0 .
 docker run --rm -p 4207:4207 \
+  -v piphi-tapo-cameras-data:/app/data \
   -e PIPHI_INTEGRATION_INTERNAL_TOKEN=replace-me \
   ghcr.io/piphi-io/piphi-network-tapo-cameras:0.2.0
 ```
+
+The writable `/app/data` volume holds the SQLite automation ledger. Core reuses
+the inspected volume on replacement. Older containers without this mount require
+migration before replacement: stop writes, preserve the entire `/app/data`
+directory (including SQLite sidecars), and verify the migrated ledger is
+writable by UID/GID `10001` before retiring the old container.
 
 The image runs as non-root UID/GID `10001`. Marketplace governance remains
 `draft`, rollout `0`, and qualification `unverified` until representative powered

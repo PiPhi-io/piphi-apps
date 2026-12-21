@@ -12,14 +12,8 @@ async def get_ui_schema() -> dict:
         "title": "LG ThinQ Configuration",
         "description": "Configure an LG ThinQ device discovered from your ThinQ account.",
         "type": "object",
-        "required": ["account_id", "device_id", "device_type", "country_code"],
+        "required": ["account_id", "device_id", "device_type", "country_code", "access_token"],
         "properties": {
-            "simulation_mode": {
-                "type": "boolean",
-                "title": "Use simulator",
-                "description": "Discover deterministic washer, refrigerator, and air-conditioner fixtures without an LG account.",
-                "default": False,
-            },
             "device_id": {
                 "type": "string",
                 "title": "Device ID",
@@ -81,7 +75,7 @@ async def get_ui_schema() -> dict:
             "live_writes_enabled": {
                 "type": "boolean",
                 "title": "Live appliance controls",
-                "description": "Unavailable: profile-derived writes remain simulator-only and unverified.",
+                "description": "Unavailable: profile-derived writes are blocked pending qualification.",
                 "default": False,
                 "readOnly": True,
             },

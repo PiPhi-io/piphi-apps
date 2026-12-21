@@ -76,9 +76,9 @@ class DeploymentReviewTests(unittest.TestCase):
 
     def test_preservation_guard_rejects_non_deployment_changes(self):
         for field in ("version", "platforms", "requires", "runtime", "image"):
-            manifest = {"id": "test", field: "original"}
+            manifest = {"id": "test", "kind": "integration", field: "original"}
             record = {
-                "manifest": "synthetic", "existing_options": None,
+                "manifest": "synthetic", "kind": "integration", "existing_options": None,
                 "preserved_manifest_sha256": review_deployments.semantic_sha(manifest),
             }
             candidate = {**manifest, "deployment_review": {}, "deployment_options": {}}
@@ -88,9 +88,9 @@ class DeploymentReviewTests(unittest.TestCase):
                 review_deployments.verify_preserved(candidate, record)
 
     def test_existing_execution_options_are_protected(self):
-        manifest = {"id": "test", "deployment_options": {"original": True}}
+        manifest = {"id": "test", "kind": "integration", "deployment_options": {"original": True}}
         record = {
-            "manifest": "synthetic", "existing_options": manifest["deployment_options"],
+            "manifest": "synthetic", "kind": "integration", "existing_options": manifest["deployment_options"],
             "preserved_manifest_sha256": review_deployments.semantic_sha(manifest),
         }
         changed = copy.deepcopy(manifest)

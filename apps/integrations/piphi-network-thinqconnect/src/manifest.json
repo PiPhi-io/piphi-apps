@@ -1,5 +1,12 @@
 {
   "manifest_version": "1.0",
+  "marketplace": {
+    "access_declared": true,
+    "access": [
+      {"id": "persistent_data", "label": "Automation replay receipts", "reason": "Keeps replay receipts locally to prevent duplicate ThinQ appliance actions after restart.", "required": true}
+    ]
+  },
+  "kind": "integration",
   "id": "lg-thinq-connect-api",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["cloud-account-consent", "appliance-mapping-evidence"], "notes": "Preserve simulator-only/live-account-unverified evidence while reviewing SDK/PAT mappings and persistence.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "LG's thinqconnect Python SDK wraps the LG ThinQ Open API; the package's native dependencies still need per-OS bundling. Evidence: https://raw.githubusercontent.com/thinq-connect/pythinqconnect/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-thinqconnect; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Match thinqconnect 1.0.14 and distinguish simulator fixtures from a qualified live account.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Match thinqconnect 1.0.14 and distinguish simulator fixtures from a qualified live account.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Match thinqconnect 1.0.14 and distinguish simulator fixtures from a qualified live account.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "LG ThinQ Connect",
@@ -22,9 +29,11 @@
         "image": "ghcr.io/piphi-io/lg-thinq-connect:0.1.16",
         "ports": [
           {
-            "container": 3667,
-            "host": 3667
+            "container": 3667
           }
+        ],
+        "volumes": [
+          {"host": "piphi-network-thinqconnect-data", "container": "/var/lib/piphi", "mode": "rw"}
         ],
         "environment": {
           "LOG_LEVEL": "info"
@@ -38,14 +47,6 @@
         "method": "direct",
         "inputs": [
           {
-            "name": "simulation_mode",
-            "label": "Use Simulator",
-            "type": "boolean",
-            "required": false,
-            "default": false,
-            "description": "Use deterministic washer, refrigerator, and air-conditioner fixtures without an LG account."
-          },
-          {
             "name": "push_events_enabled",
             "label": "Enable Near-Real-Time Events",
             "type": "boolean",
@@ -58,7 +59,7 @@
             "label": "Personal Access Token",
             "type": "password",
             "secret": true,
-            "required": false,
+            "required": true,
             "description": "Personal access token generated from the LG ThinQ Developer portal."
           },
           {
@@ -96,13 +97,6 @@
         "method": "proxy",
         "inputs": [
           {
-            "name": "simulation_mode",
-            "label": "Use Simulator",
-            "type": "boolean",
-            "required": false,
-            "default": false
-          },
-          {
             "name": "push_events_enabled",
             "label": "Enable Near-Real-Time Events",
             "type": "boolean",
@@ -114,7 +108,7 @@
             "label": "Personal Access Token",
             "type": "password",
             "secret": true,
-            "required": false
+            "required": true
           },
           {
             "name": "country_code",
@@ -148,13 +142,6 @@
         "method": "proxy",
         "inputs": [
           {
-            "name": "simulation_mode",
-            "label": "Use Simulator",
-            "type": "boolean",
-            "required": false,
-            "default": false
-          },
-          {
             "name": "push_events_enabled",
             "label": "Enable Near-Real-Time Events",
             "type": "boolean",
@@ -166,7 +153,7 @@
             "label": "Personal Access Token",
             "type": "password",
             "secret": true,
-            "required": false
+            "required": true
           },
           {
             "name": "country_code",
@@ -192,8 +179,13 @@
       }
     }
   },
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "api": {
-    "base_url": "http://127.0.0.1:3667",
+    "required": ["health", "entities", "command", "config", "ui_config"],
     "endpoints": {
       "health": "/health",
       "discover": "/discover",

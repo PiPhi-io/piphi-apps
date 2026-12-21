@@ -33,14 +33,14 @@ def test_recursive_redaction_and_bind_key_validation() -> None:
     assert "canary" not in json.dumps(redact(value))
     assert redact(value)["safe"] == "value"
     config = DeviceConfig(
-        id="encrypted", gateway_url="https://gateway.test", gateway_token="token",
+        id="encrypted", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
         device_handle="ble_00000000000000000000000000000001",
         bind_key="00112233445566778899aabbccddeeff",
     )
     assert "001122" not in repr(config)
     with pytest.raises(ValueError, match="32 hexadecimal"):
         DeviceConfig(
-            id="bad", gateway_url="https://gateway.test", gateway_token="token",
+            id="bad", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
             device_handle="ble_00000000000000000000000000000001", bind_key="plaintext",
         )
 
@@ -84,7 +84,7 @@ async def test_sidecar_restart_reregisters_scoped_consumer(monkeypatch) -> None:
     monkeypatch.setattr(state, "gateway_client", lambda _config: gateway)
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
     config = DeviceConfig(
-        id="restart", gateway_url="https://gateway.test", gateway_token="token",
+        id="restart", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
         device_handle="ble_00000000000000000000000000000002",
     )
     await state.apply_config(config)
@@ -100,7 +100,7 @@ async def test_sidecar_restart_reregisters_scoped_consumer(monkeypatch) -> None:
 async def test_core_restart_restores_config_generation_and_last_good_state(monkeypatch) -> None:
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
     config = DeviceConfig(
-        id="core-restart", gateway_url="https://gateway.test", gateway_token="token",
+        id="core-restart", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
         device_handle="ble_00000000000000000000000000000003",
     )
     device_id = state.make_entry(config)["device_id"]
@@ -150,7 +150,7 @@ async def test_multi_config_snapshot_rolls_back_atomically(monkeypatch) -> None:
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
     monkeypatch.setattr(state, "gateway_client", lambda config: SnapshotGateway(fail=config.id == "second"))
     old = DeviceConfig(
-        id="old", gateway_url="https://gateway.test", gateway_token="token",
+        id="old", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
         device_handle="ble_00000000000000000000000000000004",
     )
     await state.apply_config(old)
@@ -158,11 +158,11 @@ async def test_multi_config_snapshot_rolls_back_atomically(monkeypatch) -> None:
     incoming = RuntimeConfigSnapshot(container_id="container", generation=21).model_copy(update={
         "configs": [
             DeviceConfig(
-                id="first", gateway_url="https://gateway.test", gateway_token="token",
+                id="first", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
                 device_handle="ble_00000000000000000000000000000005",
             ),
             DeviceConfig(
-                id="second", gateway_url="https://gateway.test", gateway_token="token",
+                id="second", gateway_url="https://gateway.test", gateway_token="test-consumer-capability",
                 device_handle="ble_00000000000000000000000000000006",
             ),
         ]

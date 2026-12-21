@@ -153,6 +153,30 @@ test("config route rejects payloads without a device path", async () => {
   }
 });
 
+test("config validation returns field errors without reflecting rejected input", async () => {
+  const server = await startServer();
+  try {
+    const marker = "private-test-value";
+    for (const input of [
+      {}, { path: null }, { path: "   " }, { path: [marker] }, { path: { marker } },
+      { path: `simulation://${marker}` }, { path: ` ${marker}` },
+      { path: "COM1", simulation_mode: marker },
+    ]) {
+      const response = await fetch(`${server.baseUrl}/config`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...buildRuntimeHeaders() },
+        body: JSON.stringify({ ...input, secret: marker }),
+      });
+      assert.equal(response.status, 400);
+      const body = await response.json() as { errors: Array<{ msg: string }> };
+      assert.equal(JSON.stringify(body).includes(marker), false);
+      assert.equal(body.errors?.[0]?.msg, "Please select a device before continuing");
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 test("deconfigure route safely reports missing GPS devices", async () => {
   const server = await startServer();
   try {

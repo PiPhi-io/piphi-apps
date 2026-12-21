@@ -13,14 +13,22 @@ picture-in-picture, fullscreen, and reconnect controls.
 Requires Node.js 22 or newer.
 
 ```bash
-npm install
+npm ci
 npm run check
 npm test
 npm run build
+npm run check:installed
 npm run validate
 npm run conformance
 ```
 
-The registry metadata is intentionally a draft with zero rollout until PiPhi
-Core implements `host.openCameraSession` and `host.closeCameraSession`, and the
-public registry accepts `type: "widget"`.
+`npm run build` generates `package.source.json` and `assets/webrtc-camera.mjs`
+from the nested manifest and widget source. Core selects the camera through
+the required read-only `camera_stream` binding. The host brokers offers and
+releases opaque session IDs. The legacy registry draft has zero rollout.
+
+With Playwright and Chromium available locally (including via `NODE_PATH`),
+run `npm run test:browser` for offline tests with mocked host and peer APIs.
+For unsigned Core admission, run `python ../../../scripts/offline_widgets.py
+<fresh-output-directory> --package io.piphi.webrtc.camera` with Core's Python
+dependencies available.

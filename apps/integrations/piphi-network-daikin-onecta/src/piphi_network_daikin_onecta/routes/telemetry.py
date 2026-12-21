@@ -1,13 +1,11 @@
-from fastapi import APIRouter, Request
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
+from fastapi import APIRouter
 
-from ..state import get_entry_or_404, refresh_entry, registry, runtime
+from ..state import get_entry_or_404, refresh_entry, registry
 
 router = APIRouter(tags=["telemetry"])
 
 
-async def _queue_current_state(entry, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, entry)
+async def _queue_current_state(entry):
     state = await refresh_entry(entry)
     return {
         "status": "queued",
@@ -17,13 +15,13 @@ async def _queue_current_state(entry, request: Request):
 
 
 @router.post("/telemetry/example")
-async def telemetry_example(request: Request):
+async def telemetry_example():
     entry = registry.primary_entry()
     if entry is None:
         return {"ok": False, "reason": "no configured accounts"}
-    return await _queue_current_state(entry, request)
+    return await _queue_current_state(entry)
 
 
 @router.post("/telemetry/device/{config_id}/example")
-async def telemetry_for_device(config_id: str, request: Request):
-    return await _queue_current_state(get_entry_or_404(config_id), request)
+async def telemetry_for_device(config_id: str):
+    return await _queue_current_state(get_entry_or_404(config_id))

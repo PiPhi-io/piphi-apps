@@ -7,7 +7,6 @@ from typing import Any, Protocol
 
 class BlueZTransport(Protocol):
     async def diagnostics(self, adapter: str) -> dict[str, Any]: ...
-    async def recover(self, adapter: str) -> bool: ...
 
 
 class DbusFastBlueZTransport:
@@ -65,30 +64,6 @@ class DbusFastBlueZTransport:
         finally:
             bus.disconnect()
 
-    async def recover(self, adapter: str) -> bool:
-        from dbus_fast import Message, MessageType, Variant
-
-        bus, adapters = await self._adapters()
-        try:
-            selected = self._select(adapters, adapter)
-            if selected is None:
-                return False
-            path, properties = selected
-            powered = properties.get("Powered")
-            if bool(getattr(powered, "value", powered)):
-                return True
-            reply = await bus.call(Message(
-                destination="org.bluez",
-                path=path,
-                interface="org.freedesktop.DBus.Properties",
-                member="Set",
-                signature="ssv",
-                body=["org.bluez.Adapter1", "Powered", Variant("b", True)],
-            ))
-            return reply.message_type != MessageType.ERROR
-        finally:
-            bus.disconnect()
-
 
 class BlueZCapabilityAdapter:
     def __init__(self, adapter: str = "default", transport: BlueZTransport | None = None) -> None:
@@ -108,10 +83,12 @@ class BlueZCapabilityAdapter:
         return {"supported": True, **result, **self._rfkill()}
 
     async def recover(self) -> bool:
-        try:
-            return await self.transport.recover(self.adapter)
-        except Exception:
-            return False
+        # Scan permission never authorizes changing adapter power or rfkill.
+        status = await self.diagnostics()
+        return (
+            status.get("available") is True and status.get("adapter_powered") is True
+            and not status.get("rfkill_soft_blocked") and not status.get("rfkill_hard_blocked")
+        )
 
     @staticmethod
     def _rfkill() -> dict[str, bool | None]:

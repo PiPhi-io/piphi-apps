@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Literal
 
 from piphi_runtime_kit_python import RuntimeConfig
@@ -22,6 +22,15 @@ class DeviceConfig(RuntimeConfig):
     reconcile_interval_seconds: int = Field(default=60, ge=15, le=3600)
     stale_after_seconds: int = Field(default=180, ge=30, le=7200)
     allowed_switches: list[int] = Field(default_factory=list, max_length=32)
+
+    @model_validator(mode="before")
+    @classmethod
+    def consistent_identity(cls, value):
+        if isinstance(value, dict) and any(
+            value[key] != value.get("id") for key in ("config_id", "configId") if key in value
+        ):
+            raise ValueError("Conflicting configuration identity")
+        return value
 
     @field_validator("host")
     @classmethod
@@ -46,11 +55,13 @@ class DeviceConfig(RuntimeConfig):
     def validate_ca_path(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        path = Path(value)
+        # The manifest names a Linux container mount, independent of the validation host.
+        path = PurePosixPath(value)
         if (
-            not path.is_absolute()
+            PurePosixPath("/app/certs") not in path.parents
             or ".." in path.parts
-            or path.parts[:3] != ("/", "app", "certs")
+            or value.endswith(("/", "/."))
+            or any(char in value for char in ("\\", ":", "\x00"))
         ):
             raise ValueError("custom_ca_path must be an absolute path under /app/certs")
         return str(path)

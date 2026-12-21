@@ -29,6 +29,121 @@ def build_credentials(**overrides) -> AqaraCloudCredentials:
 
 
 @pytest.mark.asyncio
+async def test_legacy_switch_blocks_existing_client_before_send(monkeypatch):
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("sent request"))) as peer:
+        client = AqaraCloudClient(http_client=peer)
+        monkeypatch.setenv("PIPHI_AQARA_FAKE_API", "disabled")
+        with pytest.raises(RuntimeError, match="PIPHI_AQARA_FAKE_API"):
+            await client.list_devices(build_credentials())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["match", "stale", "missing", "different", "duplicate", "lost", "offline"])
+async def test_single_write_requires_fresh_target_readback(case):
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body["intent"])
+        if body["intent"] == "write.resource.device":
+            if case == "lost":
+                raise httpx.ReadTimeout("lost")
+            return httpx.Response(200, json={"code": 0})
+        assert body["data"] == {"resources": [{"subjectId": "dev", "resourceIds": ["power"]}]}
+        if case == "offline":
+            return httpx.Response(503)
+        target = {"subjectId": "dev", "resourceId": "power", "value": "0", "timeStamp": 1000}
+        rows = [dict(target, subjectId="other"), dict(target, resourceId="other")]
+        if case != "missing":
+            rows.append(dict(target, value="1" if case == "different" else 0,
+                             timeStamp=999 if case == "stale" else 1000))
+        if case == "duplicate":
+            rows.append(target)
+        return httpx.Response(200, json={"code": 0, "result": rows})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as peer:
+        client = AqaraCloudClient(http_client=peer, wall_clock=lambda: 1, retry_delay_seconds=0)
+        write = client.write_resource(build_credentials(), subject_id="dev", resource_id="power", value="0")
+        if case == "match":
+            await write
+            assert seen == ["write.resource.device", "query.resource.value"]
+        else:
+            with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+                await write
+        assert seen.count("write.resource.device") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [None, False, 0.1, " 0 "])
+async def test_readback_requires_unambiguous_success_code(code):
+    def handler(request):
+        if json.loads(request.content)["intent"] == "write.resource.device":
+            return httpx.Response(200, json={"code": 0})
+        row = {"subjectId": "dev", "resourceId": "power", "value": "1", "timeStamp": 1000}
+        return httpx.Response(200, json={"code": code, "result": [row]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as peer:
+        client = AqaraCloudClient(http_client=peer, wall_clock=lambda: 1)
+        with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+            await client.write_resource(build_credentials(), subject_id="dev", resource_id="power", value="1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field,bad,requested", [
+    ("subjectId", " dev", "1"), ("resourceId", "power ", "1"), ("value", " 1", "1"),
+    ("timeStamp", " 1000 ", "1"), ("value", True, "True"), ("value", 1.0, "1.0"),
+    ("value", [1], "[1]"), ("value", " ", " "),
+])
+async def test_resource_confirmation_rejects_lossy_conversion(field, bad, requested):
+    def handler(request):
+        row = {"subjectId": "dev", "resourceId": "power", "value": requested, "timeStamp": 1000}
+        row[field] = bad
+        return httpx.Response(200, json={"code": 0, "result": [row]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as peer:
+        client = AqaraCloudClient(http_client=peer, wall_clock=lambda: 1)
+        with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+            await client.write_resource(build_credentials(), subject_id="dev", resource_id="power", value=requested)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field,bad", [
+    ("deviceId", "dev "), ("endpointId", " 0"), ("functionCode", " Switch"),
+    ("traitCode", "On "), ("time", " 1000"), ("value", 1),
+])
+async def test_trait_confirmation_rejects_lossy_conversion(field, bad):
+    def handler(request):
+        row = {"deviceId": "dev", "endpointId": 0, "functionCode": "Switch",
+               "traitCode": "On", "value": True, "time": 1000}
+        row[field] = bad
+        return httpx.Response(200, json={"code": 0, "result": {"data": [row]}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as peer:
+        client = AqaraCloudClient(http_client=peer, wall_clock=lambda: 1)
+        with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+            await client.write_trait(build_credentials(), device_id="dev", endpoint_id=0,
+                                     function_code="Switch", trait_code="On", value=True)
+
+
+@pytest.mark.asyncio
+async def test_trait_readback_requires_exact_endpoint():
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body["intent"])
+        row = {"deviceId": "dev", "functionCode": "Switch", "traitCode": "On", "value": True, "time": 1000}
+        return httpx.Response(200, json={"code": 0, "result": {"data": [row, dict(row, endpointId=1)]}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as peer:
+        client = AqaraCloudClient(http_client=peer, wall_clock=lambda: 1)
+        with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+            await client.write_trait(build_credentials(), device_id="dev", endpoint_id=0,
+                                     function_code="Switch", trait_code="On", value=True)
+    assert seen == ["spec.write.trait", "spec.query.trait"]
+
+
+@pytest.mark.asyncio
 async def test_list_devices_and_resource_reads_are_signed() -> None:
     seen_headers: list[dict[str, str]] = []
 
@@ -169,7 +284,7 @@ async def test_trait_metadata_values_and_writes_use_documented_intents() -> None
         return httpx.Response(200, json={"code": 0, "message": "Success", "result": result})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
-        client = AqaraCloudClient(http_client=http_client)
+        client = AqaraCloudClient(http_client=http_client, wall_clock=lambda: 1710000000)
         traits = await client.trait_info(
             build_credentials(),
             model="lumi.airrtc.test",
@@ -186,14 +301,14 @@ async def test_trait_metadata_values_and_writes_use_documented_intents() -> None
             endpoint_id=1,
             function_code="Thermostat",
             trait_code="HeaterCoolerMode",
-            value="0",
+            value="1",
         )
 
     assert traits[0].supported_values == {"Off": "0", "Heat": "1"}
     assert traits[0].writable is True
     assert traits[0].subscribable is True
     assert values[0].value == "1"
-    assert seen_intents == ["spec.query.qlinkmodel.config", "spec.query.trait", "spec.write.trait"]
+    assert seen_intents == ["spec.query.qlinkmodel.config", "spec.query.trait", "spec.write.trait", "spec.query.trait"]
 
 
 @pytest.mark.asyncio
@@ -226,7 +341,8 @@ async def test_trait_subscriptions_and_scene_intents_use_documented_payloads() -
             traits=[{"deviceId": "lumi.remote.1", "codePaths": ["1.Button.ButtonEvent"]}],
         )
         scenes = await client.list_scenes(credentials, subject_id="lumi.remote.1")
-        await client.run_scene(credentials, scene_id=scenes[0].scene_id)
+        with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+            await client.run_scene(credentials, scene_id=scenes[0].scene_id)
 
     assert scenes[0].name == "Movie Time"
     assert seen == [
@@ -381,6 +497,24 @@ async def test_subscribe_and_unsubscribe_resources_use_expected_intents() -> Non
         await client.unsubscribe_resources(credentials, resources=[{"subjectId": "lumi.1234", "resourceIds": ["4.1.85"]}])
 
     assert intents == ["subscribe", "unsubscribe"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["timeout", "server"])
+async def test_refresh_does_not_retry_ambiguous_single_use_grant(failure):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("response lost")
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        client = AqaraCloudClient(http_client=http_client, retry_attempts=3, retry_delay_seconds=0)
+        with pytest.raises(AqaraCloudRequestError):
+            await client.refresh_access_token(build_credentials())
+    assert len(requests) == 1
 
 
 @pytest.mark.asyncio
@@ -651,9 +785,11 @@ async def test_write_resource_sends_expected_payload() -> None:
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as http_client:
         client = AqaraCloudClient(http_client=http_client)
-        await client.write_resource(build_credentials(), subject_id="lumi.1234", resource_id="4.1.85", value="1")
+        with pytest.raises(AqaraCloudRequestError, match="uncertain"):
+            await client.write_resource(build_credentials(), subject_id="lumi.1234", resource_id="4.1.85", value="1")
 
-    assert len(payloads) == 1
+    assert len(payloads) == 2
+    assert '"intent":"query.resource.value"' in payloads[1]
     assert '"intent":"write.resource.device"' in payloads[0]
     assert '"subjectId":"lumi.1234"' in payloads[0]
     assert '"resourceId":"4.1.85"' in payloads[0]

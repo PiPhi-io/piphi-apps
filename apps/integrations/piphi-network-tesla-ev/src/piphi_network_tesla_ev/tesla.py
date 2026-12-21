@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -16,6 +16,8 @@ FLEET_API_BASE_URLS = {
     "cn": "https://fleet-api.prd.cn.vn.cloud.tesla.cn",
 }
 MAX_RETRY_AFTER_SECONDS = 3600
+# PiPhi's sensor.online freshness policy in src/behaviors.json.
+MAX_SAMPLE_AGE_MS = 600_000
 
 
 class TeslaAPIError(RuntimeError):
@@ -183,8 +185,9 @@ class TeslaClient:
             raise TeslaAPIError("pagination_limit_exceeded")
         return vehicles
 
-    async def vehicle_summary(self, vin: str) -> dict[str, Any]:
-        return normalize_summary(_object(await self._request(f"/api/1/vehicles/{vin}")), fallback_vin=vin)
+    async def vehicle_summary(self, vin: str, *, require_returned_vin: bool = False) -> dict[str, Any]:
+        response = _object(await self._request(f"/api/1/vehicles/{vin}"))
+        return normalize_summary(response, fallback_vin="" if require_returned_vin else vin)
 
     async def vehicle_data(self, vin: str, *, include_location: bool = False) -> dict[str, Any]:
         endpoints = ["charge_state", "climate_state", "vehicle_state"]
@@ -214,17 +217,47 @@ def normalize_summary(value: dict[str, Any], *, fallback_vin: str) -> dict[str, 
         "vin": str(value.get("vin") or fallback_vin),
         "display_name": _string(value.get("display_name")),
         "state": _string(value.get("state")),
+        "timestamp": value.get("timestamp"),
         "in_service": _boolean(value.get("in_service")),
         "hide_private": granular_access.get("hide_private") is True,
     }
 
 
-DETAIL_FIELDS = (
+CHARGE_FIELDS = (
     "batteryLevel", "usableBatteryLevel", "chargingState", "chargeLimitSoc",
     "timeToFullChargeHours", "chargerPowerKw", "batteryRangeMiles", "chargeCurrentAmps",
-    "chargeEnergyAddedKwh", "pluggedIn", "insideTempC", "outsideTempC", "climateOn",
-    "isLocked", "odometerMiles", "speedMph", "latitude", "longitude", "headingDegrees", "shiftState",
+    "chargeEnergyAddedKwh", "pluggedIn",
 )
+CLIMATE_FIELDS = ("insideTempC", "outsideTempC", "climateOn")
+VEHICLE_FIELDS = ("isLocked", "odometerMiles")
+LOCATION_FIELDS = ("speedMph", "latitude", "longitude", "headingDegrees")
+DRIVE_FIELDS = (*LOCATION_FIELDS, "shiftState")
+DETAIL_FIELDS = (*CHARGE_FIELDS, *CLIMATE_FIELDS, *VEHICLE_FIELDS, *DRIVE_FIELDS)
+
+
+def _sample_ms(block: dict[str, Any], checked: datetime) -> int | None:
+    # Fleet timestamps are integer epoch milliseconds, not seconds or poll times.
+    value = block.get("timestamp")
+    if type(value) is int and 1_000_000_000_000 <= value <= int(checked.timestamp() * 1000):
+        return value
+    return None
+
+
+def _iso(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, UTC).isoformat().replace("+00:00", "Z")
+
+
+def _current(ms: int | None, checked: datetime) -> bool:
+    return ms is not None and 0 <= int(checked.timestamp() * 1000) - ms <= MAX_SAMPLE_AGE_MS
+
+
+def current_online(state: dict[str, Any], checked: datetime) -> bool:
+    """A displayed or retained online value alone cannot authorize a live read."""
+    return (
+        state["online"] is True
+        and "online" not in state["retainedFields"]
+        and _current(state["sampleTimes"].get("online"), checked)
+    )
 
 
 def normalize_summary_state(
@@ -234,8 +267,34 @@ def normalize_summary_state(
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
-    vehicle_state = str(summary.get("state") or "unknown")
+    checked = now()
+    reported = _string(summary.get("state"))
+    vehicle_state = reported or "unknown"
     prior = previous or {}
+    prior_times = prior.get("sampleTimes", {})
+    summary_ms = _sample_ms(summary, checked) if reported else None
+    previous_ms = prior_times.get("vehicleState")
+    keep_summary = previous_ms is not None and (summary_ms is None or summary_ms <= previous_ms)
+    allowed = (
+        config.get("include_location") is True and summary.get("hide_private") is not True
+        and not keep_summary and _current(summary_ms, checked)
+    )
+    visible = [key for key in DETAIL_FIELDS if allowed or key not in LOCATION_FIELDS]
+    retained = [key for key in visible if prior.get(key) is not None]
+    times = {key: ms for key, ms in prior_times.items() if key in retained}
+    last_detail = max(times.values(), default=None)
+    # Connectivity is one observation. Its watermark must survive detail-only
+    # reads and restarts, independent of the newest battery or climate sample.
+    if keep_summary:
+        vehicle_state = prior["vehicleState"]
+        retained.extend(("vehicleState", "online", "reachable"))
+        times["vehicleState"] = previous_ms
+        if "online" in prior_times:
+            times["online"] = prior_times["online"]
+    elif summary_ms is not None:
+        times["vehicleState"] = summary_ms
+        if vehicle_state in {"online", "offline", "asleep", "disconnected"}:
+            times["online"] = summary_ms
     state = {
         "deviceId": str(config["device_id"]),
         "configId": str(config["configId"]),
@@ -244,29 +303,22 @@ def normalize_summary_state(
         "online": vehicle_state == "online",
         "reachable": vehicle_state in {"online", "asleep"},
         "vehicleState": vehicle_state,
-        "inService": bool(summary.get("in_service")),
-        "includeLocation": config.get("include_location") is True,
-        "lastRefreshAt": prior.get("lastRefreshAt"),
-        "lastCheckedAt": now().isoformat().replace("+00:00", "Z"),
+        "inService": bool(prior.get("inService") if keep_summary else summary.get("in_service")),
+        "includeLocation": allowed,
+        "sampleTimes": times,
+        "retainedFields": retained,
+        "lastRefreshAt": _iso(last_detail) if last_detail is not None else None,
+        "observedAt": None,
+        "lastCheckedAt": checked.isoformat().replace("+00:00", "Z"),
         "lastCommandAt": prior.get("lastCommandAt"),
         "errorCategory": None,
-        "dataQuality": "last_known" if previous else "summary_only",
-        "stale": bool(previous),
+        "dataQuality": "last_known" if retained else "summary_only",
+        "stale": True,
         "source": "summary",
     }
     for field in DETAIL_FIELDS:
-        state[field] = prior.get(field)
-    if not state["includeLocation"]:
-        for field in ("latitude", "longitude", "headingDegrees", "speedMph"):
-            state[field] = None
+        state[field] = prior.get(field) if field in retained else None
     return state
-
-
-def _timestamp(*blocks: dict[str, Any], now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> str:
-    timestamps = [_number(block.get("timestamp")) for block in blocks]
-    latest = max((value for value in timestamps if value is not None), default=None)
-    when = datetime.fromtimestamp(latest / 1000, UTC) if latest and latest > 10_000_000_000 else now()
-    return when.isoformat().replace("+00:00", "Z")
 
 
 def _plugged_in(charge_state: dict[str, Any], charging_state: str | None) -> bool | None:
@@ -292,13 +344,15 @@ def normalize_vehicle_data_state(
     *,
     source: str = "vehicle_data",
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    summary_checked_at: datetime | None = None,
 ) -> dict[str, Any]:
-    state = normalize_summary_state(config, summary, previous, now=now)
+    checked = now()
+    # A future-dated summary must not become valid while awaiting the detail response.
+    state = normalize_summary_state(config, summary, previous, now=lambda: summary_checked_at or checked)
     charge = _object(vehicle_data.get("charge_state")); climate = _object(vehicle_data.get("climate_state"))
     drive = _object(vehicle_data.get("drive_state")); vehicle = _object(vehicle_data.get("vehicle_state"))
-    charging_state = _string(charge.get("charging_state")); include_location = config.get("include_location") is True
-    state.update({
-        "online": True, "reachable": True, "vehicleState": _string(vehicle_data.get("state")) or state["vehicleState"],
+    charging_state = _string(charge.get("charging_state")); include_location = state["includeLocation"]
+    values = {
         "batteryLevel": _number(charge.get("battery_level")), "usableBatteryLevel": _number(charge.get("usable_battery_level")),
         "chargingState": charging_state, "chargeLimitSoc": _number(charge.get("charge_limit_soc")),
         "timeToFullChargeHours": _number(charge.get("time_to_full_charge")), "chargerPowerKw": _number(charge.get("charger_power")),
@@ -310,19 +364,56 @@ def normalize_vehicle_data_state(
         "odometerMiles": _number(vehicle.get("odometer")), "speedMph": _number(drive.get("speed")) if include_location else None,
         "latitude": _number(drive.get("latitude")) if include_location else None, "longitude": _number(drive.get("longitude")) if include_location else None,
         "headingDegrees": _number(drive.get("heading")) if include_location else None, "shiftState": _string(drive.get("shift_state")),
-        "lastRefreshAt": _timestamp(charge, climate, drive, vehicle, now=now),
-        "dataQuality": "cached" if source == "vehicle_data_cached" else "fresh",
-        "stale": source == "vehicle_data_cached",
-        "source": source,
-    })
-    if source == "vehicle_data_cached" and previous:
-        for field in DETAIL_FIELDS:
-            if state.get(field) is None:
-                state[field] = previous.get(field)
+    }
+    # Only the summary describes present connectivity. A cached detail response
+    # can contain an old "online" state and independently dated measurements.
+    times = state["sampleTimes"]
+    retained = state["retainedFields"]
+    observed = []
+    unverified = []
+    for block, fields in ((charge, CHARGE_FIELDS), (climate, CLIMATE_FIELDS),
+                          (vehicle, VEHICLE_FIELDS), (drive, DRIVE_FIELDS)):
+        ms = _sample_ms(block, checked)
+        for field in fields:
+            if values[field] is None:
+                continue
+            if ms is None:
+                if field not in retained:
+                    state[field] = values[field]
+                    unverified.append(field)
+                continue
+            if field in times and ms <= times[field]:
+                continue
+            if field in retained:
+                retained.remove(field)
+            state[field] = values[field]
+            times[field] = ms
+            observed.append(ms)
+    state["source"] = source
+    state["unverifiedFields"] = unverified
+    if observed:
+        state["observedAt"] = _iso(max(observed))
+        latest = max(times[key] for key in DETAIL_FIELDS if key in times)
+        state["lastRefreshAt"] = _iso(latest)
+        if latest in observed:
+            times["lastRefreshAt"] = latest
+        if source == "vehicle_data_cached":
+            state["dataQuality"] = "cached"
+        elif not _current(max(observed), checked):
+            state["dataQuality"] = "archival"
+        elif retained or unverified or not current_online(state, checked) or not _current(min(observed), checked):
+            state["dataQuality"] = "partial"
+        else:
+            state.update(dataQuality="fresh", stale=False)
+    elif unverified and not retained:
+        state["dataQuality"] = "unverified"
     return state
 
 
-def telemetry_metrics(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+def telemetry_batches(state: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any], dict[str, str]]]:
+    """Group only measurements observed in this read by their Fleet sample time."""
+    if state.get("errorCategory"):
+        return
     mapping = {
         "online": "online", "battery_level": "batteryLevel", "usable_battery_level": "usableBatteryLevel",
         "charging_state": "chargingState", "charge_limit_soc": "chargeLimitSoc", "time_to_full_charge_hours": "timeToFullChargeHours",
@@ -333,8 +424,13 @@ def telemetry_metrics(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, 
     }
     if state.get("includeLocation"):
         mapping.update({"speed_mph": "speedMph", "heading_degrees": "headingDegrees", "latitude": "latitude", "longitude": "longitude"})
-    metrics = {output: state.get(source) for output, source in mapping.items() if isinstance(state.get(source), (bool, int, float, str))}
     units = {"battery_level": "%", "usable_battery_level": "%", "charge_limit_soc": "%", "time_to_full_charge_hours": "h", "charger_power_kw": "kW", "battery_range_miles": "mi", "charge_current_amps": "A", "charge_energy_added_kwh": "kWh", "inside_temp_c": "C", "outside_temp_c": "C", "odometer_miles": "mi"}
     if state.get("includeLocation"):
         units.update({"speed_mph": "mph", "heading_degrees": "degrees", "latitude": "degrees", "longitude": "degrees"})
-    return metrics, units
+    groups: dict[int, dict[str, Any]] = {}
+    for metric, field in mapping.items():
+        ms = state.get("sampleTimes", {}).get(field)
+        if ms is not None and field not in state.get("retainedFields", ()):
+            groups.setdefault(ms, {})[metric] = state[field]
+    for ms, metrics in sorted(groups.items()):
+        yield _iso(ms), metrics, {key: units[key] for key in metrics if key in units}

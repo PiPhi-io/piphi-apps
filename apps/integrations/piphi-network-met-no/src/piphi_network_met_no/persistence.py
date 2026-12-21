@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .scope import unique_fields
+
 
 class RuntimeStore:
     def __init__(self, path: str) -> None:
@@ -16,8 +18,8 @@ class RuntimeStore:
         if self.path.stat().st_mode & 0o077:
             raise PermissionError("runtime state must not be group/world accessible")
         try:
-            data = json.loads(self.path.read_text())
-        except (json.JSONDecodeError, UnicodeDecodeError):
+            data = json.loads(self.path.read_text(), object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError):
             return {"entries": {}}
         return data if isinstance(data, dict) and isinstance(data.get("entries"), dict) else {"entries": {}}
 

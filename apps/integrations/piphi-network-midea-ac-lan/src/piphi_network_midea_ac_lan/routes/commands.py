@@ -3,9 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from piphi_runtime_kit_python import AutomationActionResult
 from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 
-from ..state import automations, commands
+from ..state import automations, command_target, commands, write_binding
 
 router = APIRouter(tags=["commands"])
 
@@ -49,18 +50,33 @@ async def command(payload: dict[str, Any], request: Request):
                 "message": f"This runtime does not support capability {unsupported_capability}",
             },
         )
+    args = payload.get("params") or payload.get("args") or {}
     result = await dispatch_automation_action_from_fastapi(
         automations,
         request,
         {
             **payload,
             "command": command_name,
-            "args": payload.get("params") or payload.get("args") or {},
+            "args": args,
             "device_id": device_id,
             "config_id": config_id,
             "target": target,
         },
     )
+    # The shared ledger keys by command and idempotency key, bypassing the handler.
+    if (
+        result.replayed
+        and command_name != "refresh"
+        and (result.ok or result.metadata.get("outcome") == "unknown")
+    ):
+        try:
+            entry = command_target(config_id, device_id, target)
+            if result.metadata.get("write_binding") != write_binding(entry, command_name, args):
+                raise ValueError("Different target or setting")
+        except ValueError:
+            result = AutomationActionResult.failure(
+                "Idempotency key does not match the requested Midea target and setting"
+            )
     response = result.model_dump(mode="json")
     if result.ok:
         response.update(result.result)

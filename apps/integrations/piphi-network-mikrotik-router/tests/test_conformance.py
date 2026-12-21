@@ -24,7 +24,7 @@ async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None
     monkeypatch.setattr(state, "fetch_resources", resources)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}
     ) as client:
         try:
             for fixture in FIXTURES["cases"]:

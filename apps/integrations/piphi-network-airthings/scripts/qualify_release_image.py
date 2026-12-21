@@ -20,6 +20,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from piphi_runtime_kit_python import build_runtime_auth_headers
+from piphi_runtime_kit_python.runtime.config_sync import CORE_RUNTIME_CONFIG_FETCH_PATH
 
 
 SERIAL_NUMBER = "2930046980"
@@ -34,6 +35,7 @@ IDEMPOTENCY_KEY = "airthings-release-refresh-v1"
 
 @dataclass
 class FixtureState:
+    core_rows: list[dict[str, Any]] = field(default_factory=list)
     token_requests: int = 0
     device_requests: int = 0
     sample_requests: int = 0
@@ -92,6 +94,17 @@ class AirthingsFixtureHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
         path = self.path.split("?", 1)[0]
+        if path == CORE_RUNTIME_CONFIG_FETCH_PATH:
+            if (
+                self.path != f"{path}?container_id={CONTAINER_ID}"
+                or self.headers.get_all("X-Container-Id") != [CONTAINER_ID]
+                or self.headers.get_all("X-PiPhi-Integration-Token") != [INTERNAL_TOKEN]
+            ):
+                self.fixture_state.errors.append("invalid Core restore identity")
+                self._json(403, {})
+                return
+            self._json(200, self.fixture_state.core_rows)
+            return
         if not self._authorized():
             return
         if path == "/v1/accounts":
@@ -251,6 +264,12 @@ def start_container(
         "--volume",
         f"{volume_name}:/var/lib/piphi",
         "--env",
+        f"PIPHI_CONTAINER_ID={CONTAINER_ID}",
+        "--env",
+        f"PIPHI_INTEGRATION_INTERNAL_TOKEN={INTERNAL_TOKEN}",
+        "--env",
+        f"PIPHI_CORE_BASE_URL={fixture_url}",
+        "--env",
         f"PIPHI_AIRTHINGS_ACCOUNTS_BASE_URL={fixture_url}",
         "--env",
         f"PIPHI_AIRTHINGS_CONSUMER_BASE_URL={fixture_url}",
@@ -267,12 +286,12 @@ def stop_container(container_name: str) -> None:
     run_command("docker", "rm", "--force", container_name, check=False)
 
 
-def write_restart_snapshot(container_name: str) -> None:
+def write_restart_snapshot(container_name: str) -> list[dict[str, Any]]:
     snapshot = {
         "schema_version": 1,
         "container_id": CONTAINER_ID,
         "integration_id": "airthings-consumer-cloud-api",
-        "generation": 1,
+        "generation": 900,
         "reason": "release_qualification_restart",
         "configs": [
             {
@@ -296,6 +315,10 @@ def write_restart_snapshot(container_name: str) -> None:
             str(path),
             f"{container_name}:/var/lib/piphi/configs.json",
         )
+    return [
+        {"config_data": config, "runtime_delivery": {"desired_generation": 1}}
+        for config in snapshot["configs"]
+    ]
 
 
 def configure_and_assert_state(base_url: str, headers: dict[str, str]) -> None:
@@ -436,7 +459,7 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         if first_refresh.get("replayed") is not False:
             raise AssertionError(f"first refresh was unexpectedly replayed: {first_refresh}")
 
-        write_restart_snapshot(container_name)
+        fixture_state.core_rows = write_restart_snapshot(container_name)
         stop_container(container_name)
         start_container(
             image=args.image,
@@ -447,6 +470,12 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
         )
         wait_for_health(base_url)
         request_json(f"{base_url}/contract", headers=auth_headers)
+        stale = request_json(
+            f"{base_url}/configs/sync", method="POST", headers=auth_headers,
+            payload={"container_id": CONTAINER_ID, "generation": 0, "configs": []},
+        )
+        if stale.get("status") != "stale_ignored" or stale.get("generation") != 1:
+            raise AssertionError("restart did not reconcile against Core's desired generation")
         assert_restored_state(base_url, auth_headers)
         samples_before_replay = fixture_state.sample_requests
         replayed_refresh = request_json(

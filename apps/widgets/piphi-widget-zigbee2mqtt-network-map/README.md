@@ -19,15 +19,24 @@ the cached map until a user activates **Scan network**.
 
 ## Develop
 
-Requires Node.js 22 or newer.
+Requires Node.js 22 or newer. The offline archive reads the checked-in
+`assets/zigbee2mqtt-network-map.mjs` and `themes/network-map.css` directly.
+The ES2022 module bundles the SDK host accessor and topology model; Core
+injects `window.PiPhiWidgetHost`.
 
 ```bash
 npm ci
 npm test
-npm run build
 npm run validate
 npm run conformance
 ```
+
+`npm test` first runs `npm run build:check`, comparing an in-memory build
+byte-for-byte with the checked-in module. After editing JavaScript, run
+`npm run build`, update the SHA-256 entry integrity in `widget.manifest.json`,
+and commit both files. The offline tests run source and standalone module
+against the SDK 0.6.1 client with a simulated parent frame and DOM. They
+exercise host protocol 1, not a live bridge.
 
 Run `npm run dev` for the Widget SDK simulator. The package includes loading,
 empty, live, stale, offline, reconnecting, denied, and error behavior plus

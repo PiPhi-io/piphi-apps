@@ -79,7 +79,7 @@ def _validate_snapshot_identity(snapshot: dict[str, Any]) -> None:
 
 
 def make_entry(config: DeviceConfig, snapshot: dict[str, Any]) -> dict[str, Any]:
-    identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
+    identity = build_runtime_identity(config, integration_id=config.integration_id or INTEGRATION_ID)
     hardware_id = str(snapshot["hardware_id"])
     return {
         **identity,
@@ -179,6 +179,8 @@ async def _subscribe_client(config_id: str, client: ReolinkClient) -> None:
         return
 
     async def callback() -> None:
+        if runtime_data.clients.get(config_id) is not client:
+            return
         runtime_data.push_sequence += 1
         runtime_data.push_queue.offer(
             PushSignal(

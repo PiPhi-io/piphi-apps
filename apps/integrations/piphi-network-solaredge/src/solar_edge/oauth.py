@@ -13,9 +13,9 @@ from .clock import SystemClock
 from .solaredge_client import (
     OFFICIAL_BASE_URL,
     SolarEdgeAuthenticationError,
-    SolarEdgeContractError,
     SolarEdgeTransientError,
     _response_payload,
+    token_pair,
 )
 
 AUTHORIZE_URL = "https://connect.solaredge.com/authorize"
@@ -58,6 +58,8 @@ class SolarEdgeOAuthClient:
         base_url: str = OFFICIAL_BASE_URL,
         authorize_url: str = AUTHORIZE_URL,
     ) -> None:
+        if base_url.rstrip("/") != OFFICIAL_BASE_URL or authorize_url != AUTHORIZE_URL:
+            raise ValueError("SolarEdge OAuth requires official endpoints")
         self.client_id = client_id or os.getenv("PIPHI_SOLAREDGE_CLIENT_ID", "")
         self.client_secret = client_secret or os.getenv("PIPHI_SOLAREDGE_CLIENT_SECRET", "")
         self.redirect_uri = redirect_uri or os.getenv("PIPHI_SOLAREDGE_REDIRECT_URI", "")
@@ -88,10 +90,10 @@ class SolarEdgeOAuthClient:
         })
         return f"{self.authorize_url}?{query}", state
 
-    async def complete(self, *, state: str, code: str, site_id: int) -> CompletedAuthorization:
+    async def complete(self, *, state: str, code: str, site_id: int, container_id: str) -> CompletedAuthorization:
         self._expire_states()
         pending = self._pending.pop(state, None)
-        if pending is None or not state or not code or site_id <= 0:
+        if pending is None or pending.container_id != container_id or not state or not code or site_id <= 0:
             raise SolarEdgeAuthenticationError("SolarEdge OAuth callback is invalid or expired.")
         try:
             response = await self._http.post(
@@ -108,12 +110,7 @@ class SolarEdgeOAuthClient:
             raise SolarEdgeTransientError("Could not exchange SolarEdge authorization.") from exc
         if response.status_code == 400:
             raise SolarEdgeAuthenticationError("SolarEdge rejected the one-use authorization code.")
-        payload = _response_payload(response)
-        access = str(payload.get("access_token") or "")
-        refresh = str(payload.get("refresh_token") or "")
-        if not access or not refresh:
-            raise SolarEdgeContractError("SolarEdge token exchange omitted the token pair.")
-        expires_at = self._clock.now() + dt.timedelta(seconds=max(int(payload.get("expires_in") or 7200), 1))
+        access, refresh, expires_at = token_pair(response, self._clock.now())
         return CompletedAuthorization(
             config_id=pending.config_id,
             container_id=pending.container_id,

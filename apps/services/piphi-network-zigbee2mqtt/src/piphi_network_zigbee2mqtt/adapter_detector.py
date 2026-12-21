@@ -8,9 +8,11 @@ from pathlib import Path
 from serial.tools import list_ports
 
 from .bridge_models import AdapterCandidate
+from .settings import validate_transport
 
 
 def discover_adapters() -> list[AdapterCandidate]:
+    validate_transport()
     candidates = [_candidate_from_port(port) for port in list_ports.comports()]
     candidates.extend(_linux_stable_symlink_candidates(candidates))
     unique = _dedupe_candidates(candidates)

@@ -13,7 +13,6 @@ LABEL org.opencontainers.image.source="${SOURCE_REPOSITORY}" \
       org.opencontainers.image.version="${RELEASE_VERSION}"
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=4208 \
     PIPHI_AUTOMATION_LEDGER_PATH=/var/lib/piphi/automation-actions.sqlite3
 WORKDIR /app
 COPY --from=requirements /requirements.txt /tmp/requirements.txt
@@ -29,5 +28,5 @@ VOLUME ["/var/lib/piphi"]
 USER 10001:10001
 EXPOSE 4208
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4208/health', timeout=2)"
-CMD ["uvicorn", "piphi_network_midea_ac_lan.main:app", "--host", "0.0.0.0", "--port", "4208"]
+  CMD python -c "import json, urllib.request; from piphi_network_midea_ac_lan.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=2))"
+CMD ["python", "-m", "piphi_network_midea_ac_lan.main"]

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import time
 from collections import OrderedDict
 from contextlib import AsyncExitStack
@@ -17,6 +18,7 @@ from .config import (
     build_model_packets_topic,
     build_packet_envelope,
     build_packets_topic,
+    reject_legacy_simulation,
 )
 
 logger = logging.getLogger("piphi_rtl433_bridge")
@@ -48,18 +50,20 @@ class Rtl433Bridge:
                 raise
             except (OSError, RuntimeError, httpx.HTTPError, aiomqtt.MqttError) as exc:
                 self.last_error = type(exc).__name__
-                logger.exception("bridge_cycle_failed error_type=%s", self.last_error)
+                logger.error("bridge_cycle_failed error_type=%s", self.last_error)
             self.restart_count += 1
             await asyncio.sleep(self.config.retry_delay_seconds)
 
     async def run_once(self) -> None:
-        logger.info(
-            "starting_rtl433_bridge command=%s ingest_url=%s",
-            " ".join(self.config.rtl433_command),
-            self.config.runtime_ingest_url,
-        )
+        reject_legacy_simulation()
+        logger.info("starting_rtl433_bridge")
+        # The decoder needs executable lookup, not the bridge's transport credentials.
+        decoder_env = {"PATH": os.environ.get("PATH", os.defpath)}
+        if os.name == "nt":
+            decoder_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         process = await asyncio.create_subprocess_exec(
             *self.config.rtl433_command,
+            env=decoder_env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -88,7 +92,11 @@ class Rtl433Bridge:
             mqtt_client: aiomqtt.Client | None = None
             if self.config.http_forward_enabled:
                 http_client = await stack.enter_async_context(
-                    httpx.AsyncClient(timeout=self.config.forward_timeout_seconds)
+                    httpx.AsyncClient(
+                        timeout=self.config.forward_timeout_seconds,
+                        trust_env=False,
+                        follow_redirects=False,
+                    )
                 )
             if self.config.mqtt_enabled:
                 mqtt_client = await stack.enter_async_context(
@@ -141,9 +149,8 @@ class Rtl433Bridge:
             line = await process.stderr.readline()
             if not line:
                 break
-            message = line.decode("utf-8", errors="replace").strip()
-            if message:
-                logger.info("rtl433 stderr=%s", message)
+            if line.strip():
+                logger.info("rtl433 stderr bytes=%s", len(line))
 
     async def forward_packet(
         self,
@@ -157,12 +164,7 @@ class Rtl433Bridge:
                 await self._forward_packet_mqtt(mqtt_client, packet)
                 self.forwarded_count += 1
                 self.last_forward_at = time.monotonic()
-                logger.info(
-                    "packet_forwarded count=%s model=%s id=%s",
-                    self.forwarded_count,
-                    packet.get("model"),
-                    packet.get("id"),
-                )
+                logger.info("packet_forwarded count=%s", self.forwarded_count)
                 return
             except asyncio.CancelledError:
                 raise
@@ -170,12 +172,19 @@ class Rtl433Bridge:
                 if attempt >= self.config.max_forward_attempts:
                     self.failed_count += 1
                     self.dropped_count += 1
-                    logger.error("packet_forward_exhausted attempts=%s error=%s", attempt, exc)
+                    logger.error(
+                        "packet_forward_exhausted attempts=%s error_type=%s",
+                        attempt,
+                        type(exc).__name__,
+                    )
                     return
                 self.retry_count += 1
                 delay = min(self.config.retry_delay_seconds * (2 ** (attempt - 1)), 30.0)
                 logger.warning(
-                    "packet_forward_failed attempt=%s error=%s retrying_in=%ss", attempt, exc, delay
+                    "packet_forward_failed attempt=%s error_type=%s retrying_in=%ss",
+                    attempt,
+                    type(exc).__name__,
+                    delay,
                 )
                 await asyncio.sleep(delay)
 

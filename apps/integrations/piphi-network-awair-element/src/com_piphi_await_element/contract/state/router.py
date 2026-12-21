@@ -1,7 +1,10 @@
+import asyncio
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query
 from piphi_runtime_kit_python import RuntimeStateService
 
-from com_piphi_await_element.contract.config.routes import trigger_refresh
+from com_piphi_await_element.contract.config import routes
 from com_piphi_await_element.lib.store import get_primary_device, registry
 
 router = APIRouter(tags=['state'])
@@ -9,8 +12,22 @@ state_service = RuntimeStateService(registry)
 
 
 async def _refresh_all_devices() -> None:
-    for configured_device_id in registry.ids():
-        await trigger_refresh(configured_device_id)
+    results = await asyncio.gather(
+        *(routes.trigger_refresh(config_id) for config_id in registry.ids()),
+        return_exceptions=True,
+    )
+    # Preserve the SDK's failed receipt after every peer has had a chance to refresh.
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+
+
+def _at_response_time(state: dict[str, Any], now: str) -> dict[str, Any]:
+    if not state.get("stale"):
+        error = routes.observation_error(state.get("timestamp"), now)
+        if error:
+            return {**state, "stale": True, "error_category": error}
+    return state
 
 
 state_service.provide(_refresh_all_devices, source="Awair local API")
@@ -24,12 +41,18 @@ async def get_state(
 ):
     if refresh:
         try:
-            return await state_service.response(
+            response = await state_service.response(
                 refresh=True,
                 refresh_request_id=refresh_request_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # Even a timed-out refresh returns cached entries from the SDK.
+        now = routes._now()
+        for entry in response["entries"].values():
+            if "latest_state" in entry:
+                entry["latest_state"] = _at_response_time(entry["latest_state"], now)
+        return response
 
     resolved_config_id = None
     if device_id is None:
@@ -45,8 +68,8 @@ async def get_state(
     if resolved_config_id is None:
         raise HTTPException(status_code=404, detail=f"No state available for device '{device_id}'")
     if resolved_config_id not in registry.state_snapshots and registry.get(resolved_config_id) is not None:
-        await trigger_refresh(resolved_config_id)
+        await routes.trigger_refresh(resolved_config_id)
     latest_state = registry.state_snapshots.get(resolved_config_id)
     if latest_state is None:
         raise HTTPException(status_code=404, detail=f"No state available for device '{device_id}'")
-    return latest_state
+    return {**latest_state, "state": _at_response_time(latest_state["state"], routes._now())}

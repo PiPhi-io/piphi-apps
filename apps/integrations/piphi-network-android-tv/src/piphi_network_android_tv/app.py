@@ -9,7 +9,6 @@ from .routes import routers
 from .runtime_auth import authorize_runtime_request
 from .security import install_log_scrubbing
 from .settings import INTEGRATION_NAME
-from .state import runtime
 
 
 def create_app() -> FastAPI:
@@ -33,11 +32,7 @@ def create_app() -> FastAPI:
         if request.url.path == "/health":
             return await call_next(request)
         try:
-            authorize_runtime_request(
-                request,
-                runtime_context=runtime,
-                allow_bootstrap=request.url.path in {"/config", "/config/sync"},
-            )
+            await authorize_runtime_request(request)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)

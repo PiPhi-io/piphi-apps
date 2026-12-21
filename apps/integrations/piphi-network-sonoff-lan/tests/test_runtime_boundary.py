@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from piphi_runtime_kit_python import RuntimeConfigSnapshot
+from piphi_runtime_kit_python import RuntimeAuthContext
 
 from piphi_network_sonoff_lan import lifecycle
 from piphi_network_sonoff_lan.app import create_app
@@ -32,7 +33,7 @@ def test_only_health_is_public_by_default(monkeypatch: pytest.MonkeyPatch) -> No
 def test_runtime_token_guards_operational_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "sonoff-token")
-    client = TestClient(create_app())
+    client = TestClient(create_app(), headers={"X-Container-Id": "owned"})
     assert client.get("/contract").status_code == 401
     assert (
         client.get("/contract", headers={"X-PiPhi-Integration-Token": "wrong"}).status_code == 401
@@ -45,16 +46,17 @@ def test_runtime_token_guards_operational_routes(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.anyio
 async def test_startup_rehydrates_core_configs(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured = {}
-
-    async def fake_rehydrate(**kwargs):
-        captured.update(kwargs)
-
     apply_snapshot = AsyncMock(return_value={"ok": True})
-    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", fake_rehydrate)
     monkeypatch.setattr(lifecycle, "config_sync", SimpleNamespace(apply_snapshot=apply_snapshot))
-    await lifecycle.startup_sync("runtime", "client")
-    assert captured["config_model"] is DeviceConfig
-    snapshot = RuntimeConfigSnapshot(container_id="container", configs=[])
-    await captured["apply_snapshot"](snapshot)
-    assert apply_snapshot.await_args.kwargs["apply_config"] is lifecycle._apply_rehydrated_config
+    row = {
+        "config_id": "switch",
+        "config_data": {"id": "switch", "host": "switch.local", "diy_device_id": "100000140e"},
+    }
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=[row]))
+    async with httpx.AsyncClient(transport=transport) as client:
+        await lifecycle.startup_sync(SimpleNamespace(auth=RuntimeAuthContext()), client)
+    call = apply_snapshot.await_args.kwargs
+    config = call["snapshot"].configs[0]
+    assert isinstance(config, DeviceConfig)
+    assert config.host == "switch.local:8081"
+    assert call["apply_config"] is lifecycle.apply_config

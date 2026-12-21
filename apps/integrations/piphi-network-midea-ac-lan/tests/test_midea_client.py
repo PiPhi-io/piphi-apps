@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 from enum import Enum
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from msmart.const import DeviceType, FrameType
+from msmart.device import AirConditioner
+from msmart.frame import Frame
 
 from piphi_network_midea_ac_lan import midea_client
 from piphi_network_midea_ac_lan.midea_client import MideaLanClient, MideaSetupError
@@ -99,8 +105,56 @@ def test_snapshot_normalizes_common_climate_state() -> None:
 
 
 @pytest.mark.anyio
-async def test_commands_apply_then_read_back_device_state() -> None:
+async def test_legacy_flag_blocks_cached_device_reads_and_writes(monkeypatch) -> None:
+    peer = FakeDevice()
+    client = MideaLanClient(peer)
+    monkeypatch.setenv("MIDEA_SIMULATION_MODE", "true")
+    with pytest.raises(MideaSetupError, match="simulation_unsupported"):
+        await client.refresh()
+    with pytest.raises(MideaSetupError, match="simulation_unsupported"):
+        await client.execute("set_power", {"power": False})
+    assert peer.power_state is True
+    assert peer.apply_calls == peer.refresh_calls == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "command,args",
+    [
+        ("set_power", {"power": False}),
+        ("set_hvac_mode", {"mode": "heat"}),
+        ("set_target_temperature", {"temperature": 23.5}),
+        ("set_fan_mode", {"fan_mode": "high"}),
+        ("set_swing_mode", {"swing_mode": "both"}),
+        ("set_preset_mode", {"preset_mode": "sleep"}),
+    ],
+)
+async def test_online_noop_refresh_is_not_independent_evidence(command, args):
     device = FakeDevice()
+    with pytest.raises(midea_client.WriteOutcomeUnknown):
+        await MideaLanClient(device).execute(command, args)
+    assert device.apply_calls <= 1
+
+
+def state_frame(kind=FrameType.QUERY, *, power=False, mode=4, fan=80, swing=15):
+    # Synthetic 0xC0 payload: 23.5 C, turbo, with an independent frame checksum.
+    payload = bytearray(23)
+    payload[:4] = bytes([0xC0, int(power), (mode << 5) | 0x17, fan])
+    payload[7] = swing
+    payload[8] = 0x20
+    payload.append(Frame.checksum(payload))
+    return Frame(DeviceType.AIR_CONDITIONER, kind).tobytes(payload)
+
+
+def vendor_device(*responses):
+    device = AirConditioner(ip="192.0.2.1", port=6444, device_id=123)
+    device._lan = SimpleNamespace(send=AsyncMock(side_effect=responses))
+    return device
+
+
+@pytest.mark.anyio
+async def test_commands_apply_then_read_back_device_state() -> None:
+    device = vendor_device(*([[state_frame(FrameType.CONTROL)], [state_frame()]] * 6))
     client = MideaLanClient(device)
 
     power = await client.execute("set_power", {"power": False})
@@ -116,9 +170,54 @@ async def test_commands_apply_then_read_back_device_state() -> None:
     assert fan["fan_mode"] == "high"
     assert swing["swing_mode"] == "both"
     assert preset["preset_mode"] == "boost"
-    assert device.apply_calls == 6
-    assert device.refresh_calls == 6
-    assert device.beep is False
+    sends = device._lan.send.await_args_list
+    assert [call.args[0][9] for call in sends] == [FrameType.CONTROL, FrameType.QUERY] * 6
+    assert all(call.kwargs["retries"] == 1 for call in sends)
+    assert device.sound is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "readback",
+    [
+        [state_frame(power=True)],
+        [],
+        [state_frame(FrameType.CONTROL)],
+        [state_frame(FrameType.REPORT)],
+        [state_frame(), state_frame()],
+        [state_frame()[:-1]],
+        TimeoutError(),
+    ],
+)
+async def test_apply_ack_is_not_query_evidence(readback) -> None:
+    device = vendor_device([state_frame(FrameType.CONTROL)], readback)
+    with pytest.raises(midea_client.WriteOutcomeUnknown):
+        await MideaLanClient(device).execute("set_power", {"power": False})
+    assert device._lan.send.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_vendor_swallowed_write_timeout_is_not_retried():
+    device = vendor_device(TimeoutError())
+    with pytest.raises(midea_client.WriteOutcomeUnknown):
+        await MideaLanClient(device).execute("set_power", {"power": False})
+    device._lan.send.assert_awaited_once()
+    assert device._lan.send.await_args.kwargs["retries"] == 1
+
+
+@pytest.mark.anyio
+async def test_invalid_swing_code_does_not_confirm_vendor_default_off():
+    device = vendor_device([state_frame(FrameType.CONTROL)], [state_frame(swing=1)])
+    with pytest.raises(midea_client.WriteOutcomeUnknown):
+        await MideaLanClient(device).execute("set_swing_mode", {"swing_mode": "off"})
+
+
+@pytest.mark.anyio
+async def test_local_state_cannot_override_decoded_query(monkeypatch):
+    device = vendor_device([state_frame(FrameType.CONTROL)], [state_frame(power=True)])
+    monkeypatch.setattr(device, "_update_state", lambda response: None)
+    with pytest.raises(midea_client.WriteOutcomeUnknown):
+        await MideaLanClient(device).execute("set_power", {"power": False})
 
 
 @pytest.mark.anyio
@@ -240,6 +339,98 @@ async def test_connect_rejects_unsupported_device_and_maps_auth_errors(monkeypat
     )
     with pytest.raises(MideaSetupError, match="invalid_auth"):
         await MideaLanClient.connect(host="192.168.1.42")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stage", ["authenticate", "get_capabilities", "refresh"])
+@pytest.mark.parametrize("outcome", ["cancel", "error"])
+async def test_connect_releases_vendor_lan_before_handoff(monkeypatch, stage, outcome):
+    device = AirConditioner(ip="192.168.1.40", port=6444, device_id=1234)
+    device._supported = True
+    protocol = SimpleNamespace(disconnect=Mock())
+    device._lan._protocol = protocol
+    started = asyncio.Event()
+
+    async def fail(*args):
+        if outcome == "error":
+            raise OSError("offline")
+        started.set()
+        await asyncio.Event().wait()
+
+    for method in ("authenticate", "get_capabilities", "refresh"):
+        monkeypatch.setattr(device, method, fail if method == stage else AsyncMock(return_value=None))
+    monkeypatch.setattr("msmart.device.AirConditioner", lambda **kwargs: device)
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(MideaLanClient.connect(
+            host="192.168.1.40", device_id=1234, token="unit", key="unit"
+        ))
+        if outcome == "cancel":
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            with pytest.raises(MideaSetupError, match="unreachable"):
+                await task
+    protocol.disconnect.assert_called_once_with()
+    assert device._lan._protocol is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["connect", "refresh"])
+async def test_preserves_cancellation_when_vendor_converts_it_to_timeout(monkeypatch, phase):
+    device = AirConditioner(ip="192.168.1.40", port=6444, device_id=1234)
+    device._supported = True
+    protocol = SimpleNamespace(disconnect=Mock())
+    device._lan._protocol = protocol
+    started = asyncio.Event()
+
+    async def send(data):
+        if started.is_set():
+            return []
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as exc:
+            # msmart-ng LAN.send disconnects and translates cancelled reads.
+            device._lan._disconnect()
+            raise TimeoutError from exc
+
+    monkeypatch.setattr(device._lan, "send", send)
+    if phase == "connect":
+        monkeypatch.setattr(device, "refresh", AsyncMock())
+        monkeypatch.setattr("msmart.device.AirConditioner", lambda **kwargs: device)
+        operation = MideaLanClient.connect(host="192.168.1.40", device_id=1234)
+    else:
+        client = MideaLanClient(device)
+        operation = client.refresh()
+    async with asyncio.timeout(3):
+        task = asyncio.create_task(operation)
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    if phase == "connect":
+        device.refresh.assert_not_awaited()
+    else:
+        await client.close()
+    protocol.disconnect.assert_called_once_with()
+
+
+@pytest.mark.anyio
+async def test_connect_transfers_discovered_transport_once(monkeypatch):
+    device = AirConditioner(ip="192.168.1.40", port=6444, device_id=1234)
+    device._supported = True
+    protocol = SimpleNamespace(disconnect=Mock())
+    device._lan._protocol = protocol
+    monkeypatch.setattr(device, "get_capabilities", AsyncMock(return_value=None))
+    monkeypatch.setattr(device, "refresh", AsyncMock(return_value=None))
+    monkeypatch.setattr("msmart.discover.Discover.discover_single", AsyncMock(return_value=device))
+    client = await MideaLanClient.connect(host="192.168.1.40")
+    protocol.disconnect.assert_not_called()
+    await client.close()
+    await client.close()
+    protocol.disconnect.assert_called_once_with()
 
 
 @pytest.mark.anyio

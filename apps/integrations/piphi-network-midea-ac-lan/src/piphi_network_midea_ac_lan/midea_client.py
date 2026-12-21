@@ -4,9 +4,9 @@ import asyncio
 import hashlib
 import inspect
 import ipaddress
+import logging
 import os
 import socket
-from enum import Enum
 from importlib import import_module
 from math import isfinite
 from typing import Any
@@ -25,6 +25,69 @@ class MideaSetupError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class WriteOutcomeUnknown(RuntimeError):
+    """The write may have reached the device. Do not repeat it automatically."""
+
+
+class DeviceReadback(dict[str, Any]):
+    """Snapshot verified against a separate GetState response, not a write ACK."""
+
+
+class _SingleWrite:
+    """Limit msmart-ng apply() to one transport send and one attempt."""
+
+    def __init__(self, lan: Any) -> None:
+        self.lan = lan
+        self.sent = False
+        self.received = False
+
+    async def send(self, data: bytes) -> list[bytes]:
+        if self.sent:
+            raise WriteOutcomeUnknown("Additional write blocked")
+        self.sent = True
+        frames = await self.lan.send(data, retries=1)
+        self.received = bool(frames)
+        return frames
+
+
+def expected_change(command: str, args: dict[str, Any]) -> tuple[str, Any]:
+    fields = {
+        "set_power": ("power", "power"),
+        "set_hvac_mode": ("mode", "hvac_mode"),
+        "set_target_temperature": ("temperature", "target_temperature_c"),
+        "set_fan_mode": ("fan_mode", "fan_mode"),
+        "set_swing_mode": ("swing_mode", "swing_mode"),
+        "set_preset_mode": ("preset_mode", "preset_mode"),
+    }
+    if command not in fields:
+        raise ValueError(f"Unsupported command: {command}")
+    argument, field = fields[command]
+    value = args.get(argument, args.get("value"))
+    if field == "power":
+        if not isinstance(value, bool):
+            raise ValueError("set_power requires a boolean power value")
+    elif field == "target_temperature_c":
+        value = _finite_number(value)
+        if value is None:
+            raise ValueError("set_target_temperature requires a numeric temperature")
+    else:
+        value = str(value).strip().lower() if value is not None else ""
+    return field, value
+
+
+def require_readback(snapshot: dict[str, Any], expected: tuple[str, Any]) -> None:
+    field, value = expected
+    actual = snapshot.get(field)
+    if (
+        snapshot.get("connected") is not True
+        or snapshot.get("available", True) is not True
+        or snapshot.get("stale", False) is not False
+        or isinstance(actual, bool) != isinstance(value, bool)
+        or actual != value
+    ):
+        raise WriteOutcomeUnknown("Midea write outcome unknown: matching readback unavailable")
 
 
 def _stable_hardware_id(value: Any) -> str:
@@ -67,70 +130,9 @@ async def resolve_local_host(host: str) -> str:
     return str(address)
 
 
-class _SimulationOperationalMode(Enum):
-    AUTO = 1
-    COOL = 2
-    HEAT = 3
-    DRY = 4
-    FAN_ONLY = 5
-
-
-class _SimulationFanSpeed(Enum):
-    SILENT = 20
-    LOW = 40
-    MEDIUM = 60
-    HIGH = 80
-    MAX = 100
-    AUTO = 102
-
-
-class _SimulationSwingMode(Enum):
-    OFF = 0
-    HORIZONTAL = 3
-    VERTICAL = 12
-    BOTH = 15
-
-
-class _SimulationDevice:
-    OperationalMode = _SimulationOperationalMode
-    FanSpeed = _SimulationFanSpeed
-    SwingMode = _SimulationSwingMode
-
-    def __init__(self, identity: str) -> None:
-        self.id = identity
-        self.online = True
-        self.power_state = True
-        self.operational_mode = _SimulationOperationalMode.COOL
-        self.supported_operation_modes = list(_SimulationOperationalMode)
-        self.target_temperature = 22.0
-        self.indoor_temperature = 24.0
-        self.outdoor_temperature = 30.0
-        self.fan_speed = _SimulationFanSpeed.MEDIUM
-        self.supported_fan_speeds = list(_SimulationFanSpeed)
-        self.swing_mode = _SimulationSwingMode.OFF
-        self.supported_swing_modes = list(_SimulationSwingMode)
-        self.supports_eco = True
-        self.supports_turbo = True
-        self.supports_freeze_protection = True
-        self.eco = False
-        self.turbo = False
-        self.freeze_protection = False
-        self.sleep = False
-        self.min_target_temperature = 16
-        self.max_target_temperature = 30
-        self.beep = False
-
-    async def get_capabilities(self) -> None:
-        return None
-
-    async def authenticate(self, _token: str, _key: str) -> None:
-        return None
-
-    async def apply(self) -> None:
-        return None
-
-    async def refresh(self) -> None:
-        return None
+def _reject_simulation(host: str = "") -> None:
+    if "MIDEA_SIMULATION_MODE" in os.environ or host.strip().lower().startswith("simulation://"):
+        raise MideaSetupError("simulation_unsupported")
 
 
 def _enum_name(value: Any) -> str | None:
@@ -191,13 +193,36 @@ def _derived_hvac_action(state: dict[str, Any]) -> str:
     return "idle"
 
 
+async def _close_device(device: Any) -> None:
+    closer = getattr(device, "disconnect", None) or getattr(device, "close", None)
+    if closer is None:
+        # msmart-ng 2026.x owns its socket on LAN, not AirConditioner.
+        # _disconnect clears the protocol and safely handles an already closed LAN.
+        closer = getattr(getattr(device, "_lan", None), "_disconnect", None)
+    if closer is not None:
+        result = closer()
+        if inspect.isawaitable(result):
+            await result
+
+
+def _check_cancelled() -> None:
+    # LAN.send can translate cancellation to a timeout that the AC then consumes.
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        raise asyncio.CancelledError
+
+
 class MideaLanClient:
     """Narrow, testable adapter around msmart-ng's async AC API."""
 
     def __init__(self, device: Any) -> None:
         self._device = device
-        self.hardware_id = _stable_hardware_id(
-            getattr(device, "id", None) or getattr(device, "device_id", None)
+        self._closed = False
+        self.hardware_id = self._current_hardware_id()
+
+    def _current_hardware_id(self) -> str:
+        return _stable_hardware_id(
+            getattr(self._device, "id", None) or getattr(self._device, "device_id", None)
         )
 
     @classmethod
@@ -210,24 +235,22 @@ class MideaLanClient:
         token: str | None = None,
         key: str | None = None,
     ) -> MideaLanClient:
+        _reject_simulation(host)
         if bool(token) != bool(key):
             raise MideaSetupError("incomplete_credentials")
-        if os.getenv("MIDEA_SIMULATION_MODE", "").strip().lower() == "true" or host.startswith(
-            "simulation://"
-        ):
-            identity = str(device_id or host.removeprefix("simulation://") or "simulated-ac")
-            return cls(_SimulationDevice(identity))
 
         resolved_host = await resolve_local_host(host)
         timeout = max(
             1.0,
             float(os.getenv("MIDEA_CONNECT_TIMEOUT_SECONDS", DEFAULT_CONNECT_TIMEOUT_SECONDS)),
         )
+        device = None
         try:
             async with asyncio.timeout(timeout):
                 if device_id is None:
                     discover = import_module("msmart.discover").Discover
                     device = await discover.discover_single(resolved_host)
+                    _check_cancelled()
                     if device is None:
                         raise MideaSetupError("not_found")
                 else:
@@ -239,11 +262,16 @@ class MideaLanClient:
                     )
                 if token and key:
                     await device.authenticate(token, key)
+                    _check_cancelled()
                 if not bool(getattr(device, "supported", True)):
                     raise MideaSetupError("unsupported_device")
                 await device.get_capabilities()
+                _check_cancelled()
                 await device.refresh()
-                return cls(device)
+                _check_cancelled()
+                client = cls(device)
+            device = None  # Ownership transfers only after successful setup.
+            return client
         except MideaSetupError:
             raise
         except TimeoutError as exc:
@@ -252,24 +280,35 @@ class MideaLanClient:
             name = type(exc).__name__.lower()
             code = "invalid_auth" if "auth" in name else "unreachable"
             raise MideaSetupError(code) from exc
+        finally:
+            if device is not None:
+                try:
+                    await _close_device(device)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("Midea setup cleanup failed: %s", type(exc).__name__)
 
     async def close(self) -> None:
-        closer = getattr(self._device, "disconnect", None) or getattr(self._device, "close", None)
-        if closer is None:
-            return
-        result = closer()
-        if inspect.isawaitable(result):
-            await result
+        if not self._closed:
+            self._closed = True
+            await _close_device(self._device)
 
     async def refresh(self) -> dict[str, Any]:
-        await self._device.refresh()
+        _reject_simulation()
+        result = await self._device.refresh()
+        _check_cancelled()
+        if result is False:
+            raise MideaSetupError("unavailable")
+        if self._current_hardware_id() != self.hardware_id:
+            raise MideaSetupError("device_identity_mismatch")
         return self.snapshot()
 
     def snapshot(self) -> dict[str, Any]:
         state: dict[str, Any] = {
-            "connected": bool(getattr(self._device, "online", True)),
-            "power": bool(getattr(self._device, "power_state", False)),
+            "connected": getattr(self._device, "online", None) is True,
         }
+        power = getattr(self._device, "power_state", None)
+        if isinstance(power, bool):
+            state["power"] = power
         mode = _enum_name(getattr(self._device, "operational_mode", None))
         if mode:
             state["hvac_mode"] = mode
@@ -311,7 +350,8 @@ class MideaLanClient:
         state["preset_modes_supported"] = ",".join(
             preset for preset in PRESET_MODE_ORDER if preset in supported_presets
         )
-        preset_mode = "none"
+        active_presets = []
+        presets_known = True
         for preset, attribute, support_attribute in (
             ("eco", "eco", "supports_eco"),
             ("boost", "turbo", "supports_turbo"),
@@ -321,21 +361,27 @@ class MideaLanClient:
             supported = support_attribute is None or bool(
                 getattr(self._device, support_attribute, False)
             )
-            if supported and bool(getattr(self._device, attribute, False)):
-                preset_mode = preset
-                break
-        state["preset_mode"] = preset_mode
+            if supported:
+                enabled = getattr(self._device, attribute, None)
+                if not isinstance(enabled, bool):
+                    presets_known = False
+                elif enabled:
+                    active_presets.append(preset)
+        if presets_known and len(active_presets) <= 1:
+            state["preset_mode"] = active_presets[0] if active_presets else "none"
         state["hvac_action"] = _derived_hvac_action(state)
         return state
 
     async def execute(self, command: str, args: dict[str, Any]) -> dict[str, Any]:
+        _reject_simulation()
+        if self._current_hardware_id() != self.hardware_id:
+            raise MideaSetupError("device_identity_mismatch")
+        expected = expected_change(command, args)
+        _, value = expected
         if command == "set_power":
-            value = args.get("power", args.get("value"))
-            if not isinstance(value, bool):
-                raise ValueError("set_power requires a boolean power value")
             self._device.power_state = value
         elif command == "set_hvac_mode":
-            mode = str(args.get("mode", args.get("value", ""))).strip().lower()
+            mode = value
             if mode not in ALLOWED_HVAC_MODES:
                 raise ValueError(f"Unsupported HVAC mode: {mode or 'empty'}")
             supported = _supported_names(
@@ -346,9 +392,7 @@ class MideaLanClient:
             enum_type = self._device.OperationalMode
             self._device.operational_mode = getattr(enum_type, mode.upper())
         elif command == "set_target_temperature":
-            temperature = _finite_number(args.get("temperature", args.get("value")))
-            if temperature is None:
-                raise ValueError("set_target_temperature requires a numeric temperature")
+            temperature = value
             minimum = _finite_number(getattr(self._device, "min_target_temperature", 16)) or 16
             maximum = _finite_number(getattr(self._device, "max_target_temperature", 30)) or 30
             if not minimum <= temperature <= maximum:
@@ -357,7 +401,7 @@ class MideaLanClient:
                 )
             self._device.target_temperature = temperature
         elif command == "set_fan_mode":
-            fan_mode = str(args.get("fan_mode", args.get("value", ""))).strip().lower()
+            fan_mode = value
             if fan_mode not in ALLOWED_FAN_MODES:
                 raise ValueError(f"Unsupported fan mode: {fan_mode or 'empty'}")
             supported = _supported_names(self._device, "supported_fan_speeds")
@@ -365,7 +409,7 @@ class MideaLanClient:
                 raise ValueError(f"Fan mode is not supported by this device: {fan_mode}")
             self._device.fan_speed = _enum_member(self._device, "FanSpeed", fan_mode)
         elif command == "set_swing_mode":
-            swing_mode = str(args.get("swing_mode", args.get("value", ""))).strip().lower()
+            swing_mode = value
             if swing_mode not in ALLOWED_SWING_MODES:
                 raise ValueError(f"Unsupported swing mode: {swing_mode or 'empty'}")
             supported = _supported_names(self._device, "supported_swing_modes")
@@ -373,7 +417,7 @@ class MideaLanClient:
                 raise ValueError(f"Swing mode is not supported by this device: {swing_mode}")
             self._device.swing_mode = _enum_member(self._device, "SwingMode", swing_mode)
         elif command == "set_preset_mode":
-            preset = str(args.get("preset_mode", args.get("value", ""))).strip().lower()
+            preset = value
             if preset not in ALLOWED_PRESET_MODES:
                 raise ValueError(f"Unsupported preset mode: {preset or 'empty'}")
             support_attributes = {
@@ -403,7 +447,64 @@ class MideaLanClient:
         else:
             raise ValueError(f"Unsupported command: {command}")
 
-        self._device.beep = False
-        await self._device.apply()
-        await self._device.refresh()
+        try:
+            # The public sound/beep setter also queues a second property write.
+            self._device._sound = False
+            lan = self._device._lan
+            write = _SingleWrite(lan)
+            # msmart-ng 2026.11.1 Device._send_command otherwise uses LAN.send's
+            # three attempts and swallows timeouts. Only wrap this locked apply.
+            self._device._lan = write
+            try:
+                await self._device.apply()
+            finally:
+                self._device._lan = lan
+            if not write.received:
+                raise WriteOutcomeUnknown("Write acknowledgment unavailable")
+            snapshot = await self._read_after_write(lan, expected)
+            require_readback(snapshot, expected)
+            return DeviceReadback(snapshot)
+        except Exception as exc:
+            raise WriteOutcomeUnknown("Midea write outcome unknown: readback unavailable") from exc
+
+    async def _read_after_write(self, lan: Any, expected: tuple[str, Any]) -> dict[str, Any]:
+        # refresh() returns None and online includes unrelated group responses.
+        # LAN.send also returns queued frames; reject ambiguous batches and
+        # control echoes rather than inferring state from the desired settings.
+        _reject_simulation()
+        ac = import_module("msmart.device.AC.command")
+        frames = await lan.send(ac.GetStateCommand().tobytes(), retries=1)
+        if len(frames) != 1 or frames[0][9] != ac.FrameType.QUERY:
+            raise WriteOutcomeUnknown("Missing unambiguous query response")
+        response = ac.Response.construct(frames[0])
+        if (
+            not isinstance(response, ac.StateResponse)
+            or self._current_hardware_id() != self.hardware_id
+            or not self._matches_response(response, *expected)
+        ):
+            raise WriteOutcomeUnknown("Missing matching device state")
+        self._device._update_state(response)
         return self.snapshot()
+
+    def _matches_response(self, response: Any, field: str, value: Any) -> bool:
+        # Compare the decoded query before touching the mutable device cache.
+        if field == "power":
+            return response.power_on is value
+        if field == "target_temperature_c":
+            return _finite_number(response.target_temperature) == value
+        if field == "preset_mode":
+            flags = {
+                "eco": response.eco,
+                "boost": response.turbo,
+                "sleep": response.sleep,
+            }
+            if response.freeze_protection is not None or self._device.supports_freeze_protection:
+                flags["away"] = response.freeze_protection
+            return all(flag is (value == preset) for preset, flag in flags.items())
+        # Avoid get_from_value(), which substitutes defaults for unknown codes.
+        enum_name, attribute = {
+            "hvac_mode": ("OperationalMode", "operational_mode"),
+            "fan_mode": ("FanSpeed", "fan_speed"),
+            "swing_mode": ("SwingMode", "swing_mode"),
+        }[field]
+        return getattr(response, attribute) == _enum_member(self._device, enum_name, value).value

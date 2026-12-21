@@ -64,7 +64,13 @@ async def fake_bacnet_reader():
     await reset_runtime_state()
 
 
-@pytest.fixture(autouse=True)
-def allow_unauthenticated_test_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
-    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
+@pytest.fixture
+def runtime_headers(monkeypatch):
+    from piphi_network_bacnet.runtime_auth import scope
+
+    scope.reset()
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-secret")
+    monkeypatch.setattr("piphi_network_bacnet.state.schedule_telemetry_delivery", lambda **kw: None)
+    yield {"X-Container-Id": "container", "X-PiPhi-Integration-Token": "runtime-secret"}
+    scope.reset()

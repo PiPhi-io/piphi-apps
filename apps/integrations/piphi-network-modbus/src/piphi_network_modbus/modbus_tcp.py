@@ -11,7 +11,9 @@ import ssl
 import struct
 import time
 import weakref
+from collections.abc import Callable
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -23,6 +25,8 @@ from .security import safe_error_code
 
 LOCAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,251}\Z")
 MBAP = struct.Struct(">HHHB")
+# Task-local so simultaneous commands on different targets cannot swap guards.
+write_guard: ContextVar[Callable[[], None] | None] = ContextVar("modbus_write_guard", default=None)
 FUNCTION_BY_AREA = {
     "coil": 1,
     "discrete_input": 2,
@@ -69,6 +73,11 @@ def validate_rtu_frame(frame: bytes, *, unit_id: int, function: int) -> bytes:
 class HoldingRegister:
     address: int
     value: int
+
+
+def validate_write_target() -> None:
+    if guard := write_guard.get():
+        guard()
 
 
 @dataclass(frozen=True)
@@ -219,10 +228,6 @@ class ModbusTCPClient:
         future: asyncio.Future[bytes] = loop.create_future()
 
         class Protocol(asyncio.DatagramProtocol):
-            def connection_made(self, transport) -> None:
-                self.transport = transport
-                transport.sendto(request)
-
             def datagram_received(self, data: bytes, _address) -> None:
                 if not future.done():
                     future.set_result(data)
@@ -236,6 +241,8 @@ class ModbusTCPClient:
             Protocol, remote_addr=(resolved_address, self.port)
         )
         try:
+            validate_write_target()
+            transport.sendto(request)
             return await asyncio.wait_for(future, self.timeout)
         finally:
             transport.close()
@@ -301,6 +308,8 @@ class ModbusTCPClient:
                 )
                 if remaining_delay > 0:
                     await asyncio.sleep(remaining_delay)
+                if self.transport != "udp" and not retry_read:
+                    validate_write_target()
                 if self.transport == "rtu_over_tcp":
                     assert writer is not None and reader is not None
                     frame = await self._rtu_over_tcp_exchange(

@@ -61,6 +61,16 @@ Useful endpoints:
 - `GET /state`
 - `GET /diagnostics`
 
+### Managed startup and upgrades
+
+Upgrade Core first, then **recreate existing managed GPS containers through Core**.
+A restart alone cannot add `PIPHI_INTEGRATION_ID`, the installed integration UUID
+that Core supplies alongside `PIPHI_CONTAINER_ID`. The GPS startup pull opens
+serial ports only for active configurations that match both IDs. Missing identity,
+an unavailable Core, a denied request, or an empty response leaves ports closed.
+Managed startup never replays the local snapshot. Standalone installations without
+Core credentials or managed identity continue to restore locally saved receivers.
+
 ## Local development
 
 Install dependencies:
@@ -134,14 +144,18 @@ Make sure:
 
 Operational routes require `X-PiPhi-Integration-Token` matching
 `PIPHI_INTEGRATION_INTERNAL_TOKEN`; only `/health` is public. Configuration is
-restored from Core at startup with an atomic, non-secret snapshot under
-`/var/lib/piphi` as the offline fallback.
+restored from Core at managed startup. Only standalone mode restores the
+non-secret snapshot under `/var/lib/piphi`.
 
 Diagnostics expose receiver health and fix quality but omit serial paths,
-hardware serial numbers, coordinates, and telemetry payloads. For deterministic
-artifact qualification without hardware, set `GPS_SIMULATION_MODE=true` and
-configure a `simulation://...` path. This does not constitute receiver or model
-certification.
+hardware serial numbers, coordinates, and telemetry payloads. Remove
+`GPS_SIMULATION_MODE` (even if set to `false`) and replace legacy URI configurations
+with serial device paths. Refresh waits up to 2.5 seconds for a newer valid
+position. An open port or cached position alone cannot satisfy it.
+
+Offline tests feed NMEA bytes through the serial parser using a test-only peer.
+Artifact labs need an externally provisioned serial NMEA source or a receiver;
+the in-process tests do not qualify hardware.
 
 ## Troubleshooting
 

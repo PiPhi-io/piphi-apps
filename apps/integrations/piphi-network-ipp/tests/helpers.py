@@ -12,6 +12,7 @@ from pyipp.serializer import construct_attribute
 from piphi_network_ipp.client import PrinterSnapshot, normalize_printer
 
 FIXTURES = Path(__file__).parent / "fixtures"
+RUNTIME_HEADERS = {"X-Container-Id": "ipp-container", "X-PiPhi-Integration-Token": "runtime-token"}
 
 
 def snapshot(**updates: Any) -> PrinterSnapshot:

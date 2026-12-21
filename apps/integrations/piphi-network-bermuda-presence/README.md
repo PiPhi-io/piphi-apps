@@ -39,9 +39,20 @@ payloads are never emitted in diagnostics or telemetry.
 
 ## Configuration
 
-Required production fields are `gateway_url`, `api_token`, `consumer_id`, at
-least one `selected_device_handle`, and receiver-to-area topology. HTTPS is
-required except for loopback development. See `GET /ui-config` for bounds.
+Configure `gateway_url`, `api_token`, `consumer_id`, a nonempty
+`selected_device_handles` list and receiver-to-area topology. Outside loopback
+development, use a trusted HTTPS endpoint. The default HTTP gateway listener
+needs TLS termination for connections from another container.
+
+Before setup, have the gateway operator add the exact `consumer_id` to
+`PIPHI_BLE_CONSUMER_TOKEN_SHA256`. Use a dedicated random bearer token,
+separate from Core's runtime credentials (16–256 printable ASCII characters
+excluding spaces and commas). Set `token_sha256` to the lowercase
+SHA-256 hex digest of the UTF-8 `api_token` without a prefix or newline.
+Set `device_handles` to the approved opaque handles for this configuration
+and leave `allow_active` false. Start the gateway with the updated environment
+before configuring Bermuda. The [gateway provisioning guide](../../services/piphi-ble-gateway-sidecar/README.md#consumer-api)
+describes the JSON format. Installing the gateway alone does not grant access.
 
 Configuration is transactional: initial gateway registration and snapshot
 recovery must succeed before the entry replaces an existing configuration.
@@ -80,6 +91,22 @@ state machine. No adapter-control or observation-injection action exists.
   private addresses itself. Remote receiver provisioning is out of scope.
 
 ## Run and validate
+
+The packaged API and health check use `PORT` (default `4206`). Only
+`PIPHI_RUNTIME_MODE=managed` with `PIPHI_RUNTIME_NETWORK_MODE=host` binds
+to `127.0.0.1`; bridge and standalone launches bind to `0.0.0.0`.
+Core retains the state and ledger mount at `/var/lib/piphi/bermuda-presence`.
+Managed `/config/sync` replay requires the Core-issued token and matching
+`X-Container-Id` and snapshot identity. `/health` remains public.
+
+On `bermuda.storage_unavailable`, pause replacement and stop all writers.
+Inspect the predecessor's mount at `/var/lib/piphi/bermuda-presence` and
+verify a private offline backup of `state.json` and the SQLite ledger,
+including side files. Core reuses the original source. Repair private access
+there for UID/GID `10001:10001`; restore verified files there if damaged.
+Before retrying, verify reads and a disposable create/rename/delete as that
+worker. Check the same mount after replacement, authenticated replay and a
+restored last-seen time with unknown presence and no room until fresh data.
 
 ```bash
 pdm install -G dev

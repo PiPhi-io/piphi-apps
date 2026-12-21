@@ -39,6 +39,7 @@ def main() -> None:
         env.update(
             PORT=str(port),
             PIPHI_INTEGRATION_INTERNAL_TOKEN=token,
+            PIPHI_CONTAINER_ID="awair-native-smoke",
             PIPHI_CORE_BASE_URL="http://127.0.0.1:1",
             PIPHI_AUTOMATION_LEDGER_PATH=str(Path(temporary) / "ledger.sqlite3"),
             PIPHI_CONFIG_SNAPSHOT_PATH=str(Path(temporary) / "configs.json"),

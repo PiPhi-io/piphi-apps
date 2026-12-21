@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Iterable
 
 from deployment_options import validate_deployment_options, validate_deployment_review
@@ -15,6 +16,7 @@ from deployment_options import validate_deployment_options, validate_deployment_
 ROOT = Path(__file__).resolve().parents[1]
 APPS_ROOT = ROOT / "apps"
 METADATA_NAME = "piphi-app.json"
+TOOL_CACHE_DIRS = {".ruff_cache", ".pytest_cache", ".mypy_cache", "__pycache__"}
 SUPPORTED_LANGUAGES = {
     "python",
     "node",
@@ -37,15 +39,61 @@ class AppMetadataError(ValueError):
     """Raised when app metadata is unsafe or internally inconsistent."""
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate JSON field {key!r}")
+        fields[key] = value
+    return fields
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON number")
+    return number
+
+
+def _check_depth(item: Any, depth: int = 1) -> None:
+    if not isinstance(item, (list, dict)):
+        return
+    if depth > 128:
+        raise ValueError("Excessive JSON nesting")
+    for child in item.values() if isinstance(item, dict) else item:
+        _check_depth(child, depth + 1)
+
+
+def decode_contract(raw: bytes) -> Any:
+    try:
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_fields,
+            parse_constant=_finite_float,
+            parse_float=_finite_float,
+        )
+    except RecursionError as error:
+        raise ValueError("Excessive JSON nesting") from error
+    _check_depth(value)
+    return value
+
+
 def read_json(path: Path) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        return decode_contract(path.read_bytes())
+    except (OSError, ValueError) as error:
         raise AppMetadataError(f"invalid JSON file {path.relative_to(ROOT)}: {error}") from error
 
 
+def _is_app_candidate(path: Path) -> bool:
+    # Keep missing or broken descriptors visible to validation outside known caches.
+    return path.is_dir() and (
+        path.name not in TOOL_CACHE_DIRS or os.path.lexists(path / METADATA_NAME)
+    )
+
+
 def app_directories() -> list[Path]:
-    return sorted(path for path in APPS_ROOT.glob("*/*") if path.is_dir())
+    return sorted(path for path in APPS_ROOT.glob("*/*") if _is_app_candidate(path))
 
 
 def load_app(path: Path) -> dict[str, Any]:
@@ -81,21 +129,83 @@ def _validate_publish_target(target: Any, field: str, app_path: Path) -> None:
         )
 
 
-def _manifest_image(manifest: dict[str, Any]) -> str | None:
-    if isinstance(manifest.get("image"), str):
-        return manifest["image"]
+def _manifest_images(manifest: dict[str, Any]) -> Iterable[Any]:
+    if "image" in manifest:
+        yield manifest["image"]
     container = manifest.get("container")
-    if isinstance(container, dict) and isinstance(container.get("image"), str):
-        return container["image"]
+    if isinstance(container, dict) and "image" in container:
+        yield container["image"]
     runtime = manifest.get("runtime")
     if isinstance(runtime, dict):
         for platform in runtime.values():
             if not isinstance(platform, dict):
                 continue
             container = platform.get("container")
-            if isinstance(container, dict) and isinstance(container.get("image"), str):
-                return container["image"]
-    return None
+            if isinstance(container, dict) and "image" in container:
+                yield container["image"]
+
+
+def _package_path(path: Path, value: Any, field: str) -> Path:
+    relative = path.relative_to(ROOT)
+    name = _require_string(value, field, path)
+    # Plans may be generated and consumed on different operating systems.
+    filename = PureWindowsPath(name)
+    if filename.anchor or ".." in filename.parts or any(c in name for c in "\r\n\0"):
+        raise AppMetadataError(f"{relative}: {field} must be a package-relative path")
+    try:
+        root = path.resolve()
+        resolved = (path / name).resolve()
+    except (OSError, RuntimeError, ValueError) as error:
+        raise AppMetadataError(f"{relative}: invalid {field} path {name!r}") from error
+    if not resolved.is_relative_to(root) or (resolved == root and field != "context"):
+        raise AppMetadataError(f"{relative}: {field} must remain inside the package")
+    return resolved
+
+
+def _load_manifest(path: Path, name: Any) -> dict[str, Any]:
+    relative = path.relative_to(ROOT)
+    resolved = _package_path(path, name, "manifest")
+    if not resolved.is_file():
+        raise AppMetadataError(f"{relative}: missing manifest {name}")
+    manifest = read_json(resolved)
+    if not isinstance(manifest, dict):
+        raise AppMetadataError(f"{relative}: manifest must contain an object")
+    return manifest
+
+
+def _validate_manifest_identity(
+    manifest: dict[str, Any], package: dict[str, Any], relative: Path, *, full: bool
+) -> None:
+    package_type = package["type"]
+    widget = package_type == "widget"
+    # Signed widgets use nested identity; runtime manifests declare their own kind.
+    if manifest.get("kind", "widget" if widget else None) != package_type:
+        raise AppMetadataError(
+            f"{relative}: {package['id']} manifest kind must be {package_type!r}"
+        )
+    if manifest.get("type", package_type) != package_type:
+        raise AppMetadataError(f"{relative}: manifest type must be {package_type!r}")
+    for field in ("id", "version"):
+        value = manifest.get(field)
+        if value is None and (widget or not full):
+            continue
+        if value != package[field]:
+            raise AppMetadataError(f"{relative}: package {field} does not match manifest {field}")
+
+    if widget and full:
+        # Match the signed experience source required by widget_release.widget_artifact.
+        identity = manifest.get("identity")
+        if not isinstance(identity, dict):
+            raise AppMetadataError(f"{relative}: missing widget manifest identity")
+        slug = identity.get("package_id")
+        if (
+            identity.get("publisher_id") != "io.piphi"
+            or not isinstance(slug, str)
+            or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", slug)
+            or f"io.piphi.{slug}" != package["id"]
+            or identity.get("version") != package["version"]
+        ):
+            raise AppMetadataError(f"{relative}: widget identity or version does not match package")
 
 
 def validate_app(path: Path, package_ids: set[str] | None = None) -> int:
@@ -157,17 +267,23 @@ def validate_app(path: Path, package_ids: set[str] | None = None) -> int:
             raise AppMetadataError(f"duplicate package id {package_id!r}")
         local_ids.add(package_id)
         package_type = package.get("type")
-        if package_type not in PACKAGE_TYPES:
+        if not isinstance(package_type, str) or package_type not in PACKAGE_TYPES:
             raise AppMetadataError(f"{relative}: unsupported package type {package_type!r}")
         version = _require_string(package.get("version"), "packages[].version", path)
         if not SEMVER.fullmatch(version):
             raise AppMetadataError(f"{relative}: invalid semantic version {version!r}")
-        manifest_path = path / _require_string(package.get("manifest"), "packages[].manifest", path)
-        if not manifest_path.is_file():
-            raise AppMetadataError(f"{relative}: missing manifest {manifest_path.relative_to(path)}")
-        manifest = read_json(manifest_path)
-        if not isinstance(manifest, dict):
-            raise AppMetadataError(f"{relative}: manifest must contain an object")
+        artifact = package.get("artifact")
+        if (
+            not isinstance(artifact, dict)
+            or not isinstance(artifact.get("kind"), str)
+            or artifact["kind"] not in ARTIFACT_KINDS
+        ):
+            raise AppMetadataError(f"{relative}: package artifact kind is invalid")
+        if (package_type == "widget") != (artifact["kind"] == "widget"):
+            raise AppMetadataError(f"{relative}: widget package and artifact kinds must agree")
+        _package_path(path, artifact.get("output", "dist"), "output")
+        manifest = _load_manifest(path, package.get("manifest"))
+        _validate_manifest_identity(manifest, package, relative, full=ci["enforcement"] == "full")
         if "deployment_options" in manifest:
             try:
                 validate_deployment_options(manifest["deployment_options"])
@@ -178,20 +294,13 @@ def validate_app(path: Path, package_ids: set[str] | None = None) -> int:
                 validate_deployment_review(manifest["deployment_review"])
             except ValueError as error:
                 raise AppMetadataError(f"{relative}: {error}") from error
-        if manifest.get("id") not in {None, package_id}:
-            raise AppMetadataError(f"{relative}: package id does not match manifest id")
-        if manifest.get("version") not in {None, version}:
-            raise AppMetadataError(f"{relative}: package version does not match manifest version")
-
-        artifact = package.get("artifact")
-        if not isinstance(artifact, dict) or artifact.get("kind") not in ARTIFACT_KINDS:
-            raise AppMetadataError(f"{relative}: package artifact kind is invalid")
         if artifact["kind"] == "oci":
-            dockerfile = path / _require_string(
-                artifact.get("dockerfile"), "packages[].artifact.dockerfile", path
-            )
+            dockerfile = _package_path(path, artifact.get("dockerfile"), "dockerfile")
             if not dockerfile.is_file():
-                raise AppMetadataError(f"{relative}: OCI package is missing {dockerfile.name}")
+                raise AppMetadataError(f"{relative}: missing OCI dockerfile {dockerfile.name}")
+            context = _package_path(path, artifact.get("context", "."), "context")
+            if not context.is_dir():
+                raise AppMetadataError(f"{relative}: OCI context must be an existing directory")
             publishing = package.get("publishing")
             if not isinstance(publishing, dict) or publishing.get("mode") not in {
                 "piphi_managed",
@@ -202,12 +311,15 @@ def validate_app(path: Path, package_ids: set[str] | None = None) -> int:
             if ci["enforcement"] == "full":
                 primary = publishing["primary"]
                 expected_image = f"{primary['registry']}/{primary['repository']}:{version}"
-                manifest_image = _manifest_image(manifest)
+                images = list(_manifest_images(manifest))
+                manifest_image = images[0] if images else None
+                if any(image != manifest_image for image in images):
+                    raise AppMetadataError(f"{relative}: conflicting manifest image declarations")
                 # An immutable attachment must retain the exact release
                 # registry/repository/version, not merely a matching digest.
                 pinned_target = re.fullmatch(
                     re.escape(expected_image) + r"@sha256:[a-f0-9]{64}",
-                    manifest_image or "",
+                    manifest_image if isinstance(manifest_image, str) else "",
                 )
                 if manifest_image != expected_image and not pinned_target:
                     raise AppMetadataError(
@@ -279,7 +391,7 @@ def changed_app_directories(base: str, head: str = "HEAD") -> list[Path]:
     for path in changed:
         if len(path.parts) >= 3 and path.parts[0] == "apps":
             candidate = ROOT.joinpath(*path.parts[:3])
-            if candidate.is_dir():
+            if _is_app_candidate(candidate):
                 selected.add(candidate)
     return sorted(selected)
 
@@ -300,16 +412,22 @@ def run_commands(app_path: Path, commands: Iterable[str]) -> None:
 
 
 def find_package(package_id: str) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+    match = None
     for path in app_directories():
         app = load_app(path)
         for package in app["packages"]:
             if package["id"] == package_id:
-                return path, app, package
-    raise AppMetadataError(f"unknown package id {package_id!r}")
+                if match is not None:
+                    raise AppMetadataError(f"duplicate package id {package_id!r}")
+                match = path, app, package
+    if match is None:
+        raise AppMetadataError(f"unknown package id {package_id!r}")
+    return match
 
 
 def release_plan(package_id: str, version: str) -> dict[str, str]:
     path, app, package = find_package(package_id)
+    validate_app(path)
     if app["ci"]["enforcement"] != "full":
         raise AppMetadataError(
             f"{package_id} remains legacy-static; enable full CI before releasing from the monorepo"

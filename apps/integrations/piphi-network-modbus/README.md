@@ -3,10 +3,13 @@
 ## Production contract
 
 - `/health` is the only public route. Core authenticates every operational request with its runtime identity.
-- Core injects one dedicated `PIPHI_MODBUS_SIDECAR_TOKEN` into this parent and the managed sidecar. It is used only as an internal Bearer credential and is never stored in state or diagnostics.
+- Core must provision `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN` before requests or restart recovery. Cleanup also binds the installed UUID (`PIPHI_INTEGRATION_ID`) when provisioned. Only a current authenticated Core inventory can restore devices. A mounted cache is never startup authority.
+- For serial transport, provision the same dedicated `PIPHI_MODBUS_SIDECAR_TOKEN` on the parent and sidecar. Keep it separate from both Core runtime tokens and out of device profiles.
 - Profiles are monitoring-only unless `writes_enabled` is explicitly true. Writes still resolve only signed profile point/command IDs, enforce type and range limits, and require protocol confirmation plus read-back.
-- Production requires `profile_sha256` and `profile_signature`. The signature is HMAC-SHA256 over the canonical digest using the Core-injected `PIPHI_MODBUS_PROFILE_TRUST_ANCHOR`.
+- Production point-based profiles require `profile_sha256` and `profile_signature` (HMAC-SHA256 over the canonical digest). Legacy read-only TCP configurations without points skip this verification.
+- For serial profiles, provision the same `PIPHI_MODBUS_PROFILE_TRUST_ANCHOR` on both services, distinct from the Bearer token. The parent signs a separate canonical serial transport digest that the sidecar verifies before opening the bus.
 - Runtime journals live under `/var/lib/piphi/modbus`; Core remains authoritative for configuration snapshots and replays them after restart.
+- Deconfigure a serial target before replacing it with TCP. If cleanup returns 503, repair journal storage or sidecar access and retry before restarting. A secondary SQLite file protects against primary insertion failures when writable; a total storage outage leaves only an in-process hold. See [cleanup and recovery](docs/contract.md#serial-cleanup-and-recovery).
 - All transports are deterministically simulated in tests. This is not physical-device, adapter, electrical-noise, or timing qualification.
 
 PiPhi Modbus runtime for reviewed semantic profiles over local Modbus TCP, UDP,
@@ -66,22 +69,29 @@ Profiles may also declare named FC15 commands over ordered contiguous writable
 coils. The unit, addresses, values and read-back policy are immutable at
 invocation. Steady commands must declare an idempotent policy. Pulses must
 declare a non-idempotent policy, bounded duration and fixed reset values; they
-are never retried automatically.
+are never retried automatically. Pulses require a fixed network address or a
+stable `/dev/serial/by-id/` path. Only the original live command can issue
+its reset after confirmed assertion. Startup and reconfiguration never send
+journaled writes. An unresolved attempt, including a legacy journal entry,
+blocks further writes for that config ID and appears as `unresolved_pulse`
+in authenticated diagnostics. Preserve the journal and verify the physical
+state and target before operator reconciliation. A timeout does not prove
+the coils are off.
 
 The original `register_address` plus optional `unit_id` configuration remains
 supported for compatibility as a read-only unsigned holding-register entity.
 
 ## Managed serial sidecar
 
-Installing this integration also installs the shared
-`piphi-modbus-rtu-sidecar` service in the compatible `0.7.x` line. The service
-has no host-published port, runs in production authentication mode, and receives
-`/dev/serial` access for explicitly configured RTU or ASCII ports. The parent reaches it
-only on the internal service network at
+The manifest requests automatic installation of the shared
+`piphi-modbus-rtu-sidecar` service (`>=0.8.1,<0.9.0`). Keep the service
+off host-published ports and grant only the approved stable serial device
+path. The default endpoint on the private service network is
 `http://piphi-modbus-rtu-sidecar:4212`.
 
-PiPhi Core injects the internal token used by both containers. Profiles and
-configuration never contain that token. Network configurations do not send work
+Service installation does not establish a shared Bearer credential or a
+profile trust anchor. Verify both before enabling serial transport.
+Network configurations do not send work
 to the sidecar; the shared service remains idle until an RTU or ASCII profile is
 applied. ASCII frames use strict hex decoding, CRLF delimiters, LRC validation,
 and the same bounded profile request surface as RTU.

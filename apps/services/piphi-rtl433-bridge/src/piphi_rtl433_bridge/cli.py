@@ -17,6 +17,7 @@ from .config import (
     DEFAULT_RUNTIME_INGEST_URL,
     BridgeConfig,
     build_bridge_config,
+    resolve_startup_config,
 )
 
 LOG_LEVEL_CHOICES = click.Choice(
@@ -370,6 +371,9 @@ def _configure_logging(log_level: str) -> None:
         level=getattr(logging, log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # HTTPX logs full request URLs at INFO; transport traces may include headers.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _build_config_from_inputs(
@@ -398,7 +402,7 @@ def _build_config_from_inputs(
     extra_headers = _parse_header_pairs(header_pairs)
     _validate_extra_headers_json(extra_headers_json)
     try:
-        return build_bridge_config(
+        config = build_bridge_config(
             http_forward_enabled=http_forward_enabled,
             runtime_ingest_url=runtime_ingest_url,
             radio_band=radio_band,
@@ -420,6 +424,7 @@ def _build_config_from_inputs(
             mqtt_qos=mqtt_qos,
             mqtt_topic_root=mqtt_topic_root,
         )
+        return resolve_startup_config(config)
     except ValueError as exc:
         raise click.BadParameter(str(exc)) from exc
 
@@ -429,7 +434,7 @@ def _parse_header_pairs(header_pairs: tuple[str, ...]) -> dict[str, str]:
     for pair in header_pairs:
         if "=" not in pair:
             raise click.BadParameter(
-                f"Header '{pair}' is not in KEY=VALUE format.",
+                "Header is not in KEY=VALUE format.",
                 param_hint="--header",
             )
         key, value = pair.split("=", 1)
@@ -437,7 +442,7 @@ def _parse_header_pairs(header_pairs: tuple[str, ...]) -> dict[str, str]:
         value = value.strip()
         if not key:
             raise click.BadParameter(
-                f"Header '{pair}' is missing a key.",
+                "Header is missing a key.",
                 param_hint="--header",
             )
         parsed[key] = value
@@ -464,7 +469,6 @@ def _validate_extra_headers_json(raw_value: str) -> None:
 def _config_to_dict(config: BridgeConfig) -> dict[str, Any]:
     return {
         "http_forward_enabled": config.http_forward_enabled,
-        "runtime_ingest_url": config.runtime_ingest_url,
         "radio_band": config.radio_band,
         "frequency": config.frequency,
         "rtl_sdr_device": config.rtl_sdr_device,
@@ -474,7 +478,7 @@ def _config_to_dict(config: BridgeConfig) -> dict[str, Any]:
         "forward_timeout_seconds": config.forward_timeout_seconds,
         "retry_delay_seconds": config.retry_delay_seconds,
         "startup_delay_seconds": config.startup_delay_seconds,
-        "extra_headers": config.extra_headers,
+        "extra_header_count": len(config.extra_headers),
         "mqtt_enabled": config.mqtt_enabled,
         "mqtt_hostname": config.mqtt_hostname,
         "mqtt_port": config.mqtt_port,
@@ -489,10 +493,11 @@ async def _ping_runtime(config: BridgeConfig) -> dict[str, Any]:
         return {
             "reachable": False,
             "error": "HTTP forwarding is disabled for this bridge config.",
-            "runtime_ingest_url": config.runtime_ingest_url,
         }
     try:
-        async with httpx.AsyncClient(timeout=config.forward_timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=config.forward_timeout_seconds, trust_env=False, follow_redirects=False
+        ) as client:
             response = await client.get(
                 config.runtime_ingest_url,
                 headers=config.extra_headers,
@@ -500,11 +505,9 @@ async def _ping_runtime(config: BridgeConfig) -> dict[str, Any]:
         return {
             "reachable": True,
             "status_code": response.status_code,
-            "runtime_ingest_url": config.runtime_ingest_url,
         }
     except httpx.HTTPError as exc:
         return {
             "reachable": False,
-            "error": str(exc),
-            "runtime_ingest_url": config.runtime_ingest_url,
+            "error": type(exc).__name__,
         }

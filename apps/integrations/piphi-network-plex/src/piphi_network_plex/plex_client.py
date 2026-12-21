@@ -94,14 +94,13 @@ class PlexClient:
             url = base_url or (host if "://" in host else f"http://{host}:32400")
             provisional = PlexServer("pending", host or url, url.rstrip("/"), token)
             root_payload = await self.request(provisional, "/")
-            container = root_payload.get("MediaContainer", root_payload)
+            container = self.media_container(root_payload)
+            machine_id = container.get("machineIdentifier") or container.get("machine_identifier")
+            if not isinstance(machine_id, str) or not machine_id.strip():
+                raise ValueError("Invalid Plex machine identifier")
             return [
                 PlexServer(
-                    machine_id=str(
-                        container.get("machineIdentifier")
-                        or container.get("machine_identifier")
-                        or url
-                    ),
+                    machine_id=machine_id.strip(),
                     name=str(
                         container.get("friendlyName")
                         or container.get("friendly_name")
@@ -131,6 +130,10 @@ class PlexClient:
         for device in resource_root.findall(".//Device"):
             if "server" not in str(device.attrib.get("provides", "")).split(","):
                 continue
+            owned = device.attrib.get("owned") == "1"
+            scoped_token = device.attrib.get("accessToken", "").strip()
+            if not owned and (not scoped_token or scoped_token == token.strip()):
+                continue
             connections = list(device.findall("Connection"))
             if not include_remote:
                 connections = [item for item in connections if item.attrib.get("local") == "1"]
@@ -155,8 +158,8 @@ class PlexClient:
                     ),
                     name=str(device.attrib.get("name") or "Plex Server"),
                     base_url=str(connection.attrib["uri"]).rstrip("/"),
-                    token=str(device.attrib.get("accessToken") or token),
-                    owned=device.attrib.get("owned", "1") == "1",
+                    token=scoped_token or token,
+                    owned=owned,
                     local=connection.attrib.get("local", "0") == "1",
                     relay=connection.attrib.get("relay", "0") == "1",
                 )

@@ -13,7 +13,7 @@ class AqaraDeviceSample:
     values: tuple[AqaraResourceValue, ...]
     expected_state: dict[str, object]
     expected_commands: tuple[str, ...] = ()
-    expected_default_widget: str = "sensor-card"
+    expected_default_widget: str = "stat"
 
 
 AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
@@ -36,7 +36,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             AqaraResourceValue(subject_id="lumi.env.1001", resource_id="8.0.2008", value="91", timestamp_ms=1710000000000),
         ),
         expected_state={"temperature_c": 23.1, "humidity_percent": 48, "battery_percent": 91},
-        expected_default_widget="room-climate-card",
+        expected_default_widget="stat",
     ),
     AqaraDeviceSample(
         slug="air_quality_monitor",
@@ -70,7 +70,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             "pm25_ugm3": 14,
             "battery_percent": 88,
         },
-        expected_default_widget="room-climate-card",
+        expected_default_widget="stat",
     ),
     AqaraDeviceSample(
         slug="presence_sensor",
@@ -242,7 +242,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
         ),
         expected_state={"switch_on": True, "brightness_percent": 64},
         expected_commands=(),
-        expected_default_widget="light-card",
+        expected_default_widget="tile",
     ),
     AqaraDeviceSample(
         slug="color_light",
@@ -274,7 +274,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
             "saturation_percent": 65,
         },
         expected_commands=(),
-        expected_default_widget="light-card",
+        expected_default_widget="tile",
     ),
     AqaraDeviceSample(
         slug="radiator_thermostat",
@@ -320,7 +320,7 @@ AQARA_DEVICE_SAMPLES: tuple[AqaraDeviceSample, ...] = (
         ),
         expected_state={"switch_on": True, "fan_speed_percent": 40, "filter_life_percent": 78, "pm25_ugm3": 12},
         expected_commands=(),
-        expected_default_widget="fan",
+        expected_default_widget="stat",
     ),
     AqaraDeviceSample(
         slug="camera_hub",

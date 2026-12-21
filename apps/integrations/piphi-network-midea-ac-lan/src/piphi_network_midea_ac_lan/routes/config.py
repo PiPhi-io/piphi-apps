@@ -1,24 +1,24 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException
 from piphi_runtime_kit_python import (
     RuntimeConfig,
     RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
-    validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
+from pydantic import BeforeValidator
+
+from ..auth import canonical_config, identity, scoped_snapshot
 from ..schemas import DeviceConfig
 from ..state import (
     apply_config,
     config_sync,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
@@ -29,8 +29,8 @@ async def _apply_typed_config(config: RuntimeConfig) -> None:
 
 
 @router.post("/config")
-async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+async def configure(payload: Annotated[DeviceConfig, BeforeValidator(canonical_config)]):
+    payload = payload.model_copy(update={"container_id": identity()[0] or None})
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
@@ -40,11 +40,12 @@ async def configure(payload: DeviceConfig, request: Request):
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
+async def sync_config(snapshot: Annotated[RuntimeConfigSnapshot, BeforeValidator(canonical_config)]):
+    checked = scoped_snapshot(snapshot)
+    if checked is None:
+        raise HTTPException(status_code=403, detail="invalid snapshot scope")
     return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
+        snapshot=checked,
         active_config_ids=registry.ids(),
         apply_config=_apply_typed_config,
         remove_config=remove_config,
@@ -54,6 +55,14 @@ async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
 
 @router.post("/deconfigure")
 async def deconfigure(payload: dict[str, Any]):
+    if "config" in payload:
+        nested = payload["config"]
+        if not isinstance(nested, dict) or "id" in payload:
+            raise HTTPException(status_code=400, detail="invalid deconfigure scope")
+        outer_id = payload.get("config_id", payload.get("configId"))
+        if outer_id is not None and outer_id != nested.get("config_id", nested.get("configId")):
+            raise HTTPException(status_code=400, detail="invalid deconfigure scope")
+        payload = nested
     config_id = payload.get("config_id") or payload.get("configId")
     if not config_id:
         return {"ok": False, "reason": "missing config_id"}

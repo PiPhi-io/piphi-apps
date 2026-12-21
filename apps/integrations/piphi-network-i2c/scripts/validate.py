@@ -27,7 +27,7 @@ def main() -> None:
     assert manifest["runtime_contract"] == {
         "version": 1,
         "port_binding": "core_allocated",
-        "port_env": "PIPHI_I2C_PORT",
+        "port_env": "PORT",
     }
     assert container["cap_drop"] == ["ALL"]
     assert "no-new-privileges:true" in container["security_opt"]
@@ -42,13 +42,11 @@ def main() -> None:
     assert "PIPHI_INTEGRATION_INTERNAL_TOKEN" in app_source
     assert "hmac.compare_digest" in app_source
     readme = (ROOT / "README.md").read_text()
-    assert "-p 127.0.0.1:3674:3674" in readme
+    assert manifest["deployment_review"]["activation"] == "implementation-blocked"
     assert "PIPHI_INTEGRATION_INTERNAL_TOKEN" in readme
     assert "dynamic supplementary device GID" in readme
-    adapter_options = manifest["runtime"]["linux"]["discovery"]["inputs"][0]["options"]
-    assert adapter_options == ["mock"]
-    options = manifest["runtime"]["linux"]["discovery"]["inputs"][4]["options"]
-    assert options == ["auto", "bme680", "bme280", "bmp280", "generic"]
+    assert manifest["runtime"]["linux"]["discovery"]["inputs"] == []
+    assert "PIPHI_ALLOW_MOCK_HARDWARE" not in container["environment"]
     assert (ROOT / "CHANGELOG.md").exists()
 
 

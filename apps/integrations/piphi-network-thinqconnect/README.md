@@ -78,10 +78,10 @@ The account and country must be selected explicitly before a device. PiPhi
 rejects duplicate enrollment of the same account/device pair while allowing
 multiple distinct devices from one account.
 
-For local development, enable `simulation_mode` instead of supplying an LG
-token. Discovery then returns representative washer, refrigerator, and air
-conditioner fixtures. The fixtures pass through the same normalization,
-entity, telemetry, command, and dashboard paths used by live ThinQ devices.
+Discovery and configuration use an LG token. Remove the legacy `simulation_mode`
+key (even when false) from saved configurations before restoring them. Enroll
+real devices through discovery rather than reusing synthetic device IDs.
+Offline tests inject washer, refrigerator, and air conditioner peers from `tests/`.
 
 ## Dashboard experience scope
 
@@ -119,14 +119,29 @@ MQTT is optional and polling remains authoritative. Disconnects, malformed or
 excess messages, and queue saturation degrade to polling. Rate limits use bounded
 backoff; the last good state remains available with `freshness.stale=true`.
 
+`acquisition_status` describes the cloud read, not measurement freshness.
+`acquired_at` is local receipt time. Only a new, non-cached status observation
+sets `observed_at`, `last_updated` and the Core telemetry timestamp. Accepted
+top-level status times are offset-aware ISO 8601 or Unix seconds/milliseconds
+(10/13 integer digits); explicit units and simultaneous time fields must agree.
+Future, regressed, conflicting or more than five-minute-old samples are rejected.
+Repeated, offline, cached or undated reads do not publish measurements or confirm
+a new observation. They retain the last dated reading when available; otherwise
+the local view is stale with no observation date. A successful cloud read alone
+does not establish when the appliance was sampled.
+
+Request-ID refreshes report each config's outcome in `entries` or `failures`.
+Only newly observed entries have a refresh timestamp. A partial batch has no
+aggregate observation time; a fully confirmed batch reports its oldest sample.
+Retries with the same request ID share the original result (up to 64 requests
+in memory, scoped to the current runtime and configuration). Use a new ID for
+a new read. Missing switch evidence leaves power state unknown.
+
 ## Control safety and qualification
 
 Readable capabilities and controls are negotiated from the official SDK device
-profile. Controls are labeled by risk. All profile-derived writes currently
-remain **simulator-only and unverified**. Consequential writes require the frozen
-simulator mapping, an online precondition, idempotency, and state readback that
-confirms the postcondition. A live profile can never enable a write in this
-release. This is PiPhi evidence, not Home Assistant certification.
+profile. Controls are labeled by risk. All appliance writes are **blocked and
+unverified**. Only `refresh` can reach the provider through the command route.
 
 ## Removal, reauthentication, and privacy
 

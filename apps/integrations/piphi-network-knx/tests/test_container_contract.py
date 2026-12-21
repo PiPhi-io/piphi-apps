@@ -20,4 +20,4 @@ def test_container_declares_non_root_writable_state() -> None:
     assert "chown -R piphi:piphi /app" in dockerfile
     assert 'VOLUME ["/app/data"]' in dockerfile
     assert "USER piphi" in dockerfile
-    assert "127.0.0.1:4223/ready" in dockerfile
+    assert "127.0.0.1:{runtime_port()}/ready" in dockerfile

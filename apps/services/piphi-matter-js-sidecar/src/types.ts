@@ -57,6 +57,7 @@ export interface MatterBackend {
   stop(): Promise<void>;
   listNodes(): Promise<MatterNodeSnapshot[]>;
   getNode(nodeId: string): Promise<MatterNodeSnapshot>;
+  readOnOff(nodeId: string, endpointId: number): Promise<boolean>;
   discoverCommissionables(timeoutSeconds: number): Promise<MatterCommissionable[]>;
   commissionWithCode(setupCode: string, networkOnly?: boolean, options?: {
     wifiCredentialsId?: string;

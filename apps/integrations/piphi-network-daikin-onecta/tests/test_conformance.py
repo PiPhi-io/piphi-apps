@@ -18,7 +18,8 @@ FIXTURES = json.loads(
 async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
     ) as client:
         for fixture in FIXTURES["cases"]:
             response = await client.request(

@@ -13,7 +13,7 @@ from ..settings import (
     PROJECT_KIND,
     PROJECT_PRESET,
 )
-from ..state import registry, starter
+from ..state import runtime_state_payload
 
 router = APIRouter(tags=["runtime"])
 
@@ -24,17 +24,12 @@ async def state(
     refresh_request_id: str | None = None,
 ) -> dict[str, Any]:
     try:
-        payload = await starter.state.response(
+        return await runtime_state_payload(
             refresh=refresh,
             refresh_request_id=refresh_request_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    payload["summary"] = {
-        "active_config_count": len(registry.ids()),
-        "recent_event_count": len(registry.recent_events),
-    }
-    return payload
 
 
 @router.get("/contract")

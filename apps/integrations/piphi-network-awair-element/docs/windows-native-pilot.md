@@ -74,6 +74,8 @@ over these adaptations without reviewing the diff.
 - Requires `PIPHI_INTEGRATION_INTERNAL_TOKEN` at startup.
 - Refuses `PIPHI_ALLOW_UNAUTHENTICATED=true`, including for this pilot.
 - `/health` is public; protected routes require `X-PiPhi-Integration-Token`.
+  Provision `PIPHI_CONTAINER_ID` independently at launch. Any supplied
+  `X-Container-Id` or payload scope must match; requests cannot enroll a worker.
 - Defaults writable state to `%LOCALAPPDATA%/PiPhi/awair-element`.
 - A host managing multiple instances must assign separate
   `PIPHI_AUTOMATION_LEDGER_PATH` and `PIPHI_CONFIG_SNAPSHOT_PATH` values in its

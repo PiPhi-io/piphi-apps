@@ -9,6 +9,22 @@ that implements the documented Airthings OAuth, account, device, and sensor
 contracts. They never use live credentials or contact an Airthings account. Live
 account/device qualification remains unverified.
 
+## Container state
+
+Core provisions `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`
+before startup. Both are required for configuration restore and every endpoint
+except `/health`. Send exactly one `X-Container-Id` and one
+`X-PiPhi-Integration-Token` header. Any `container_id` or `containerId` in a
+request or snapshot must match the provisioned ID, including when both appear.
+Startup takes configuration and `runtime_delivery.desired_generation` only
+from authorized Core rows. If Core is unreachable or
+denies restore, the runtime waits for authenticated configuration delivery.
+
+New Core installs mount a named volume (key `piphi-network-airthings-data`) at `/var/lib/piphi`
+for `configs.json` and `automation-actions.sqlite3` (UID/GID `10001:10001`).
+Core replacements reuse the inspected volume, including older anonymous volumes.
+Back up the original volume before recreating an installation.
+
 ## Current scope
 
 - Discovers devices only within an explicitly selected Airthings consumer account

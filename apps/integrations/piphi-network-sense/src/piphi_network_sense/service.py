@@ -20,6 +20,8 @@ from .sense_client import (
     SenseEnergyClient,
     SenseRateLimitError,
     SenseReading,
+    SenseTransientError,
+    _optional_float,
 )
 
 
@@ -34,17 +36,30 @@ class ActiveSenseSession:
     retry_after_seconds: float | None = None
     realtime_observed_at: datetime | None = None
     trends_observed_at: datetime | None = None
+    trends_end_exclusive: datetime | None = None
+    trends_failed: bool = False
     private_observed_at: datetime | None = None
+    private_failed: bool = False
+    reauth_required: bool = False
 
 
 class SenseRuntimeService:
     """Own exactly one reusable Sense client and its polling task."""
 
-    def __init__(self, *, registry, runtime, telemetry, client_factory: Callable[[], SenseClient] = SenseEnergyClient):
+    def __init__(
+        self,
+        *,
+        registry,
+        runtime,
+        telemetry,
+        client_factory: Callable[[], SenseClient] = SenseEnergyClient,
+        require_auth: Callable[[], None] | None = None,
+    ):
         self.registry = registry
         self.runtime = runtime
         self.telemetry = telemetry
         self.client_factory = client_factory
+        self.require_auth = require_auth
         self._active: ActiveSenseSession | None = None
         self._poll_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
@@ -55,6 +70,8 @@ class SenseRuntimeService:
 
     async def configure(self, config: DeviceConfig, entry: dict[str, Any]) -> None:
         async with self._lock:
+            if self.require_auth:
+                self.require_auth()
             active_id = self.active_config_id
             config_id = str(entry["config_id"])
             if active_id is not None and active_id != config_id:
@@ -70,7 +87,11 @@ class SenseRuntimeService:
             credentials_key = sha256(
                 f"{config.email}\0{config.secret_password()}".encode()
             ).hexdigest()
-            if self._active and self._active.credentials_key == credentials_key:
+            if (
+                self._active
+                and not self._active.reauth_required
+                and self._active.credentials_key == credentials_key
+            ):
                 self._active.config = config
                 entry["device_id"] = str(self._active.client.monitor_id)
                 self._active.entry = entry
@@ -95,7 +116,7 @@ class SenseRuntimeService:
                     credentials_key=credentials_key,
                 )
                 entry["device_id"] = str(client.monitor_id)
-                reading = await client.read(include_trends=True)
+                reading = await self._acquire(client, include_trends=True)
             except Exception:
                 await client.close()
                 raise
@@ -147,7 +168,7 @@ class SenseRuntimeService:
     async def _poll_loop(self) -> None:
         while True:
             active = self._active
-            if active is None:
+            if active is None or active.reauth_required:
                 return
             backoff = active.config.poll_interval_seconds * (2 ** min(active.failure_count, 5))
             delay = active.retry_after_seconds or backoff
@@ -163,23 +184,35 @@ class SenseRuntimeService:
                 if isinstance(exc, SenseAuthenticationError):
                     return
 
+    async def _acquire(self, client: SenseClient, *, include_trends: bool) -> SenseReading:
+        if self.require_auth:
+            self.require_auth()
+        reading = await client.read(include_trends=include_trends)
+        if _optional_float(reading.active_power_w) is None:
+            raise SenseTransientError("Sense realtime power unavailable")
+        return reading
+
     async def _refresh_locked(self, *, force_trends: bool) -> dict[str, Any]:
         assert self._active is not None
         active = self._active
+        if active.reauth_required:
+            raise SenseAuthenticationError("Sense reauthentication is required.")
         now = monotonic()
         include_trends = force_trends or now - active.last_trend_poll >= active.config.trend_interval_seconds
         try:
-            reading = await active.client.read(include_trends=include_trends)
+            reading = await self._acquire(active.client, include_trends=include_trends)
         except Exception as exc:
+            if include_trends:
+                active.trends_failed = True
+                active.private_failed = True
             self._record_failure(active, exc)
             raise
         active.failure_count = 0
         active.retry_after_seconds = None
-        if include_trends:
-            active.last_trend_poll = now
         return self._record_reading(active, reading, include_trends=include_trends)
 
     def _record_failure(self, active: ActiveSenseSession, exc: Exception) -> None:
+        active.reauth_required = isinstance(exc, SenseAuthenticationError)
         active.failure_count = min(active.failure_count + 1, 6)
         active.retry_after_seconds = (
             exc.retry_after_seconds if isinstance(exc, SenseRateLimitError) else None
@@ -224,53 +257,95 @@ class SenseRuntimeService:
         *,
         include_trends: bool,
     ) -> dict[str, Any]:
-        observed_at = datetime.now(tz=UTC)
-        active.realtime_observed_at = observed_at
+        now = datetime.now(tz=UTC)
+        realtime_at = reading.realtime_observed_at or now
+        trends_at = reading.trends_observed_at or realtime_at
+        active.realtime_observed_at = realtime_at
+        fresh_trends = include_trends and _optional_float(reading.daily_usage_kwh) is not None
         if include_trends:
-            active.trends_observed_at = observed_at
-            active.private_observed_at = observed_at
+            active.last_trend_poll = monotonic()
+            active.trends_failed = not fresh_trends
+            active.private_failed = not reading.private_fresh
+            if reading.private_fresh:
+                # The complete private snapshot is only as fresh as its oldest part.
+                active.private_observed_at = min(reading.private_observed_at.values(), default=realtime_at)
         state = _reading_to_state(
             reading,
             expose_appliance_activity=active.config.expose_appliance_activity,
             expose_timeline=active.config.expose_timeline,
-            fetched_at=observed_at,
+            fetched_at=realtime_at,
         )
-        state["freshness"] = _freshness_payload(active, now=observed_at)
-        state["periods"] = _daily_period(reading.time_zone, observed_at)
-        state["retry"] = {
-            "attempt": 0,
-            "maximum_backoff_seconds": 1800,
-            "retry_after_seconds": None,
-            "blocked_until_reconfigure": False,
-        }
         config_id = str(active.entry["config_id"])
+        if fresh_trends:
+            state["periods"] = _daily_period(reading.time_zone, trends_at)
+            active.trends_observed_at = trends_at
+            active.trends_end_exclusive = datetime.fromisoformat(
+                state["periods"]["daily"]["end_exclusive"]
+            )
+        else:
+            # A skipped or unusable daily poll must not re-date yesterday's totals.
+            previous = {}
+            if active.trends_observed_at is not None:
+                previous = getattr(self.registry, "state_snapshots", {}).get(config_id, {}).get("state", {})
+            for key in DAILY_METRICS:
+                state[key] = previous.get(key)
+            state["periods"] = previous.get("periods", {})
+            energies = {d["device_id"]: d["daily_energy_kwh"] for d in previous.get("devices", [])}
+            for device in state["devices"]:
+                device["daily_energy_kwh"] = energies.get(device["device_id"])
+        state["freshness"] = _freshness_payload(active, now=now)
+        state["stale"] = state["freshness"]["realtime"]["stale"]
+        # Preserve provider retry/auth signals without invalidating current power.
+        error = reading.trend_error
+        active.reauth_required = isinstance(error, SenseAuthenticationError)
+        if isinstance(error, SenseRateLimitError):
+            active.retry_after_seconds = error.retry_after_seconds
+            active.failure_count = 1
+        if error is not None:
+            state["error_class"] = _error_class(error)
+            state["reauth_required"] = active.reauth_required
+        state["retry"] = {
+            "attempt": active.failure_count,
+            "maximum_backoff_seconds": 1800,
+            "retry_after_seconds": active.retry_after_seconds,
+            "blocked_until_reconfigure": active.reauth_required,
+        }
         device_id = str(active.entry["device_id"])
         self.registry.update_state(config_id, state, device_id=device_id)
-        schedule_telemetry_delivery(
-            process_state=self.runtime.process_state,
-            telemetry_client=self.telemetry,
-            auth_context=self.runtime.auth,
-            config_id=config_id,
-            device_id=device_id,
-            container_id=active.entry.get("container_id"),
-            metrics={key: value for key, value in state.items() if isinstance(value, (bool, int, float))},
-            units=TELEMETRY_UNITS,
-        )
+
+        def deliver(target_id, metrics, units):
+            # The runtime accepts one timestamp per delivery, not per metric.
+            batches = {}
+            for key, value in metrics.items():
+                if not isinstance(value, (bool, int, float)) or key in reading.cached_power_fields:
+                    continue
+                if key in DAILY_METRICS or key == "device_daily_energy_kwh":
+                    if not fresh_trends:
+                        continue
+                    at = trends_at
+                else:
+                    at = reading.private_observed_at.get(key, realtime_at)
+                batches.setdefault(at, {})[key] = value
+            for at, batch in batches.items():
+                schedule_telemetry_delivery(
+                    process_state=self.runtime.process_state,
+                    telemetry_client=self.telemetry,
+                    auth_context=self.runtime.auth,
+                    config_id=config_id,
+                    device_id=target_id,
+                    container_id=active.entry.get("container_id"),
+                    metrics=batch,
+                    units=units,
+                    timestamp=at.isoformat(),
+                )
+
+        deliver(device_id, state, TELEMETRY_UNITS)
         for device in reading.devices if active.config.expose_appliance_activity else ():
-            schedule_telemetry_delivery(
-                process_state=self.runtime.process_state,
-                telemetry_client=self.telemetry,
-                auth_context=self.runtime.auth,
-                config_id=config_id,
-                device_id=device.device_id,
-                container_id=active.entry.get("container_id"),
-                metrics={
-                    "device_power_w": device.power_w,
-                    "device_on": device.is_on,
-                    "device_daily_energy_kwh": device.daily_energy_kwh,
-                },
-                units=DEVICE_TELEMETRY_UNITS,
-            )
+            deliver(device.device_id, {
+                "device_power_w": device.power_w,
+                "device_on": device.is_on,
+                "device_daily_energy_kwh": device.daily_energy_kwh,
+            }, DEVICE_TELEMETRY_UNITS)
         return state
 
 
@@ -287,6 +362,8 @@ TELEMETRY_UNITS = {
     "always_on_power_w": "W",
     "other_power_w": "W",
 }
+
+DAILY_METRICS = {key for key in TELEMETRY_UNITS if key.startswith("daily_")}
 
 DEVICE_TELEMETRY_UNITS = {
     "device_power_w": "W",
@@ -334,7 +411,10 @@ def _reading_to_state(
         "daily_to_grid_kwh": reading.daily_to_grid_kwh,
         "active_device_count": (
             sum(1 for device in reading.devices if device.is_on)
-            if expose_appliance_activity else None
+            if expose_appliance_activity
+            and reading.inventory_available
+            and all(d.is_on is not None for d in reading.devices)
+            else None
         ),
         "always_on_power_w": reading.always_on_power_w,
         "other_power_w": reading.other_power_w,
@@ -387,8 +467,22 @@ def _freshness_payload(
             "observed_at": observed.isoformat() if observed else None,
             "age_seconds": age,
             "max_age_seconds": max_age,
-            "stale": force_stale or age is None or age > max_age,
+            "stale": force_stale or observed is None or now < observed or age > max_age,
         }
+
+    # Use the provider midnight pinned by the successful trend read, even if
+    # later realtime reads report another zone. A clock rollback cannot revive it.
+    daily = status(
+        active.trends_observed_at,
+        max(active.config.trend_interval_seconds * 2, 1800),
+        force_stale=(
+            active.trends_failed
+            or active.trends_end_exclusive is None
+            or now >= active.trends_end_exclusive
+        ),
+    )
+    if daily["stale"]:
+        active.trends_end_exclusive = None
 
     return {
         "realtime": status(
@@ -396,13 +490,11 @@ def _freshness_payload(
             max(active.config.poll_interval_seconds * 2, 120),
             force_stale=realtime_failed,
         ),
-        "daily_trends": status(
-            active.trends_observed_at,
-            max(active.config.trend_interval_seconds * 2, 1800),
-        ),
+        "daily_trends": daily,
         "private_activity": status(
             active.private_observed_at,
             max(active.config.trend_interval_seconds * 2, 1800),
+            force_stale=active.private_failed,
         ),
     }
 

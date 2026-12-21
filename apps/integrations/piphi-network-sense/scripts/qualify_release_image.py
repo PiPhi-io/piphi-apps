@@ -98,6 +98,7 @@ def request_json(
 
 
 def start_container(image: str, name: str, volume: str) -> None:
+    fixture = Path(__file__).resolve().parents[1] / "tests" / "qualification_account.py"
     run(
         "docker", "run", "--detach", "--name", name,
         "--network", "none",
@@ -105,8 +106,8 @@ def start_container(image: str, name: str, volume: str) -> None:
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
         "--volume", f"{volume}:/var/lib/piphi",
         "--env", f"PIPHI_INTEGRATION_INTERNAL_TOKEN={INTERNAL_TOKEN}",
-        "--env", f"PIPHI_SENSE_FAKE_ACCOUNT={SCENARIO}",
-        image,
+        "--mount", f"type=bind,src={fixture},dst=/qualification_account.py,readonly",
+        image, "python", "/qualification_account.py",
     )
 
 

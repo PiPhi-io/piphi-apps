@@ -131,7 +131,7 @@ async def test_unimplemented_and_unsafe_commands_fail_closed(
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.post(
             "/command",
-            headers={"X-PiPhi-Integration-Token": "test-token"},
+            headers={"X-PiPhi-Integration-Token": "test-token", "X-Container-Id": "oepl-container"},
             json={
                 "contract_version": "automation.runtime.command.v1",
                 "command": command,

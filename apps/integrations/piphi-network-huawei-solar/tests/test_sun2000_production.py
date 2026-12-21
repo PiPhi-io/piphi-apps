@@ -122,9 +122,9 @@ async def test_dns_rebinding_to_public_address_never_connects(
 
 @pytest.mark.anyio
 async def test_runtime_publishes_actual_reading_and_failure(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, runtime_headers,
 ) -> None:
-    entry = state.make_entry(DeviceConfig(id="huawei-test", host="127.0.0.1", unit_id=0))
+    entry = state.make_entry(DeviceConfig(id="huawei-test", host="127.0.0.1", unit_id=0, container_id="container"))
     state.registry.set(entry["config_id"], entry)
     calls: list[tuple[str, int]] = []
 
@@ -160,9 +160,9 @@ async def test_runtime_publishes_actual_reading_and_failure(
 
 @pytest.mark.anyio
 async def test_refreshes_are_serialized_and_recovery_transition_is_deduplicated(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, runtime_headers,
 ) -> None:
-    entry = state.make_entry(DeviceConfig(id="serialized", host="127.0.0.1"))
+    entry = state.make_entry(DeviceConfig(id="serialized", host="127.0.0.1", container_id="container"))
     state.registry.set(entry["config_id"], entry)
     event_offset = len(state.registry.recent_events)
     active = 0
@@ -198,9 +198,9 @@ async def test_refreshes_are_serialized_and_recovery_transition_is_deduplicated(
 
 
 @pytest.mark.anyio
-async def test_unconfigured_runtime_has_no_demo_entity() -> None:
+async def test_unconfigured_runtime_has_no_demo_entity(runtime_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         entities = (await client.get("/entities")).json()["entities"]
         assert all(entity["id"] != "demo-device" for entity in entities)
         discovery = (await client.post("/discover", json={})).json()

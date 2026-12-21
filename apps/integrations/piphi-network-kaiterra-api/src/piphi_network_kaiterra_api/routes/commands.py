@@ -14,7 +14,6 @@ from piphi_runtime_kit_python import (
 )
 from piphi_runtime_kit_python.fastapi import (
     dispatch_automation_action_from_fastapi,
-    sync_runtime_auth_from_fastapi_request,
 )
 
 from ..state import (
@@ -23,7 +22,7 @@ from ..state import (
     refresh_all_entries,
     refresh_entry,
     registry,
-    runtime,
+    resolve_target,
 )
 
 router = APIRouter(tags=["commands"])
@@ -50,20 +49,11 @@ SUPPORTED_CAPABILITIES = {
 }
 
 
-def _payload_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
 def _structured_error(status_code: int, code: str, message: str) -> None:
     raise HTTPException(
         status_code=status_code,
         detail={"ok": False, "error": code, "message": message},
     )
-
-
-def _target_value(payload: dict[str, Any], key: str) -> str:
-    target = _payload_dict(payload.get("target"))
-    return str(target.get(key) or "").strip()
 
 
 def _resolve_command_name(payload: dict[str, Any]) -> str:
@@ -94,26 +84,37 @@ async def _execute_registered_command(
     device_id = str(action_request.device_id or "").strip()
     config_id = str(action_request.config_id or "").strip()
     entry = registry.get(config_id) if config_id else None
-    if action_request.command == "refresh" and entry is None:
+    if entry is None and (
+        action_request.command != "sync_cloud" or config_id or device_id
+        or action_request.entity_id or extras.get("target")
+    ):
         return AutomationActionResult.failure(
-            "refresh requires an exact configured config_id",
+            "Target is not configured",
             retryable=False,
             metadata={"status_code": 404},
         )
     try:
-        refresh_result = None
-        if action_request.command in {"refresh", "sync_cloud"}:
-            if entry is not None:
-                refresh_result = await refresh_entry(entry)
-            elif action_request.command == "sync_cloud":
-                refresh_result = await refresh_all_entries()
-    except Exception as exc:
+        results = [await refresh_entry(entry)] if entry is not None else await refresh_all_entries()
+    except Exception:
         return AutomationActionResult.failure(
-            str(exc),
+            "Kaiterra refresh failed",
             retryable=True,
             metadata={"status_code": 503},
         )
-    assert entry is not None or action_request.command == "sync_cloud"
+    if not results:
+        return AutomationActionResult.failure(
+            "No configured devices", retryable=False, metadata={"status_code": 404}
+        )
+    failed = [
+        result for result in results
+        if result.get("stale") or result.get("available") is False or result.get("error_class")
+    ]
+    if failed:
+        return AutomationActionResult.failure(
+            "Kaiterra refresh did not return fresh readings for all selected devices",
+            retryable=not any(result.get("reauth_required") for result in failed),
+            metadata={"status_code": 503},
+        )
     event_device = entry or {
         "device_id": "all-configured-kaiterra-devices",
         "config_id": "all-configured-kaiterra-devices",
@@ -137,7 +138,7 @@ async def _execute_registered_command(
             "device_id": device_id,
             "config_id": config_id,
             "target": {"config_id": config_id} if config_id else {},
-            "state": refresh_result,
+            "state": results[0] if entry is not None else results,
         }
     )
 
@@ -161,7 +162,6 @@ automation_registry.event(
 
 @router.post("/command")
 async def command(payload: dict[str, Any], request: Request):
-    sync_runtime_auth_from_fastapi_request(runtime, request)
     command_name = _resolve_command_name(payload)
     if not command_name:
         _structured_error(400, "missing_command", "Missing command")
@@ -169,26 +169,19 @@ async def command(payload: dict[str, Any], request: Request):
         _structured_error(400, "unsupported_command", f"Unsupported command: {command_name}")
     _validate_capabilities(payload)
 
-    device_id = str(payload.get("device_id") or _target_value(payload, "device_id") or "").strip()
-    config_id = str(payload.get("config_id") or _target_value(payload, "config_id") or "").strip()
-    if not config_id and device_id:
-        matches = [
-            item_id for item_id, entry in registry.entries.items()
-            if str(entry.get("device_id")) == device_id
-        ]
-        if len(matches) > 1:
-            _structured_error(409, "ambiguous_target", "device_id matches multiple configurations")
-        if matches:
-            config_id = matches[0]
-    if command_name == "refresh" and not config_id:
-        _structured_error(400, "missing_target", "refresh requires an exact config_id or device_id")
-    params = payload.get("params") or payload.get("args") or {}
-    if not isinstance(params, dict):
-        _structured_error(400, "invalid_params", "Command params must be an object")
-    if params:
+    if any(payload.get(key, {}) != {} for key in ("params", "args")):
         _structured_error(400, "invalid_params", "Read-only refresh commands accept no parameters")
-    if command_name == "sync_cloud" and config_id and registry.get(config_id) is None:
-        _structured_error(404, "unknown_target", "sync_cloud target is not configured")
+    target = payload.get("target", {})
+    if not isinstance(target, dict):
+        _structured_error(400, "invalid_target", "Target must be an object")
+    entry = resolve_target(payload, target)
+    if entry is None and (
+        command_name != "sync_cloud" or "target" in payload
+        or any(key in payload for key in ("config_id", "device_id", "entity_id"))
+    ):
+        _structured_error(400, "missing_target", "Expected an exact configured target")
+    config_id = entry["config_id"] if entry else ""
+    device_id = entry["device_id"] if entry else ""
     result = await dispatch_automation_action_from_fastapi(
         automation_registry,
         request,
@@ -197,7 +190,7 @@ async def command(payload: dict[str, Any], request: Request):
             "command": command_name,
             "config_id": config_id,
             "device_id": device_id,
-            "args": params,
+            "args": {},
         },
     )
     if not result.ok:

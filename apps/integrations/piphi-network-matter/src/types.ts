@@ -53,7 +53,14 @@ export interface ProjectedEntity {
   metadata: { controller_identity_hash: string; node_id: string; endpoint_id: number; source: "matter_sidecar" };
 }
 
+export interface CoreBinding {
+  integration_id: string;
+  config_id: string;
+  container_id: string;
+}
+
 export interface EndpointConfig {
+  core?: CoreBinding;
   controller_identity_hash: string;
   node_id: string;
   endpoint_id: number;

@@ -81,10 +81,12 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
 COMMANDS: dict[str, dict[str, Any]] = {
     "refresh": {
         "description": "Refresh the device state.",
+        "args_schema": {},
         "timeout_ms": 5000
     },
     "sync_cloud": {
         "description": "Synchronize state from the vendor cloud.",
+        "args_schema": {},
         "timeout_ms": 15000
     }
 }
@@ -140,42 +142,19 @@ CONFIG_SCHEMA: dict[str, Any] = {
     }
 }
 
-FALLBACK_ENTITY: dict[str, Any] = {
-    "id": "dynamic-kaiterra-device",
-    "name": "Kaiterra Device",
-    "device_id": "dynamic-kaiterra-device",
+ENTITY_PROFILE: dict[str, Any] = {
     "entity_type": "sensor",
-    "capabilities": [
-        "connected",
-        "available",
-        "stale",
-        "temperature_c",
-        "refresh",
-        "api_rate_limit_remaining",
-        "api_latency_ms",
-        "co2_ppm",
-        "humidity_percent",
-        "pm1_ug_m3",
-        "pm25_ug_m3",
-        "pm10_ug_m3",
-        "tvoc_ppb",
-        "ozone_ppb",
-        "pressure_pa",
-        "illuminance_lux",
-        "color_temperature_k",
-        "co_ppm",
-        "no2_ppb",
-        "sync_cloud"
-    ],
     "available_commands": [
         {
             "id": "refresh",
             "label": "Refresh",
+            "args_schema": COMMANDS["refresh"]["args_schema"],
             "kind": "action"
         },
         {
             "id": "sync_cloud",
             "label": "Sync Cloud",
+            "args_schema": COMMANDS["sync_cloud"]["args_schema"],
             "kind": "action"
         }
     ],

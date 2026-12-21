@@ -14,7 +14,7 @@ FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformanc
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch: pytest.MonkeyPatch, runtime_headers) -> None:
     async def fake_fetch(*_args, **_kwargs):
         return TariffRates(
             12.5,
@@ -28,7 +28,7 @@ async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch: pytest.
 
     monkeypatch.setattr(state, "fetch_rates", fake_fetch)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         try:
             for fixture in FIXTURES["cases"]:
                 response = await client.request(

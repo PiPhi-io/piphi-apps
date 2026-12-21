@@ -69,6 +69,7 @@ def normalize_devices(
         if gateway_id is None:
             continue
         model = _text(gateway.get("deviceModel")) or _text(gateway.get("model"))
+        gateway_online = _boolean(gateway.get("isCloudConnectionUp"))
         points = gateway.get("managementPoints")
         if not isinstance(points, list):
             continue
@@ -106,7 +107,7 @@ def normalize_devices(
             target_settable = False
             minimum = maximum = step = None
             if isinstance(target, dict):
-                target_settable = bool(target.get("settable", False))
+                target_settable = target.get("settable") is True
                 minimum = _number(target.get("minValue"))
                 maximum = _number(target.get("maxValue"))
                 step = _number(target.get("stepValue"))
@@ -124,7 +125,10 @@ def normalize_devices(
                     or _text(gateway.get("name"))
                     or "Daikin climate",
                     model=model,
-                    connected=_boolean(point.get("isCloudConnectionUp"), default=True),
+                    connected=(
+                        ("isCloudConnectionUp" not in gateway or gateway_online)
+                        and _boolean(point.get("isCloudConnectionUp", gateway_online))
+                    ),
                     power={"on": True, "off": False}.get(
                         _text(point.get("onOffMode")) or ""
                     ),

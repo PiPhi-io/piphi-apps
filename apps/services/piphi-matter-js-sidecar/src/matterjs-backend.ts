@@ -21,6 +21,15 @@ import type {
 } from "./types.js";
 import { redact } from "./redaction.js";
 
+export function managedServerEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: "production" };
+  for (const key of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "LANG", "TZ",
+    "DBUS_SYSTEM_BUS_ADDRESS", "NOBLE_BINDINGS"]) {
+    if (source[key] !== undefined) env[key] = source[key];
+  }
+  return env;
+}
+
 export class MatterJsBackend implements MatterBackend {
   #child: ChildProcess | undefined;
   #client: MatterClient | undefined;
@@ -196,15 +205,31 @@ export class MatterJsBackend implements MatterBackend {
     await this.#requiredClient().removeNode(BigInt(nodeId));
   }
 
+  async readOnOff(nodeId: string, endpointId: number): Promise<boolean> {
+    // getNode/getNodes expose inventory. Schema 14 read issues a Matter interaction
+    // without data-version filters and reports per-path errors separately.
+    const client = this.#requiredClient();
+    const path = `${endpointId}/6/0`;
+    const report = await client.read({ node_id: BigInt(nodeId), attribute_paths: [path] }, 5000);
+    const value = report.attributes[path];
+    if (client !== this.#client || report.attribute_status?.[path] !== undefined || typeof value !== "boolean") {
+      throw new Error("matter_readback_unavailable");
+    }
+    return value;
+  }
+
   async invoke(nodeId: string, endpointId: number, command: string, args: JsonObject): Promise<unknown> {
     if (command === "refresh") {
       await this.getNode(nodeId);
       return { refreshed: true };
     }
-    const matterCommand = { turn_on: "on", turn_off: "off", toggle: "toggle" }[command];
+    const matterCommand = command === "turn_on" ? "on" : command === "turn_off" ? "off" : undefined;
     if (!matterCommand) throw new Error(`Unsupported Matter command: ${command}`);
     if (Object.keys(args).length > 0) throw new Error(`${command} does not accept arguments`);
-    return this.#requiredClient().deviceCommand(BigInt(nodeId), endpointId, 6, matterCommand, args);
+    const client = this.#requiredClient();
+    // Inventory remains compatible with schema 13, but it cannot provide a direct read report.
+    if (!(client.serverInfo.schema_version >= 14)) throw new Error("matter_readback_unavailable");
+    return client.deviceCommand(BigInt(nodeId), endpointId, 6, matterCommand, args);
   }
 
   onEvent(listener: (event: MatterEvent) => void): () => void {
@@ -229,7 +254,7 @@ export class MatterJsBackend implements MatterBackend {
     if (this.settings.primaryInterface) args.push("--primary-interface", this.settings.primaryInterface);
     this.#child = spawn(process.execPath, args, {
       stdio: ["ignore", this.settings.logManagedServer ? "inherit" : "ignore", this.settings.logManagedServer ? "inherit" : "ignore"],
-      env: { ...process.env, NODE_ENV: "production" },
+      env: managedServerEnvironment(process.env),
     });
     this.#child.once("exit", (code, signal) => {
       this.#connected = false;

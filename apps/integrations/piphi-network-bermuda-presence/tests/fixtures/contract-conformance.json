@@ -47,7 +47,7 @@
       "body": {
         "id": "demo-device",
         "gateway_url": "http://127.0.0.1:9",
-        "api_token": "test-token",
+        "api_token": "test-consumer-capability",
         "consumer_id": "conformance",
         "selected_device_handles": ["ble_00000000000000000000000000000001"],
         "receivers": [{"receiver_id": "receiver-1", "area_id": "lab", "area_name": "Lab"}],

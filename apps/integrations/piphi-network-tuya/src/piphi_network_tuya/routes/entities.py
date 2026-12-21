@@ -24,6 +24,7 @@ from ..contract import (
     PLUG_ENTITY_CAPABILITIES,
     PLUG_FALLBACK_ENTITY,
     SWITCH_ENTITY_CAPABILITIES,
+    capabilities_for_commands,
 )
 from ..schemas import TuyaDeviceConfig
 from ..state import (
@@ -248,12 +249,13 @@ async def entities() -> dict[str, Any]:
         for entity in runtime_entities
         for command in entity.get("available_commands", [])
     }
+    commands = {
+        name: definition
+        for name, definition in COMMANDS.items()
+        if name in advertised_command_ids
+    }
     return build_entities_response(
         entities=runtime_entities,
-        capabilities=CAPABILITIES,
-        commands={
-            name: definition
-            for name, definition in COMMANDS.items()
-            if name in advertised_command_ids
-        },
+        capabilities=capabilities_for_commands(commands),
+        commands=commands,
     ).model_dump(exclude_none=True)

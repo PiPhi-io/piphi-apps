@@ -11,6 +11,7 @@ from piphi_network_thinqconnect.contract.config.routes import (
     shutdown_background_tasks,
 )
 from piphi_network_thinqconnect.lib.logging import logger
+from piphi_network_thinqconnect.lib.runtime_auth import managed_credentials
 from piphi_network_thinqconnect.lib.schemas import (
     RuntimeConfigSnapshot,
     ThinQDeviceConfig,
@@ -21,6 +22,9 @@ CORE_REQUEST_TIMEOUT_SECONDS = 10.0
 
 
 async def startup_sync(_runtime, core_http_client: AsyncClient) -> None:
+    if not all(managed_credentials()):
+        logger.warning("thinq_startup_missing_runtime_credentials")
+        return
     result = await starter.rehydrate_configs(
         client=core_http_client,
         apply_snapshot=apply_runtime_config_snapshot,

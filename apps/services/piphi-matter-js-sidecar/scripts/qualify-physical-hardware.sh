@@ -574,7 +574,7 @@ wait_state true "$WORKSPACE/restored-state-on.json"
 physical_confirm "Did the restored controller turn the physical plug ON?" || { warn "Restore control failed physical confirmation."; exit 1; }
 invoke_command turn_off "$WORKSPACE/restored-turn-off.json"
 wait_state false "$WORKSPACE/restored-state-off.json"
-physical_confirm "Decommission node $NODE_ID now? This removes the controller fabric from the plug." || exit 1
+physical_confirm "Request decommission of node $NODE_ID now? The controller may forget the plug even if it retains the fabric." || exit 1
 api_post "/v1/nodes/$NODE_ID/decommission" "$(jq -cn --arg node "$NODE_ID" '{confirm_node_id:$node}')" > "$WORKSPACE/decommission.json"
 wait_node_absent "$WORKSPACE/final-snapshot.json"
 physical_confirm "Power-cycle the device without factory-resetting it, wait for it to reconnect, then continue with on-network decommission verification." || exit 1

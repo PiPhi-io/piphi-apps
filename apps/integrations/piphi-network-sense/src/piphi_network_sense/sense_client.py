@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
+from math import isfinite
 import os
 from pathlib import Path
 from typing import Protocol
@@ -38,9 +40,9 @@ class SenseDeviceReading:
     device_id: str
     name: str
     icon: str
-    power_w: float
-    is_on: bool
-    daily_energy_kwh: float
+    power_w: float | None
+    is_on: bool | None
+    daily_energy_kwh: float | None
     device_type: str | None = None
     first_usage: str | None = None
     timeline_enabled: bool | None = None
@@ -51,17 +53,24 @@ class SenseReading:
     monitor_id: str
     time_zone: str
     active_power_w: float
-    active_solar_power_w: float
-    voltage_v: tuple[float, ...] = ()
-    frequency_hz: float = 0.0
-    daily_usage_kwh: float = 0.0
-    daily_production_kwh: float = 0.0
+    active_solar_power_w: float | None
+    voltage_v: tuple[float | None, ...] = ()
+    frequency_hz: float | None = None
+    daily_usage_kwh: float | None = None
+    daily_production_kwh: float | None = None
     daily_from_grid_kwh: float | None = None
     daily_to_grid_kwh: float | None = None
     devices: tuple[SenseDeviceReading, ...] = field(default_factory=tuple)
     always_on_power_w: float | None = None
     other_power_w: float | None = None
     timeline_events: tuple[SenseTimelineEvent, ...] = field(default_factory=tuple)
+    inventory_available: bool = True
+    cached_power_fields: frozenset[str] = frozenset()
+    private_fresh: bool = False
+    trend_error: SenseClientError | None = None
+    realtime_observed_at: datetime | None = None
+    trends_observed_at: datetime | None = None
+    private_observed_at: dict[str, datetime] = field(default_factory=dict)
 
 
 class SenseClient(Protocol):
@@ -230,64 +239,117 @@ class SenseEnergyClient:
 
         try:
             await self._sense.update_realtime()
-            if include_trends:
-                await self._sense.get_trend_data(self._scale.DAY)
+            realtime_at = datetime.now(UTC)
+            power = _optional_float(getattr(self._sense, "active_power", None))
+            if power is None:
+                raise SenseTransientError("Sense realtime power unavailable")
+            # The SDK exposes mutable properties. Freeze them before any other read.
+            solar = _optional_float(getattr(self._sense, "active_solar_power", None))
+            voltage = tuple(_optional_float(v) for v in (getattr(self._sense, "active_voltage", None) or ()))
+            frequency = _optional_float(getattr(self._sense, "active_frequency", None))
+            inventory = getattr(self._sense, "devices", None)
+            realtime_devices = tuple(
+                SenseDeviceReading(
+                    device_id=str(device.id),
+                    name=str(device.name or f"Sense device {device.id}"),
+                    icon=str(device.icon or "unknown"),
+                    power_w=_optional_float(getattr(device, "power_w", None)),
+                    is_on=device.is_on if isinstance(getattr(device, "is_on", None), bool) else None,
+                    daily_energy_kwh=None,
+                )
+                for device in (inventory or ())
+            )
             if not getattr(self._sense, "_monitor", None):
                 await self._sense.get_monitor_data()
+        except SenseTransientError:
+            raise
         except Exception as exc:
             raise _translate_read_error(exc) from exc
+        trend_error = None
+        trends_at = None
+        totals = {}
+        energies = {}
+        if include_trends:
+            try:
+                await self._sense.get_trend_data(self._scale.DAY)
+                received_at = datetime.now(UTC)
+                totals = {
+                    name: _optional_float(getattr(self._sense, name, None))
+                    for name in ("daily_usage", "daily_production", "daily_from_grid", "daily_to_grid")
+                }
+                energies = {
+                    str(device.id): _optional_float(
+                        (getattr(device, "energy_kwh", None) or {}).get(self._scale.DAY)
+                    )
+                    for device in (getattr(self._sense, "devices", None) or ())
+                }
+                trends_at = received_at
+            except Exception as exc:
+                # The SDK can still expose yesterday's cached totals after an error.
+                totals = {}
+                energies = {}
+                trend_error = _translate_read_error(exc)
         self._persist_auth()
 
         extended = ExtendedSenseSnapshot()
+        refresh_private = include_trends and not isinstance(
+            trend_error, (SenseAuthenticationError, SenseRateLimitError)
+        )
         if self._extended is not None and self._extended_enabled:
             extended = (
                 await self._extended.refresh()
-                if include_trends
+                if refresh_private
                 else self._extended.snapshot
             )
         details = {device.device_id: device for device in extended.appliances}
         devices = tuple(
-            SenseDeviceReading(
-                device_id=str(device.id),
-                name=str(device.name or f"Sense device {device.id}"),
-                icon=str(device.icon or "unknown"),
-                power_w=float(device.power_w or 0),
-                is_on=bool(device.is_on),
-                daily_energy_kwh=float(device.energy_kwh.get(self._scale.DAY, 0) or 0),
-                device_type=(
-                    details[str(device.id)].device_type if str(device.id) in details else None
-                ),
-                first_usage=(
-                    details[str(device.id)].first_usage if str(device.id) in details else None
-                ),
-                timeline_enabled=(
-                    details[str(device.id)].timeline_enabled
-                    if str(device.id) in details
-                    else None
-                ),
+            replace(
+                device,
+                daily_energy_kwh=energies.get(device.device_id),
+                device_type=detail.device_type if detail else None,
+                first_usage=detail.first_usage if detail else None,
+                timeline_enabled=detail.timeline_enabled if detail else None,
             )
-            for device in self._sense.devices
+            for device in realtime_devices
+            for detail in (details.get(device.device_id),)
         )
-        always_on_power_w = extended.always_on_power_w
-        if always_on_power_w is None:
-            always_on_power_w = _bucket_power(devices, {"always_on", "always on"})
-        other_power_w = extended.other_power_w
-        if other_power_w is None:
-            other_power_w = _bucket_power(devices, {"unknown", "other"})
+        observed = extended.observed if refresh_private else frozenset()
+        cached_power_fields = set()
+
+        def bucket(key: str, aliases: set[str]) -> float | None:
+            value = getattr(extended, key)
+            if key in observed:
+                return value
+            realtime = _bucket_power(devices, aliases)
+            if realtime is not None:
+                return realtime
+            if value is not None:
+                cached_power_fields.add(key)
+            return value
+
         return SenseReading(
+            realtime_observed_at=realtime_at,
+            trends_observed_at=trends_at,
+            private_observed_at=extended.observed_at if refresh_private else {},
             monitor_id=self.monitor_id,
-            time_zone=str(self._sense.time_zone or ""),
-            active_power_w=float(self._sense.active_power or 0),
-            active_solar_power_w=float(self._sense.active_solar_power or 0),
-            voltage_v=tuple(float(value) for value in (self._sense.active_voltage or [])),
-            frequency_hz=float(self._sense.active_frequency or 0),
-            daily_usage_kwh=float(self._sense.daily_usage or 0),
-            daily_production_kwh=float(self._sense.daily_production or 0),
-            daily_from_grid_kwh=_optional_float(self._sense.daily_from_grid),
-            daily_to_grid_kwh=_optional_float(self._sense.daily_to_grid),
+            time_zone=str(getattr(self._sense, "time_zone", None) or ""),
+            active_power_w=power,
+            active_solar_power_w=solar,
+            voltage_v=voltage,
+            frequency_hz=frequency,
+            daily_usage_kwh=totals.get("daily_usage"),
+            daily_production_kwh=totals.get("daily_production"),
+            daily_from_grid_kwh=totals.get("daily_from_grid"),
+            daily_to_grid_kwh=totals.get("daily_to_grid"),
             devices=devices,
-            always_on_power_w=always_on_power_w,
-            other_power_w=other_power_w,
+            inventory_available=inventory is not None,
+            always_on_power_w=bucket("always_on_power_w", {"always_on", "always on"}),
+            other_power_w=bucket("other_power_w", {"unknown", "other"}),
+            cached_power_fields=frozenset(cached_power_fields),
+            private_fresh=observed == {
+                "appliances", "timeline_events", "always_on_power_w", "other_power_w"
+            },
+            trend_error=trend_error,
             timeline_events=extended.timeline_events,
         )
 
@@ -314,7 +376,13 @@ class SenseEnergyClient:
 
 
 def _optional_float(value: object) -> float | None:
-    return None if value is None else float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if isfinite(number) else None
 
 
 def _bucket_power(

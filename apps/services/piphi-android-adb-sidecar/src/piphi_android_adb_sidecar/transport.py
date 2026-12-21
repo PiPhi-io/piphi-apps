@@ -182,6 +182,11 @@ class BoundedQueue:
         async with self._lock:
             return await operation()
 
+    async def drain(self) -> None:
+        """Wait behind all operations admitted before the controller paused."""
+        async with self._lock:
+            pass
+
 
 class AdbSession:
     """Exclusive bounded owner of one configured network ADB target."""
@@ -196,11 +201,14 @@ class AdbSession:
         self.target_id: str | None = None
         self.metadata: dict[str, str] = {}
         self._identity_digest: str | None = None
+        self._validating_endpoint = False
 
     async def open(self) -> None:
         self.connected = False
         self.authorized = False
+        self._validating_endpoint = True
         await require_local_endpoint(self.config.host, self.config.port)
+        self._validating_endpoint = False
         await self._require_success(
             await self.runner.run(
                 ("start-server",), timeout_ms=self.config.connect_timeout_ms
@@ -236,13 +244,17 @@ class AdbSession:
     async def close(self) -> None:
         self.connected = False
         self.authorized = False
-        try:
-            await self.runner.run(
-                ("disconnect", self.endpoint),
-                timeout_ms=self.config.connect_timeout_ms,
-            )
-        except (AdbTransportError, OSError):
-            pass
+        # Validation may have failed or been cancelled before any ADB call.
+        if self._validating_endpoint:
+            return
+        result = await self.runner.run(
+            ("disconnect", self.endpoint),
+            timeout_ms=self.config.connect_timeout_ms,
+        )
+        await self._require_success(result)
+        output = f"{result.stdout}\n{result.stderr}".lower().replace(self.endpoint.lower(), "")
+        if any(word in output for word in ("failed", "unable", "error:", "cannot", "could not")):
+            raise AdbTransportError("adb_disconnect_failed")
 
     async def query_properties(
         self,

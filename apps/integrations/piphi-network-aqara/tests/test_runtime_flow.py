@@ -8,6 +8,7 @@ from aqara_device_samples import AQARA_DEVICE_SAMPLES
 from piphi_runtime_testkit_python import assert_entities_response
 
 from piphi_network_aqara.cloud.models import AqaraCloudDevice, AqaraResourceInfo, AqaraResourceValue
+from piphi_network_aqara.manifest import load_manifest
 
 
 async def wait_for(condition, *, timeout: float = 2.0) -> None:
@@ -416,13 +417,18 @@ async def test_refresh_emits_security_transitions_without_initial_false_alarm(
     assert detected_event not in initial_types
     assert cleared_event not in initial_types
 
-    for value, expected_event in (("1", detected_event), ("0", cleared_event)):
+    for value, timestamp_ms, expected_event in (
+        ("1", 1710000001001, detected_event),
+        ("0", 1710000001000, None),  # Older than the active signal.
+        ("0", 1710000001001, None),  # Conflicting value at the same instant.
+        ("0", 1710000001002, cleared_event),
+    ):
         fake_cloud_client.values_by_did[device_id] = [
             AqaraResourceValue(
                 subject_id=device_id,
                 resource_id=resource_id,
                 value=value,
-                timestamp_ms=1710000001000 + int(value),
+                timestamp_ms=timestamp_ms,
             )
         ]
         refresh_response = await async_client.post(
@@ -432,6 +438,12 @@ async def test_refresh_emits_security_transitions_without_initial_false_alarm(
         assert refresh_response.status_code == 200
 
         events = (await async_client.get("/events")).json()["events"]
+        if expected_event is None:
+            assert cleared_event not in {item.get("type") or item.get("event_type") for item in events}
+            state = (await async_client.get("/state")).json()["state"][config_id]["state"]
+            assert state[capability] is True
+            assert state["raw_resource_timestamps_ms"][resource_id] == 1710000001001
+            continue
         event = next(
             item
             for item in events
@@ -992,7 +1004,21 @@ async def test_entities_endpoint_matches_supported_device_family_catalog(
 
     entity = next(item for item in payload["entities"] if item["config_id"] == f"cfg-{sample.slug}")
     assert entity["device_id"] == sample.device.did
-    assert entity["dashboard"]["default_widget"] == sample.expected_default_widget
+    dashboard = entity["dashboard"]
+    assert dashboard["default_widget"] == sample.expected_default_widget
+    allowed = dashboard["allowed_widgets"]
+    assert len(allowed) == len(set(allowed))
+    assert set(allowed) <= {
+        "stat", "line-chart", "tile", "cover-card", "thermostat", "presence-card",
+        "status-list", "camera", "camera-events-card", "access-control-card", "safety-overview-card",
+    }
+    assert dashboard["recommended_widgets"] == allowed[:2]
+    assert dashboard["default_widget"] == allowed[0]
+    if "fan_speed_percent" in sample.expected_state:
+        speed = load_manifest()["capabilities"]["fan_speed_percent"]["dashboard"]
+        assert dashboard["default_widget"] == speed["default_widget"]
+        assert allowed == speed["allowed_widgets"]
+        assert {command["id"] for command in entity["available_commands"]} == {"refresh"}
     for key in sample.expected_state:
         assert key in entity["capabilities"]
     command_ids = {command["id"] for command in entity["available_commands"]}

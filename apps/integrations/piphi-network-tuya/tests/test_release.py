@@ -16,6 +16,7 @@ def test_release_updates_every_version_projection(tmp_path: Path) -> None:
         "src/piphi_network_tuya/settings.py",
         "experiences/devices/package.source.json",
         "piphi-app.json",
+        "native-build.json",
     ):
         source = ROOT / relative_path
         destination = tmp_path / relative_path
@@ -45,9 +46,17 @@ def test_release_updates_every_version_projection(tmp_path: Path) -> None:
     assert manifest["image"].endswith(":9.8.7")
     assert manifest["image"].startswith("ghcr.io/piphi-io/")
     assert manifest["runtime"]["linux"]["container"]["image"] == manifest["image"]
+    original = json.loads((ROOT / "src/manifest.json").read_text(encoding="utf-8"))
+    original["version"] = "9.8.7"
+    original["image"] = original["runtime"]["linux"]["container"]["image"] = manifest["image"]
+    assert manifest == original
     assert experience["identity"]["version"] == "9.8.7"
     app = json.loads((tmp_path / "piphi-app.json").read_text())
     assert app["packages"][0]["version"] == "9.8.7"
+    native = json.loads((ROOT / "native-build.json").read_bytes())
+    assert json.loads((tmp_path / "native-build.json").read_bytes()) == {
+        **native, "package_version": "9.8.7"
+    }
 
 
 def test_release_pipeline_enforces_supply_chain_gates() -> None:

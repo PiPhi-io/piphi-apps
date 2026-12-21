@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 import importlib
+import json
 import math
 import time
 from copy import deepcopy
+from datetime import UTC, datetime
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from piphi_runtime_testkit_python import (
-    assert_event_sent,
-    assert_telemetry_sent,
-    build_runtime_headers,
-)
+from piphi_runtime_testkit_python import build_runtime_headers
 
 from piphi_network_thinqconnect.app import app
 from piphi_network_thinqconnect.lib.client import ThinQClientError, classify_thinq_error
@@ -32,6 +31,10 @@ class _DummyTask:
 
     def cancel(self) -> None:
         return None
+
+
+def managed_headers():
+    return build_runtime_headers(container_id="runtime-456", internal_token="secret-token")
 
 
 def reset_runtime_state() -> None:
@@ -180,10 +183,7 @@ def test_discovery_returns_mixed_thinq_devices(monkeypatch) -> None:
                 "country_code": "US",
                 "client_id": "client-1",
             },
-            headers=build_runtime_headers(
-                container_id="runtime-discovery",
-                internal_token="discovery-token",
-            ),
+            headers=managed_headers(),
         )
 
     assert response.status_code == 200, response.text
@@ -195,17 +195,10 @@ def test_discovery_returns_mixed_thinq_devices(monkeypatch) -> None:
 
 def test_runtime_contract_declares_automation_endpoints() -> None:
     reset_runtime_state()
-    runtime_context.auth.update(
-        container_id="runtime-contract",
-        internal_token="contract-token",
-    )
     with TestClient(app) as client:
         response = client.get(
             "/contract",
-            headers=build_runtime_headers(
-                container_id="runtime-contract",
-                internal_token="contract-token",
-            ),
+            headers=managed_headers(),
         )
 
     assert response.status_code == 200
@@ -233,17 +226,119 @@ def test_runtime_contract_declares_automation_endpoints() -> None:
     }
 
 
-def test_discovery_simulation_needs_no_account_credentials() -> None:
+@pytest.mark.parametrize("path", ["/discover", "/discovery", "/config", "/config/sync", "/configs/sync"])
+@pytest.mark.parametrize("value", [True, False, None])
+def test_legacy_setting_rejected_before_io(monkeypatch, path, value) -> None:
+    reset_runtime_state()
+    calls = []
+
+    async def unexpected(**kwargs):
+        calls.append(True)
+        raise ThinQClientError("unexpected provider call")
+
+    monkeypatch.setattr(discovery_module.thinq_client, "discover_devices", unexpected)
+    monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", unexpected)
+    headers = managed_headers()
+    valid = {
+        "id": "first",
+        "device_id": "one",
+        "device_type": "DEVICE_WASHER",
+        "country_code": "US",
+        "access_token": "private-pat",
+    }
+    payload = dict(valid, id="second", device_id="sim-thinq-ac", simulation_mode=value)
+    if path.endswith("/sync"):
+        payload = {"container_id": "runtime-456", "configs": [valid, payload]}
+    with TestClient(app) as client:
+        response = client.post(path, json=payload, headers=headers)
+    assert not calls
+    assert response.status_code == 422
+    assert "private-pat" not in response.text
+    assert "simulation_mode" in response.text
+    assert not registry.ids() and not credential_store
+
+
+@pytest.mark.parametrize("path", ["/config", "/config/sync", "/configs/sync", "/discover"])
+def test_validation_errors_hide_submitted_values(path) -> None:
+    reset_runtime_state()
+    headers = managed_headers()
+    payload = {
+        "id": "incomplete",
+        "country_code": "US",
+        "access_token": "PAT-CANARY",
+        "metadata": {"nested": "PRIVATE-CANARY"},
+    }
+    prefix = ["body"]
+    missing = "device_id"
+    if path.endswith("/sync"):
+        payload = {"container_id": "runtime-456", "configs": [payload]}
+        prefix.extend(["configs", 0])
+    elif path == "/discover":
+        payload = {"access_token": payload}
+        missing = "access_token"
+
+    response = TestClient(app).post(path, json=payload, headers=headers)
+    assert response.status_code == 422
+    assert "CANARY" not in response.text
+    errors = response.json()["detail"]
+    assert any(error["loc"] == [*prefix, missing] for error in errors)
+    assert all(set(error) == {"loc", "type", "msg"} for error in errors)
+
+
+def test_validation_handler_hides_unknown_location_keys() -> None:
+    import asyncio
+    import json
+
+    from fastapi import Request
+    from fastapi.exceptions import RequestValidationError
+    from piphi_network_thinqconnect.app import validation_error
+
+    error = RequestValidationError([{
+        "loc": ("body", "configs", 2, "PAT-CANARY", "access_token"),
+        "type": "string_type",
+        "msg": "Invalid value",
+    }])
+    response = asyncio.run(validation_error(Request({"type": "http"}), error))
+    assert response.status_code == 422
+    assert b"PAT-CANARY" not in response.body
+    assert json.loads(response.body)["detail"][0]["loc"] == [
+        "body", "configs", 2, REDACTED, "access_token",
+    ]
+
+
+def test_legacy_snapshot_restore_rejected_before_apply(tmp_path) -> None:
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock
+
+    from piphi_runtime_kit_python import rehydrate_runtime_configs
+    from pydantic import ValidationError
+    from piphi_network_thinqconnect.lib.schemas import RuntimeConfigSnapshot, ThinQDeviceConfig
+
+    reset_runtime_state()
+    path = tmp_path / "snapshot.json"
+    path.write_text(json.dumps({"container_id": "legacy", "configs": [{
+        "id": "old", "device_id": "one", "device_type": "DEVICE_WASHER",
+        "country_code": "US", "access_token": "private-pat", "simulation_mode": False,
+    }]}))
+    apply = AsyncMock()
+    with pytest.raises(ValidationError, match="simulation_mode"):
+        asyncio.run(rehydrate_runtime_configs(
+            runtime_context=runtime_context, client=AsyncMock(), apply_snapshot=apply,
+            config_model=ThinQDeviceConfig, snapshot_model=RuntimeConfigSnapshot,
+            snapshot_path=path,
+        ))
+    apply.assert_not_awaited()
+
+
+def test_discovery_with_provider_peer(provider_peer) -> None:
     reset_runtime_state()
 
     with TestClient(app) as client:
         response = client.post(
             "/discover",
-            json={"simulation_mode": True},
-            headers=build_runtime_headers(
-                container_id="runtime-simulator-discovery",
-                internal_token="simulator-discovery-token",
-            ),
+            json={"access_token": "peer-token"},
+            headers=managed_headers(),
         )
 
     assert response.status_code == 200
@@ -255,19 +350,37 @@ def test_discovery_simulation_needs_no_account_credentials() -> None:
     ]
 
 
-def test_config_apply_sends_telemetry_and_event(mock_core, monkeypatch) -> None:
+@pytest.fixture
+def core_posts(monkeypatch):
+    posts = {"telemetry": [], "ingest": []}
+
+    async def capture(self, request):
+        assert request.method == "POST"
+        posts[request.url.path.rsplit("/", 1)[-1]].append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", capture)
+    return posts
+
+
+def test_config_apply_sends_telemetry_and_event(core_posts, monkeypatch) -> None:
     reset_runtime_state()
     poll_task_start_entries = []
 
     async def fake_fetch_device_snapshot(**_kwargs):
-        return _ac_snapshot()
+        snapshot = _ac_snapshot()
+        snapshot["status"].update({
+            "timestamp": 1_700_000_000_000,
+            "diagnostics": {"timestamp": 42},
+            "timestamp_offset": 0,
+        })
+        return snapshot
 
     def fake_start_device_poll_task(*, device_id):
         poll_task_start_entries.append(registry.get(device_id))
         return _DummyTask()
 
-    monkeypatch.setattr(config_module.telemetry_client, "core_base_url", mock_core.base_url)
-    monkeypatch.setattr(config_module.event_client, "core_base_url", mock_core.base_url)
+    monkeypatch.setattr(config_module, "wall_time", lambda: datetime.fromtimestamp(1_700_000_030, UTC), raising=False)
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module, "start_device_poll_task", fake_start_device_poll_task)
 
@@ -291,16 +404,15 @@ def test_config_apply_sends_telemetry_and_event(mock_core, monkeypatch) -> None:
         assert response.status_code == 200
         assert response.json()["config_id"] == "cfg-ac-1"
 
-        wait_for(lambda: len(mock_core.telemetry_requests) >= 1)
-        wait_for(lambda: len(mock_core.event_requests) >= 1)
+        wait_for(lambda: core_posts["telemetry"] and core_posts["ingest"])
 
-    telemetry_request = assert_telemetry_sent(mock_core, device_id="device-ac-1")
-    event_request = assert_event_sent(
-        mock_core,
-        device_id="device-ac-1",
-        config_id="cfg-ac-1",
-        event_type="device.configured",
-    )
+    telemetry_request, = core_posts["telemetry"]
+    event_request, = core_posts["ingest"]
+    event = json.loads(event_request.content)
+    telemetry = json.loads(telemetry_request.content)
+    assert telemetry["device_id"] == event["device_id"] == "device-ac-1"
+    assert telemetry["config_id"] == event["config_id"] == "cfg-ac-1"
+    assert event["type"] == "device.configured"
     telemetry_headers = {key.lower(): value for key, value in telemetry_request.headers.items()}
     event_headers = {key.lower(): value for key, value in event_request.headers.items()}
 
@@ -308,13 +420,18 @@ def test_config_apply_sends_telemetry_and_event(mock_core, monkeypatch) -> None:
     assert telemetry_headers["x-piphi-integration-token"] == "secret-token"
     assert event_headers["x-container-id"] == "runtime-456"
     assert event_headers["x-piphi-integration-token"] == "secret-token"
-    assert telemetry_request.json_body["metrics"]["current_temperature_c"] == 23.5
-    assert telemetry_request.json_body["metrics"]["temperature"] == 23.5
-    assert telemetry_request.json_body["metrics"]["target_temperature"] == 24.0
-    assert telemetry_request.json_body["metrics"]["filter_life"] == 74
-    assert telemetry_request.json_body["metrics"]["switch"] is False
-    assert telemetry_request.json_body["units"]["temperature"] == "°C"
-    assert telemetry_request.json_body["units"]["current_temperature_c"] == "°C"
+    metrics = telemetry["metrics"]
+    assert datetime.fromisoformat(telemetry["timestamp"]) == datetime.fromtimestamp(1_700_000_000, UTC)
+    assert "timestamp" not in metrics
+    assert "diagnostics_timestamp" not in metrics
+    assert metrics["timestamp_offset"] == 0
+    assert metrics["current_temperature_c"] == 23.5
+    assert metrics["temperature"] == 23.5
+    assert metrics["target_temperature"] == 24.0
+    assert metrics["filter_life"] == 74
+    assert metrics["switch"] is False
+    assert telemetry["units"]["temperature"] == "°C"
+    assert telemetry["units"]["current_temperature_c"] == "°C"
     assert len(poll_task_start_entries) == 1
     assert poll_task_start_entries[0] is not None
     assert registry.get("cfg-ac-1")["task"].done()
@@ -377,15 +494,19 @@ def test_config_apply_registers_opt_in_push_with_runtime_identity(monkeypatch) -
 
 
 def test_config_apply_keeps_real_polling_task_alive_and_cleans_up(
-    mock_core, monkeypatch
+    core_posts, monkeypatch
 ) -> None:
     reset_runtime_state()
+    samples = 0
 
     async def fake_fetch_device_snapshot(**_kwargs):
-        return _ac_snapshot()
+        nonlocal samples
+        samples += 1
+        snapshot = _ac_snapshot()
+        snapshot["status"]["timestamp"] = 1_700_000_000_000 + samples
+        return snapshot
 
-    monkeypatch.setattr(config_module.telemetry_client, "core_base_url", mock_core.base_url)
-    monkeypatch.setattr(config_module.event_client, "core_base_url", mock_core.base_url)
+    monkeypatch.setattr(config_module, "wall_time", lambda: datetime.fromtimestamp(1_700_000_030, UTC), raising=False)
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module, "_poll_interval", lambda _entry: 0.02)
     headers = build_runtime_headers(container_id="runtime-456", internal_token="secret-token")
@@ -404,7 +525,7 @@ def test_config_apply_keeps_real_polling_task_alive_and_cleans_up(
         assert first.status_code == 200
         first_task = registry.get("cfg-ac-polling")["task"]
         assert not first_task.done()
-        wait_for(lambda: len(mock_core.telemetry_requests) >= 2)
+        wait_for(lambda: len(core_posts["telemetry"]) >= 2)
 
         second = client.post("/config", json=payload, headers=headers)
         assert second.status_code == 200
@@ -430,9 +551,9 @@ def test_config_apply_keeps_real_polling_task_alive_and_cleans_up(
 
     assert shutdown_task.done()
     assert shutdown_task.cancelled()
-    assert len(mock_core.telemetry_requests) >= 2
+    assert len(core_posts["telemetry"]) >= 2
     telemetry_headers = {
-        key.lower(): value for key, value in mock_core.telemetry_requests[-1].headers.items()
+        key.lower(): value for key, value in core_posts["telemetry"][-1].headers.items()
     }
     assert telemetry_headers["x-container-id"] == "runtime-456"
     assert telemetry_headers["x-piphi-integration-token"] == "secret-token"
@@ -573,7 +694,7 @@ def test_initial_validation_classifies_failure_without_retaining_config(
 
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fail_validation)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-errors", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         response = client.post(
@@ -637,7 +758,7 @@ def test_failed_pat_replacement_preserves_existing_identity(monkeypatch) -> None
 
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fetch_by_pat)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-reauth", internal_token="secret-token")
+    headers = managed_headers()
     original = {
         "id": "cfg-stable",
         "config_id": "cfg-stable",
@@ -715,7 +836,7 @@ def test_runtime_surfaces_do_not_expose_config_state_event_or_diagnostic_canarie
 
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-private", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -753,15 +874,136 @@ def test_runtime_surfaces_do_not_expose_config_state_event_or_diagnostic_canarie
     assert "sha256:" in diagnostics.text
 
 
-def test_runtime_auth_bootstrap_rejects_takeover_and_protects_deconfigure(
-    monkeypatch,
+@pytest.mark.parametrize("path", ["/discover", "/discovery", "/config", "/config/sync", "/configs/sync"])
+def test_first_caller_cannot_claim_unprovisioned_runtime(monkeypatch, path, provider_peer):
+    reset_runtime_state()
+    monkeypatch.delenv("PIPHI_CONTAINER_ID")
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
+    attacker = build_runtime_headers(container_id="rogue", internal_token="rogue-token")
+    with TestClient(app) as client:
+        for payload in ({"simulation_mode": True}, {"access_token": "peer-token"}):
+            response = client.post(path, json=payload, headers=attacker)
+            assert response.status_code == 503
+        assert client.get("/accounts", headers=attacker).status_code == 503
+        assert client.get("/health").status_code == 200
+        assert runtime_context.auth.resolve() == ("", "")
+        assert not registry.ids() and not credential_store
+
+
+def test_managed_auth_rejects_invalid_first_caller_duplicates_and_stale_credentials(monkeypatch):
+    reset_runtime_state()
+    headers = managed_headers()
+    with TestClient(app) as client:
+        for name, value in headers.items():
+            invalid = {**headers, name: "rogue"}
+            assert client.post("/discover", headers=invalid, json={}).status_code == 401
+            duplicate = [*headers.items(), (name.lower(), value)]
+            assert client.get("/accounts", headers=duplicate).status_code == 401
+            assert client.get("/accounts", headers={**headers, name: value + ",rogue"}).status_code == 401
+        assert client.get("/accounts", headers=headers).status_code == 200
+        assert client.get("/accounts?container_id=other", headers=headers).status_code == 401
+        duplicate_scope = client.post(
+            "/discover",
+            headers={**headers, "Content-Type": "application/json"},
+            content=b'{"container_id":"other","container_id":"runtime-456"}',
+        )
+        assert duplicate_scope.status_code == 401
+        monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "rotated")
+        assert client.get("/accounts", headers=headers).status_code == 401
+        current = build_runtime_headers(container_id="runtime-456", internal_token="rotated")
+        assert client.get("/accounts", headers=current).status_code == 200
+        monkeypatch.delenv("PIPHI_CONTAINER_ID")
+        assert client.get("/accounts", headers=current).status_code == 503
+        monkeypatch.setenv("PIPHI_CONTAINER_ID", "runtime-456")
+        monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
+        assert client.get("/accounts", headers=current).status_code == 503
+
+
+@pytest.mark.parametrize("path", ["/discover", "/discovery", "/config", "/config/sync", "/configs/sync", "/deconfigure"])
+def test_managed_scope_rejected_before_provider_io(path, provider_peer, monkeypatch):
+    reset_runtime_state()
+
+    async def unexpected(**kwargs):
+        raise AssertionError("scope mismatch reached provider")
+
+    monkeypatch.setattr(provider_peer, "discover_devices", unexpected)
+    monkeypatch.setattr(provider_peer, "fetch_device_snapshot", unexpected)
+    valid = dict(id="cfg", device_id="sim-thinq-ac", device_type="DEVICE_AIR_CONDITIONER",
+                 country_code="US", access_token="peer-token")
+    with TestClient(app) as client:
+        for scope in ({"container_id": "other"}, {"containerId": "other"},
+                      {"container_id": "runtime-456", "containerId": "other"}):
+            payload = {**valid, **scope}
+            if path.endswith("/sync"):
+                payload = {"container_id": "runtime-456", "configs": [valid, payload]}
+            elif path == "/deconfigure":
+                payload = {"config": payload}
+            assert client.post(path, headers=managed_headers(), json=payload).status_code == 401
+        assert not registry.ids() and not credential_store
+
+
+def test_matching_scope_aliases_are_valid_per_object(provider_peer, monkeypatch):
+    reset_runtime_state()
+    monkeypatch.setattr(config_module, "start_device_poll_task", lambda **kwargs: _DummyTask())
+    scope = {"container_id": "runtime-456", "containerId": "runtime-456"}
+    device = {
+        **scope, "id": "matched", "device_id": "sim-thinq-ac",
+        "device_type": "DEVICE_AIR_CONDITIONER", "country_code": "US", "access_token": "peer-token",
+    }
+    with TestClient(app) as client:
+        response = client.post("/configs/sync", headers=managed_headers(),
+                               json={**scope, "configs": [device]})
+        assert response.status_code == 200, response.text
+        assert registry.get("matched")["container_id"] == "runtime-456"
+        assert client.get("/accounts", params=scope, headers=managed_headers()).status_code == 200
+
+
+@pytest.mark.parametrize("key", ["container_id", "containerId"])
+def test_identical_repeated_scope_key_rejected(key):
+    reset_runtime_state()
+    pair = f'"{key}":"runtime-456"'
+    with TestClient(app) as client:
+        response = client.post("/discover", headers={**managed_headers(), "Content-Type": "application/json"},
+                               content=f'{{"nested":{{{pair},{pair}}}}}')
+        assert response.status_code == 401
+        assert client.get("/accounts", params=[(key, "runtime-456")] * 2,
+                          headers=managed_headers()).status_code == 401
+
+
+@pytest.mark.parametrize("scope", [
+    {"container_id": "other"},
+    {"containerId": "other"},
+    {"container_id": "runtime-456", "containerId": "other"},
+    {"container_id": "runtime-456", "metadata": [{"containerId": "other"}]},
+    {"metadata": {"container_id": "other"}},
+])
+def test_restored_scope_rejected_before_reconciliation(monkeypatch, scope):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from piphi_network_thinqconnect.lib.schemas import RuntimeConfigSnapshot
+
+    reconcile = AsyncMock(side_effect=AssertionError("foreign snapshot reached reconciliation"))
+    monkeypatch.setattr(type(config_module.config_sync), "apply_snapshot", reconcile)
+    snapshot = RuntimeConfigSnapshot.model_validate({
+        "container_id": "runtime-456",
+        "configs": [{
+            "id": "foreign", **scope, "device_id": "one",
+            "device_type": "DEVICE_WASHER", "country_code": "US", "access_token": "peer-token",
+        }],
+    })
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(config_module.apply_runtime_config_snapshot(snapshot))
+    assert error.value.status_code == 401
+    reconcile.assert_not_awaited()
+
+
+def test_managed_runtime_rejects_takeover_and_protects_deconfigure(
+    monkeypatch, provider_peer,
 ) -> None:
     reset_runtime_state()
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    legitimate_headers = build_runtime_headers(
-        container_id="runtime-owner",
-        internal_token="owner-token",
-    )
+    legitimate_headers = managed_headers()
     attacker_headers = build_runtime_headers(
         container_id="runtime-attacker",
         internal_token="attacker-token",
@@ -772,14 +1014,14 @@ def test_runtime_auth_bootstrap_rejects_takeover_and_protects_deconfigure(
         "device_id": "sim-thinq-fridge",
         "device_type": "DEVICE_REFRIGERATOR",
         "country_code": "US",
-        "simulation_mode": True,
+        "access_token": "peer-token",
     }
 
     with TestClient(app) as client:
         incomplete = client.post(
             "/config",
             json=payload,
-            headers={"X-Container-Id": "runtime-owner"},
+            headers={"X-Container-Id": "runtime-456"},
         )
         configured = client.post("/config", json=payload, headers=legitimate_headers)
         takeover = client.post(
@@ -808,8 +1050,8 @@ def test_runtime_auth_bootstrap_rejects_takeover_and_protects_deconfigure(
     assert unauthenticated_remove.status_code == 401
     assert wrong_remove.status_code == 401
     assert registry.get("cfg-attacker") is None
-    assert runtime_context.auth.container_id == "runtime-owner"
-    assert runtime_context.auth.internal_token == "owner-token"
+    assert runtime_context.auth.container_id == "runtime-456"
+    assert runtime_context.auth.internal_token == "secret-token"
     assert removed.status_code == 200
     assert registry.get("cfg-owner") is None
 
@@ -825,7 +1067,7 @@ def test_entities_and_state_include_read_only_device(mock_core, monkeypatch) -> 
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
 
-    headers = build_runtime_headers(container_id="runtime-789", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         config_response = client.post(
@@ -916,17 +1158,17 @@ def test_entities_and_state_include_read_only_device(mock_core, monkeypatch) -> 
         assert state["latest_state"]["fresh_air_filter_remain_percent"] == 81
 
 
-def test_multi_config_refresh_isolates_same_device_config_identities(monkeypatch) -> None:
+def test_multi_config_refresh_isolates_same_device_config_identities(monkeypatch, provider_peer) -> None:
     reset_runtime_state()
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-multi", internal_token="secret-token")
+    headers = managed_headers()
     healthy = {
         "id": "cfg-healthy",
         "config_id": "cfg-healthy",
         "device_id": "sim-thinq-ac",
         "device_type": "DEVICE_AIR_CONDITIONER",
         "country_code": "US",
-        "simulation_mode": True,
+        "access_token": "peer-token",
     }
     offline = {
         "id": "cfg-offline",
@@ -934,7 +1176,7 @@ def test_multi_config_refresh_isolates_same_device_config_identities(monkeypatch
         "device_id": "sim-thinq-fridge",
         "device_type": "DEVICE_REFRIGERATOR",
         "country_code": "US",
-        "simulation_mode": True,
+        "access_token": "peer-token",
     }
 
     with TestClient(app) as client:
@@ -976,7 +1218,7 @@ def test_command_route_rejects_unsupported_command(mock_core, monkeypatch) -> No
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
 
-    headers = build_runtime_headers(container_id="runtime-999", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         client.post(
@@ -1022,7 +1264,7 @@ def test_command_route_blocks_mutation_while_reauthentication_is_required(
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-command-reauth", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         assert client.post(
@@ -1068,7 +1310,7 @@ def test_live_command_route_blocks_unverified_refrigerator_control(mock_core, mo
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
 
-    headers = build_runtime_headers(container_id="runtime-fridge", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         config_response = client.post(
@@ -1129,7 +1371,7 @@ def test_live_command_route_blocks_unverified_profile_mapped_control(mock_core, 
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
 
-    headers = build_runtime_headers(container_id="runtime-321", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         config_response = client.post(
@@ -1163,7 +1405,7 @@ def test_live_command_route_blocks_unverified_profile_mapped_control(mock_core, 
                 "args": {"mode": "HEAT"},
             },
             headers=build_runtime_headers(
-                container_id="runtime-321",
+                container_id="runtime-456",
                 internal_token="wrong-token",
             ),
         )
@@ -1217,7 +1459,7 @@ def test_command_route_rejects_invalid_negotiated_args_without_mutation(
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
 
-    headers = build_runtime_headers(container_id="runtime-safe", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -1286,7 +1528,7 @@ def test_temperature_command_rejects_invalid_negotiated_bounds_without_mutation(
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-bounds", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -1358,7 +1600,7 @@ def test_temperature_command_rejects_invalid_schema_shapes_without_mutation(
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-schema", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -1431,7 +1673,7 @@ def test_command_route_rejects_each_negotiated_type_without_mutation(
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-types", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -1484,7 +1726,7 @@ def test_command_route_rejects_non_finite_json_numbers_without_mutation(
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module.thinq_client, "execute_device_command", fake_execute_device_command)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
-    headers = build_runtime_headers(container_id="runtime-finite", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -1523,10 +1765,9 @@ def test_command_route_rejects_non_finite_json_numbers_without_mutation(
     assert after == before
 
 
-def test_command_route_accepts_in_range_temperature_and_reads_it_back() -> None:
+def test_command_route_blocks_in_range_temperature_even_with_legacy_state(provider_peer) -> None:
     reset_runtime_state()
-    config_module.simulator_client.__init__()
-    headers = build_runtime_headers(container_id="runtime-sim", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         configured = client.post(
@@ -1538,11 +1779,14 @@ def test_command_route_accepts_in_range_temperature_and_reads_it_back() -> None:
                 "device_name": "Simulated Living Room AC",
                 "device_type": "DEVICE_AIR_CONDITIONER",
                 "country_code": "US",
-                "simulation_mode": True,
+                "access_token": "peer-token",
             },
             headers=headers,
         )
         assert configured.status_code == 200
+        entry = registry.get("cfg-sim-ac")
+        entry["simulation_mode"] = True
+        entry["latest_state"]["control_mapping_certification"] = "thinqconnect-sdk-1.0.14-simulator-v1"
         response = client.post(
             "/command",
             json={
@@ -1558,11 +1802,12 @@ def test_command_route_accepts_in_range_temperature_and_reads_it_back() -> None:
             headers=headers,
         )
 
-    assert response.status_code == 200, response.text
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "live_write_unverified"
     assert readback.status_code == 200
     assert (
         readback.json()["entries"]["cfg-sim-ac"]["latest_state"]["target_temperature_c"]
-        == 25
+        == 22
     )
 
 
@@ -1577,7 +1822,7 @@ def test_entities_expose_documented_profile_for_device_type(mock_core, monkeypat
     monkeypatch.setattr(config_module.thinq_client, "fetch_device_snapshot", fake_fetch_device_snapshot)
     monkeypatch.setattr(config_module, "start_device_poll_task", lambda **_kwargs: _DummyTask())
 
-    headers = build_runtime_headers(container_id="runtime-222", internal_token="secret-token")
+    headers = managed_headers()
 
     with TestClient(app) as client:
         config_response = client.post(

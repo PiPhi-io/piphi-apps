@@ -8,7 +8,7 @@ from piphi_network_ipp import state
 from piphi_network_ipp.main import app
 from piphi_network_ipp.schemas import DeviceConfig
 
-from .helpers import FakeClient, ipp_fixture
+from .helpers import RUNTIME_HEADERS, FakeClient, ipp_fixture
 
 
 @pytest.mark.anyio
@@ -17,7 +17,7 @@ async def test_config_entities_state_refresh_and_unload(monkeypatch: pytest.Monk
     fake = FakeClient([initial, replace(initial, state="printing")])
     monkeypatch.setattr(state, "client_factory", lambda _config: fake)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         configured = await client.post("/config", json={"id": "printer-one", "uri": "ipp://printer.local:631/ipp/print"})
         assert configured.status_code == 200, configured.text
         entities = (await client.get("/entities")).json()["entities"]
@@ -40,4 +40,5 @@ async def test_auth_fails_closed_except_health(monkeypatch: pytest.MonkeyPatch) 
     async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
         assert (await client.get("/health")).status_code == 200
         assert (await client.get("/entities")).status_code == 401
-        assert (await client.get("/entities", headers={"X-PiPhi-Integration-Token": "expected"})).status_code == 200
+        headers = {**RUNTIME_HEADERS, "X-PiPhi-Integration-Token": "expected"}
+        assert (await client.get("/entities", headers=headers)).status_code == 200

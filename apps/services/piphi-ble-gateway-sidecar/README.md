@@ -19,11 +19,46 @@ or required by the Windows path.
 Remote receivers, private/rotating identity resolution, GATT, pairing, and destructive host controls are
 not implemented. The capability catalog records those as planned or excluded rather than advertising them.
 
+## Runtime authority
+
+Provision `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN` together
+for the gateway service. Core requests must include the matching `X-Container-Id`
+and `X-PiPhi-Integration-Token` once each. A parent container cannot substitute
+its identity. Without an authority pair the gateway stays unready and skips
+configuration restore and scanner startup.
+
 ## Consumer API
 
 Configure `PIPHI_BLE_HANDLE_KEY_PATH` and `PIPHI_BLE_CHECKPOINT_PATH` on a
 persistent, access-controlled path. Provision each integration with a distinct,
 high-entropy bearer token and only the opaque handles it is allowed to select.
+Before startup, the operator must set `PIPHI_BLE_CONSUMER_TOKEN_SHA256` on
+the gateway. Core service discovery does not supply this JSON object. Each
+exact consumer ID maps to `token_sha256` (lowercase SHA-256 hex over the
+UTF-8 bearer token without prefix or newline), `device_handles` (1–128
+approved `ble_` handles, each followed by 32 lowercase hex digits), and
+optional boolean `allow_active` (default `false`). Use a high-entropy token
+of 16–256 printable ASCII characters excluding spaces and commas. Never
+use a Core runtime token. Digest-only entries, missing scopes, and wildcard
+handles are denied. Restart the service after changing its environment.
+
+For Passive BLE Monitor, use `pbm-` plus the first 32 lowercase hex digits of
+SHA-256 over the exact stable runtime configuration ID's UTF-8 bytes. Add
+both this permanent ID and its `-probe` ID with the same dedicated token
+digest and single approved handle. For `living-room-bthome`, replace both
+digest placeholders and both example handles before use:
+
+```json
+{
+  "pbm-558869c2257544057740815a5fcba338": {"token_sha256":"<64 lowercase hex digits>","device_handles":["ble_c7f2a1b9000000000000000000000000"]},
+  "pbm-558869c2257544057740815a5fcba338-probe": {"token_sha256":"<64 lowercase hex digits>","device_handles":["ble_c7f2a1b9000000000000000000000000"]}
+}
+```
+
+Setup requires the stable ID, token, and opaque handle from a trusted
+operator. The monitor probes, unregisters the probe, then registers its
+permanent ID. Use trusted HTTPS termination for non-loopback connections;
+the gateway's own listener is HTTP. Neither ID needs active scanning.
 
 - `PUT /v1/ble/consumers/{consumer_id}` — consumer-token registration with a
   bounded manufacturer/service/device-handle matcher, scan mode, and queue capacity.
@@ -33,9 +68,25 @@ high-entropy bearer token and only the opaque handles it is allowed to select.
 - `GET /health` — the sole public route, including dependency-aware readiness.
 - `GET /diagnostics` — Core-authenticated scanner/backend/receiver/queue health and counters.
 
-An empty catch-all matcher is rejected. Matcher categories are conjunctive, so a
-service UUID cannot broaden an explicit device-handle scope. Consumer tokens are
-stored only as SHA-256 digests in memory.
+Every registration must name a nonempty subset of approved handles. UUID
+and manufacturer filters can only narrow this selection. Passive is the
+default; `active` and `auto` both require explicit `allow_active: true`
+because Bleak maps `auto` to active scanning. Scan mode is adapter-wide.
+Changing a matcher or bind key discards queued samples and snapshots. Only
+matched frames are checkpointed, encrypted for the same consumer, token,
+matcher and bind-key scope. The gateway authenticates the entire checkpoint,
+including the receiver, timestamp and cursor, before restoring it. Older
+checkpoints without an authenticated index are ignored.
+
+On Linux, passive scanning requires BlueZ AdvertisementMonitor1 support.
+The gateway uses at most 32 distinct nonempty BlueZ patterns across passive
+registrations. It matches company IDs at the start of manufacturer data or
+service UUIDs at the start of service data and UUID lists. Handle-only
+presence uses BTHome (`0xfcd2`), Eddystone (`0xfeaa`) and iBeacon prefixes.
+Other handle-only advertisements and UUIDs later in a list may not be seen.
+Every delivered frame still has to pass the full authorized matcher.
+Passive startup never falls back to active discovery. A failed scanner
+start returns HTTP 503; retry registration after the adapter is available.
 
 ## Platforms and packaging
 
@@ -55,12 +106,9 @@ identity and mode `0700`. No privileged container, host network, blanket `/dev`,
 or broad capability grant is required. Windows installs the wheel from the matching
 GitHub release and supervises the `piphi_ble_gateway_sidecar` entry point.
 
-BlueZ mediation is intentionally narrow: `GetManagedObjects` reads Adapter1
-health and `org.freedesktop.DBus.Properties.Set` may set `Powered=true` only on
-the configured adapter. The host D-Bus policy must grant only those calls to UID
-`65532`, plus the ordinary discovery calls Bleak requires. Core provisions a
-high-entropy consumer token to the parent and does not expose the sidecar port
-outside the private network.
+BlueZ mediation uses `GetManagedObjects` to read Adapter1 health. Grant UID
+`65532` read access and the ordinary discovery calls Bleak requires, not
+adapter power control. Keep the sidecar port on the private network.
 
 Before removal, deconfigure parent consumers so their registrations are deleted.
 Then stop the supervised process and remove the container or wheel. The handle
@@ -76,10 +124,11 @@ device triggers; parent integrations own device semantics.
 
 ## Troubleshooting and limitations
 
-- `adapter_powered=false` or an rfkill flag identifies host radio state; the
-  gateway may only power the configured adapter and never performs a broad reset.
-- A failed scanner start remains retryable and the supervisor retries after the
-  configured adapter or BlueZ daemon returns.
+- `adapter_powered=false` or an rfkill flag requires host operator attention.
+  The gateway never changes power or rfkill state.
+- The supervisor retries stopped or failed plans for existing authorized
+  consumers after the configured adapter or BlueZ daemon returns. A passive
+  monitor need not set the BlueZ `Discovering` flag.
 - Remote receivers, rotating/private identity resolution, pairing, connection
   slots, and GATT are not part of this release.
 - Diagnostics intentionally omit addresses, names, keys, raw advertisements,

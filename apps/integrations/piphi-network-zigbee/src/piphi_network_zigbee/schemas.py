@@ -3,12 +3,14 @@ from __future__ import annotations
 from typing import Any
 
 from piphi_runtime_kit_python import RuntimeConfig
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
+
+from .zigbee_devices import normalize_ieee_address
 
 
 class DeviceConfig(RuntimeConfig):
     friendly_name: str
-    ieee_address: str | None = None
+    ieee_address: str
     alias: str | None = None
     model_id: str | None = None
     vendor: str | None = None
@@ -24,6 +26,12 @@ class DeviceConfig(RuntimeConfig):
     definition: dict[str, Any] = Field(default_factory=dict)
     control_enabled: bool = False
     allowed_commands: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def bind_physical_identity(self) -> DeviceConfig:
+        self.ieee_address = normalize_ieee_address(self.ieee_address)
+        self.device_id = self.ieee_address
+        return self
 
     @field_validator("friendly_name", "mqtt_base_topic")
     @classmethod

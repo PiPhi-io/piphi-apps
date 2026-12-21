@@ -1,21 +1,22 @@
 from __future__ import annotations
 
 import datetime as dt
-import ipaddress
+import json
+import math
 import os
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from typing import Any, Awaitable, Callable, Protocol
-from urllib.parse import urlparse
 
 import httpx
+from pydantic import SecretStr
 
 from .clock import SystemClock
 from .schemas import DeviceConfig
 
 OFFICIAL_BASE_URL = "https://monitoringapi.solaredge.com/v2"
 BASE_URL_ENV = "PIPHI_SOLAREDGE_V2_BASE_URL"
-ALLOW_TEST_ENDPOINT_ENV = "PIPHI_SOLAREDGE_ALLOW_INSECURE_TEST_ENDPOINTS"
+MAX_POWER_AGE = dt.timedelta(minutes=20)
 MAX_PAGES = 20
 MAX_RECORDS = 1000
 
@@ -89,21 +90,6 @@ class SolarEdgeClient(Protocol):
 TokenUpdate = Callable[[int, str, str, dt.datetime], Awaitable[None] | None]
 
 
-def _base_url_from_environment() -> str:
-    value = str(os.getenv(BASE_URL_ENV) or OFFICIAL_BASE_URL).strip().rstrip("/")
-    if value == OFFICIAL_BASE_URL:
-        return value
-    parsed = urlparse(value)
-    allow = str(os.getenv(ALLOW_TEST_ENDPOINT_ENV) or "").lower() in {"1", "true", "yes"}
-    try:
-        loopback = parsed.hostname == "localhost" or ipaddress.ip_address(str(parsed.hostname)).is_loopback
-    except ValueError:
-        loopback = False
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not allow or not loopback:
-        raise ValueError(f"{BASE_URL_ENV} may only select a loopback fixture when {ALLOW_TEST_ENDPOINT_ENV}=true")
-    return value
-
-
 class SolarEdgeV2Client:
     """Official SolarEdge V2 Site Access client; no V1 URL or API-key path exists."""
 
@@ -116,18 +102,24 @@ class SolarEdgeV2Client:
         client_id: str | None = None,
         client_secret: str | None = None,
         token_update: TokenUpdate | None = None,
+        check_grant: Callable[..., None] | None = None,
+        commit_rotation: Callable[[DeviceConfig, DeviceConfig], bool] | None = None,
     ) -> None:
-        self.base_url = (base_url or _base_url_from_environment()).rstrip("/")
-        if not self.base_url.endswith("/v2"):
-            raise ValueError("SolarEdge API base URL must end at the V2 root")
-        if self.base_url != OFFICIAL_BASE_URL and urlparse(self.base_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        if any(value is not None and value.rstrip("/") != OFFICIAL_BASE_URL
+               for value in (base_url, os.getenv(BASE_URL_ENV))):
             raise ValueError("SolarEdge API base URL must be the official V2 endpoint")
+        self.base_url = OFFICIAL_BASE_URL
         self._http = http_client or httpx.AsyncClient(timeout=httpx.Timeout(15.0))
         self._owns_http = http_client is None
         self._clock = clock or SystemClock()
         self._client_id = client_id or os.getenv("PIPHI_SOLAREDGE_CLIENT_ID", "")
         self._client_secret = client_secret or os.getenv("PIPHI_SOLAREDGE_CLIENT_SECRET", "")
         self._token_update = token_update
+        self._check_grant = check_grant
+        self._commit_rotation = commit_rotation
+        self._rotation_pending = False
+        self._candidate_rotation = False
+        self._config: DeviceConfig | None = None
         self._site_id = 0
         self._site_name = "SolarEdge site"
         self._site_status = "Unknown"
@@ -137,7 +129,14 @@ class SolarEdgeV2Client:
         self._expires_at = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         self._devices: tuple[SolarEdgeDevice, ...] = ()
 
+    @property
+    def uncommitted_rotation(self) -> bool:
+        return self._rotation_pending or self._candidate_rotation
+
     async def authenticate(self, config: DeviceConfig) -> None:
+        if self._check_grant is not None:
+            self._check_grant(config)
+        self._config = config
         self._site_id = config.site_id
         self._access_token = config.secret_access_token()
         self._refresh_token = config.secret_refresh_token()
@@ -174,13 +173,13 @@ class SolarEdgeV2Client:
                 )
             except (SolarEdgeTransientError, SolarEdgeRateLimitError):
                 failures.append("overview")
-        metrics = _power_metrics(power)
+        metrics, observed_at = _power_metrics(power, now)
         overview = summary.get("overview") if isinstance(summary.get("overview"), dict) else summary
-        return SolarEdgeReading(
+        reading = SolarEdgeReading(
             site_id=self._site_id,
             site_name=self._site_name,
             site_status=self._site_status,
-            last_update=_last_timestamp(power) or _optional_text(overview.get("lastUpdateTime")),
+            last_update=observed_at.isoformat(),
             unit="W",
             production_power_w=metrics.get("production"),
             consumption_power_w=metrics.get("consumption"),
@@ -196,8 +195,12 @@ class SolarEdgeV2Client:
             devices=self._devices,
             partial_failures=tuple(failures),
         )
+        validate_power(reading, self._clock.now())
+        return reading
 
     async def _request(self, method: str, path: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        if self._rotation_pending or self._config is None:
+            raise SolarEdgeAuthenticationError("SolarEdge authorization must be renewed.")
         if not path.startswith("/sites/") and path != "/oauth2/token":
             raise SolarEdgeRequestError("Unsupported SolarEdge V2 route.")
         if self._clock.now() >= self._expires_at - dt.timedelta(seconds=120):
@@ -249,8 +252,13 @@ class SolarEdgeV2Client:
             raise SolarEdgeTransientError("Could not reach the SolarEdge V2 API.") from exc
 
     async def _refresh(self) -> None:
-        if not self._client_id or not self._client_secret or not self._refresh_token:
+        if self._rotation_pending or self._config is None or not self._client_id or not self._client_secret or not self._refresh_token:
             raise SolarEdgeAuthenticationError("SolarEdge authorization must be renewed.")
+        if self._check_grant is not None:
+            self._check_grant(self._config, reserve=True)
+        # A timeout, cancellation or malformed response may have consumed the
+        # one-use grant. Only a durably accepted successor can clear this latch.
+        self._rotation_pending = True
         try:
             response = await self._http.post(
                 f"{self.base_url}/oauth2/token",
@@ -264,17 +272,23 @@ class SolarEdgeV2Client:
             )
         except httpx.HTTPError as exc:
             raise SolarEdgeTransientError("Could not refresh SolarEdge authorization.") from exc
-        payload = _response_payload(response)
-        access = str(payload.get("access_token") or "")
-        refresh = str(payload.get("refresh_token") or "")
-        if not access or not refresh:
-            raise SolarEdgeContractError("SolarEdge token refresh omitted the rotated token pair.")
-        self._access_token, self._refresh_token = access, refresh
-        self._expires_at = self._clock.now() + dt.timedelta(seconds=max(int(payload.get("expires_in") or 7200), 1))
+        access, refresh, expires_at = token_pair(response, self._clock.now())
+        if refresh == self._refresh_token:
+            raise SolarEdgeAuthenticationError("SolarEdge returned a previously used grant.")
+        rotated = self._config.model_copy(update={
+            "access_token": SecretStr(access), "refresh_token": SecretStr(refresh), "token_expires_at": expires_at,
+        })
+        if self._commit_rotation is not None:
+            self._candidate_rotation = not self._commit_rotation(self._config, rotated)
         if self._token_update is not None:
-            result = self._token_update(self._site_id, access, refresh, self._expires_at)
+            result = self._token_update(self._site_id, access, refresh, expires_at)
             if result is not None:
                 await result
+        self._config.access_token = rotated.access_token
+        self._config.refresh_token = rotated.refresh_token
+        self._config.token_expires_at = expires_at
+        self._access_token, self._refresh_token, self._expires_at = access, refresh, expires_at
+        self._rotation_pending = False
 
     async def close(self) -> None:
         if self._owns_http:
@@ -283,6 +297,30 @@ class SolarEdgeV2Client:
 
 # Kept as a source-compatible name for package internals; it is V2-only.
 MonitoringApiClient = SolarEdgeV2Client
+
+
+def token_pair(response: httpx.Response, now: dt.datetime) -> tuple[str, str, dt.datetime]:
+    if not response.is_success:
+        if response.is_error:
+            _response_payload(response)
+        raise SolarEdgeContractError("Unexpected SolarEdge token response.")
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate token field")
+        return result
+
+    try:
+        payload = json.loads(response.content, object_pairs_hook=unique)
+        access, refresh, seconds = payload["access_token"], payload["refresh_token"], payload["expires_in"]
+        if not all(isinstance(value, str) and value and not any(c.isspace() for c in value) for value in (access, refresh)):
+            raise ValueError
+        if access == refresh or type(seconds) is not int or seconds <= 0:
+            raise ValueError
+        return access, refresh, now + dt.timedelta(seconds=seconds)
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        raise SolarEdgeContractError("Invalid SolarEdge token pair or expiry.") from None
 
 
 def _response_payload(response: httpx.Response) -> dict[str, Any]:
@@ -340,9 +378,44 @@ def _parse_devices(payload: dict[str, Any]) -> list[SolarEdgeDevice]:
     return result
 
 
-def _power_metrics(payload: dict[str, Any]) -> dict[str, float]:
+def _observation_time(value: Any) -> dt.datetime:
+    try:
+        if isinstance(value, str):
+            parsed = dt.datetime.fromisoformat(value.strip())
+            if parsed.tzinfo is not None:
+                return parsed.astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError):
+        pass
+    raise SolarEdgeContractError("SolarEdge power observation time is missing or invalid.")
+
+
+def power_is_current(observed_at: str | None, now: dt.datetime) -> bool:
+    try:
+        return dt.timedelta(0) <= now - _observation_time(observed_at) <= MAX_POWER_AGE
+    except SolarEdgeContractError:
+        return False
+
+
+def validate_power(reading: SolarEdgeReading, now: dt.datetime) -> None:
+    power = (reading.production_power_w, reading.consumption_power_w, reading.grid_power_w, reading.battery_power_w)
+    if not any(value is not None for value in power) or any(
+        value is not None and _number(value) is None for value in (*power, reading.battery_soc_percent)
+    ):
+        raise SolarEdgeContractError("SolarEdge returned no usable power measurements.")
+    if not power_is_current(reading.last_update, now):
+        raise SolarEdgeContractError("SolarEdge power observation is outside the freshness window.")
+
+
+def _timestamp(record: dict[str, Any], default: Any = None) -> Any:
+    for key in ("timestamp", "date", "lastUpdateTime"):
+        if key in record:
+            return record[key]
+    return default
+
+
+def _power_metrics(payload: dict[str, Any], now: dt.datetime) -> tuple[dict[str, float], dt.datetime]:
     root = payload.get("power") if isinstance(payload.get("power"), dict) else payload
-    metrics: dict[str, float] = {}
+    samples: dict[str, tuple[dt.datetime, float]] = {}
     aliases = {
         "production": "production", "pv": "production", "consumption": "consumption", "load": "consumption",
         "import": "grid", "grid": "grid", "export": "grid", "storage": "storage", "battery": "storage",
@@ -358,36 +431,32 @@ def _power_metrics(payload: dict[str, Any]) -> dict[str, float]:
             continue
         label = str(item.get("type") or item.get("name") or item.get("metric") or "").replace("_", "").lower()
         target = aliases.get(label)
-        value = _latest_value(item.get("values", item.get("value")))
-        if target and value is not None:
+        if not target:
+            continue
+        values = item.get("values", item.get("value"))
+        for point in values if isinstance(values, list) else [values]:
+            stamp = _timestamp(item, _timestamp(root))
+            if isinstance(point, dict):
+                stamp = _timestamp(point, stamp)
+                point = point.get("value", point.get("total"))
+            value = _number(point)
+            if value is None:
+                continue
+            observed = _observation_time(stamp)
+            if observed > now:
+                raise SolarEdgeContractError("SolarEdge returned a future power observation.")
+            if target in samples and samples[target][0] > observed:
+                continue
             unit = str(item.get("unit") or root.get("unit") or "W").upper()
             factor = {"W": 1.0, "KW": 1000.0, "MW": 1_000_000.0, "%": 1.0}.get(unit)
             if factor is None:
                 raise SolarEdgeContractError("SolarEdge power response used an unsupported unit.")
             signed = -abs(value) if label == "export" else value
-            metrics[target] = signed * factor
-    return metrics
-
-
-def _latest_value(value: Any) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    if isinstance(value, dict):
-        return _number(value.get("value", value.get("total")))
-    if isinstance(value, list):
-        for item in reversed(value):
-            candidate = _latest_value(item)
-            if candidate is not None:
-                return candidate
-    return None
-
-
-def _last_timestamp(payload: dict[str, Any]) -> str | None:
-    root = payload.get("power") if isinstance(payload.get("power"), dict) else payload
-    for key in ("lastUpdateTime", "timestamp", "to"):
-        if root.get(key):
-            return str(root[key])
-    return None
+            samples[target] = observed, signed * factor
+    if not samples:
+        raise SolarEdgeContractError("SolarEdge returned no usable power measurements.")
+    # A single telemetry timestamp must not make the oldest included meter newer.
+    return {key: sample[1] for key, sample in samples.items()}, min(sample[0] for sample in samples.values())
 
 
 def _energy_total(value: Any) -> float | None:
@@ -401,7 +470,12 @@ def _energy_total(value: Any) -> float | None:
 
 
 def _number(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return float(value) if math.isfinite(value) else None
+        except OverflowError:
+            pass
+    return None
 
 
 def _optional_text(value: Any) -> str | None:

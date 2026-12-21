@@ -22,6 +22,7 @@ from piphi_runtime_kit_python import (
     RuntimeConfigSyncResponse,
     RuntimeDiagnosticsResponse,
     RuntimeHealthResponse,
+    RuntimeStateService,
     build_config_apply_response,
     build_config_remove_response,
     build_discovery_response,
@@ -34,12 +35,10 @@ from piphi_runtime_kit_python import (
     schedule_telemetry_delivery,
     validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import (
-    dispatch_automation_action_from_fastapi,
-    sync_runtime_auth_from_fastapi_payload,
-)
+from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
+from .runtime_auth import bind_identity, check_snapshot, provider_owner, release_identity
 from .steam_client import (
     SteamAPIError,
     SteamAuthenticationError,
@@ -66,7 +65,7 @@ registry = starter.registry
 telemetry_client = starter.telemetry_client
 event_client = starter.event_client
 config_sync = starter.config_sync
-steam_client = SteamWebAPIClient()
+steam_client = SteamWebAPIClient(before_request=provider_owner)
 router = APIRouter()
 automation_registry = AutomationRegistry()
 
@@ -230,15 +229,30 @@ def _transition_events(
         )
 
 
+async def _fetch_snapshot(credentials: SteamCredentials) -> SteamSnapshot:
+    owner = provider_owner()
+    try:
+        snapshot = await steam_client.fetch_snapshot(credentials)
+    except SteamAPIError:
+        if provider_owner() != owner:
+            raise HTTPException(503, "runtime identity changed")
+        raise
+    if provider_owner() != owner:
+        raise HTTPException(503, "runtime identity changed")
+    return snapshot
+
+
 async def _read_and_store(config_id: str) -> SteamSnapshot:
     async with refresh_locks.setdefault(config_id, asyncio.Lock()):
         entry = registry.get(config_id)
         if entry is None:
             raise HTTPException(status_code=404, detail=f"unknown config_id={config_id}")
+        if entry.get("container_id") != provider_owner():
+            raise HTTPException(503, "runtime identity changed")
         poll_status.setdefault(config_id, {})["poll_in_progress"] = True
         previous = registry.state_snapshots.get(config_id, {}).get("state")
         try:
-            snapshot = await steam_client.fetch_snapshot(_credentials_from_entry(entry))
+            snapshot = await _fetch_snapshot(_credentials_from_entry(entry))
         except SteamAPIError as exc:
             _record_failure(config_id, exc)
             raise
@@ -253,7 +267,7 @@ async def _read_and_store(config_id: str) -> SteamSnapshot:
             "consecutive_failures": 0,
             "sampled_at": snapshot.sampled_at,
         }
-        registry.update_state(config_id, state)
+        registry.update_state(config_id, state, device_id=entry["steam_id"])
         _transition_events(entry, previous, state)
         if entry.get("status") in {"unavailable", "reauth_required"}:
             _schedule_event(event_type="steam.account.recovered", entry=entry)
@@ -316,7 +330,7 @@ def _record_failure(config_id: str, exc: SteamAPIError | HTTPException) -> int:
         "failure_reason": reason,
         "consecutive_failures": failures,
     }
-    registry.update_state(config_id, state)
+    registry.update_state(config_id, state, device_id=entry["steam_id"])
     poll_status[config_id] = {
         "last_success_at": old.get("last_success_at"),
         "failure_reason": reason,
@@ -358,8 +372,11 @@ async def _poll_config(config_id: str, interval_seconds: int) -> None:
             delay = int(poll_status.get(config_id, {}).get("retry_after_seconds") or 300)
 
 
-async def apply_config(config: SteamConfig) -> dict[str, Any]:
+def _validate_account_identity(config: SteamConfig) -> None:
     config_id = _config_id(config)
+    current = registry.get(config_id)
+    if current is not None and current["steam_id"] != config.steam_id:
+        raise HTTPException(status_code=409, detail="Create a new configuration for another account")
     duplicate = next(
         (
             existing_id
@@ -370,15 +387,26 @@ async def apply_config(config: SteamConfig) -> dict[str, Any]:
     )
     if duplicate:
         raise HTTPException(status_code=409, detail="Steam account is already configured")
+
+
+async def apply_config(config: SteamConfig) -> dict[str, Any]:
+    owner = provider_owner()
+    if config.container_id is not None and config.container_id != owner:
+        raise HTTPException(403, "runtime scope mismatch")
+    bind_identity()
+    config_id = _config_id(config)
+    _validate_account_identity(config)
     try:
-        initial = await steam_client.fetch_snapshot(_credentials_from_config(config))
+        initial = await _fetch_snapshot(_credentials_from_config(config))
     except SteamAPIError as exc:
         _raise_http_for_steam_error(exc)
+    _validate_account_identity(config)
     await remove_config(config_id)
     entry: dict[str, Any] = {
         "config_id": config_id,
-        "container_id": getattr(config, "container_id", None),
+        "container_id": owner,
         "steam_id": config.steam_id,
+        "device_id": config.steam_id,
         "web_api_key": SecretStr(config.web_api_key.get_secret_value()),
         "display_name": config.display_name or initial.state["persona_name"],
         "poll_interval_seconds": config.poll_interval_seconds,
@@ -397,7 +425,7 @@ async def apply_config(config: SteamConfig) -> dict[str, Any]:
         "consecutive_failures": 0,
         "sampled_at": initial.sampled_at,
     }
-    registry.update_state(config_id, state)
+    registry.update_state(config_id, state, device_id=config.steam_id)
     schedule_telemetry_delivery(
         process_state=runtime.process_state,
         telemetry_client=telemetry_client,
@@ -440,12 +468,24 @@ async def remove_config(config_id: str) -> bool:
 
 
 async def reset_runtime_state() -> None:
-    for config_id in list(poll_tasks):
-        await remove_config(config_id)
-    registry.entries.clear()
-    registry.state_snapshots.clear()
-    registry.recent_events.clear()
-    runtime.process_state.background_tasks.clear()
+    # Shutdown is not a user deconfiguration: never enqueue outgoing events here.
+    tasks = runtime.process_state.background_tasks.union(poll_tasks.values())
+    for task in tasks:
+        task.cancel()
+    try:
+        await asyncio.gather(*tasks, return_exceptions=True)
+    finally:
+        poll_tasks.clear()
+        poll_status.clear()
+        refresh_locks.clear()
+        registry.entries.clear()
+        registry.state_snapshots.clear()
+        registry.recent_events.clear()
+        runtime.process_state.background_tasks.clear()
+        runtime.process_state.current_generation = None
+        runtime.auth.container_id = ""
+        runtime.auth.internal_token = ""
+        release_identity()
 
 
 async def _refresh(action: AutomationActionRequest) -> AutomationActionResult:
@@ -482,26 +522,31 @@ async def _extract_inputs(
     return dict(raw.get("inputs") or raw)
 
 
-def _capabilities(state: dict[str, Any]) -> list[str]:
-    keys = (
-        "connected",
-        "available",
-        "stale",
-        "reauth_required",
-        "last_success_at",
-        "consecutive_failures",
-        "is_online",
-        "is_in_game",
-        "persona_state",
-        "current_game_name",
-        "owned_game_count",
-        "recent_game_count",
-        "total_playtime_minutes",
-        "recent_playtime_minutes",
-        "library_visible",
-        "recent_games_visible",
-    )
-    return [key for key in keys if key in state] + ["refresh"]
+SENSOR_UNITS = {
+    "connected": "boolean",
+    "available": "boolean",
+    "stale": "boolean",
+    "reauth_required": "boolean",
+    "last_success_at": "timestamp",
+    "consecutive_failures": "count",
+    "is_online": "boolean",
+    "is_in_game": "boolean",
+    "persona_state": "text",
+    "current_game_name": "text",
+    "owned_game_count": "games",
+    "recent_game_count": "games",
+    "total_playtime_minutes": "minutes",
+    "recent_playtime_minutes": "minutes",
+    "library_visible": "boolean",
+    "recent_games_visible": "boolean",
+}
+CAPABILITIES = {
+    **{key: {"kind": "sensor", "unit": unit} for key, unit in SENSOR_UNITS.items()},
+    "refresh": {"kind": "action"},
+}
+COMMANDS: dict[str, dict[str, Any]] = {
+    "refresh": {"description": "Fetch the latest Steam activity now.", "args_schema": {}},
+}
 
 
 def _entities() -> list[dict[str, Any]]:
@@ -516,13 +561,13 @@ def _entities() -> list[dict[str, Any]]:
                 "device_id": entry["steam_id"],
                 "device_class": "gaming_account",
                 "entity_type": "account",
-                "capabilities": _capabilities(state),
+                "capabilities": [key for key in SENSOR_UNITS if key in state] + ["refresh"],
                 "available_commands": [
                     {
                         "id": "refresh",
                         "label": "Refresh",
                         "kind": "action",
-                        "description": "Fetch the latest Steam activity now.",
+                        **COMMANDS["refresh"],
                     }
                 ],
                 "dashboard": {
@@ -600,7 +645,7 @@ async def discover(
             steam_id=str(inputs.get("steam_id") or ""),
             web_api_key=SecretStr(str(inputs.get("web_api_key") or "")),
         )
-        snapshot = await steam_client.fetch_snapshot(_credentials_from_config(config))
+        snapshot = await _fetch_snapshot(_credentials_from_config(config))
     except SteamAPIError as exc:
         _raise_http_for_steam_error(exc)
     return build_discovery_response(
@@ -619,8 +664,7 @@ async def discover(
 
 
 @router.post("/config")
-async def config(payload: SteamConfig, request: Request) -> RuntimeConfigApplyResponse:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+async def config(payload: SteamConfig) -> RuntimeConfigApplyResponse:
     entry = await apply_config(payload)
     return build_config_apply_response(
         config_id=_config_id(payload),
@@ -632,6 +676,7 @@ async def config(payload: SteamConfig, request: Request) -> RuntimeConfigApplyRe
 async def apply_runtime_config_snapshot(
     payload: RuntimeConfigSnapshot,
 ) -> RuntimeConfigSyncResponse:
+    check_snapshot(payload)
     raw_configs: list[Mapping[str, Any]] = [config.model_dump() for config in payload.configs]
     typed = payload.model_copy(update={"configs": validate_typed_configs(raw_configs, SteamConfig)})
     return await config_sync.apply_snapshot(
@@ -651,18 +696,14 @@ async def _apply_typed_config(config: RuntimeConfig) -> None:
 @router.post("/config/sync")
 async def configs_sync(
     payload: RuntimeConfigSnapshot,
-    request: Request,
 ) -> RuntimeConfigSyncResponse:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     return await apply_runtime_config_snapshot(payload)
 
 
 @router.post("/deconfigure")
 async def deconfigure(
     payload: DeconfigurePayload,
-    request: Request,
 ) -> RuntimeConfigRemoveResponse:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     config_id = str(payload.config.get("config_id") or payload.config.get("id") or "")
     if not config_id:
         raise HTTPException(status_code=400, detail="config_id is required")
@@ -674,25 +715,67 @@ async def deconfigure(
 
 @router.get("/entities")
 async def entities() -> dict[str, Any]:
-    return starter.entities_response(entities=_entities()).model_dump()
+    return starter.entities_response(
+        entities=_entities(), capabilities=CAPABILITIES, commands=COMMANDS
+    ).model_dump()
+
+
+def _resolve_account(*sources: Mapping[str, Any]) -> str:
+    selectors: dict[str, str] = {}
+    for source in sources:
+        for key in ("config_id", "device_id", "entity_id"):
+            value = source.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise HTTPException(400, "Invalid account target")
+            if selectors.setdefault(key, value.strip()) != value.strip():
+                raise HTTPException(409, "Conflicting account targets")
+    if not selectors:
+        raise HTTPException(400, "config_id, entity_id, or device_id is required")
+    matches = []
+    for key, entry in registry.entries.items():
+        identity = {"config_id": key, "device_id": entry["steam_id"], "entity_id": f"account:{key}"}
+        if selectors.items() <= identity.items():
+            matches.append(key)
+    if len(matches) != 1:
+        raise HTTPException(409 if matches else 404, "Expected one matching account")
+    return matches[0]
 
 
 @router.get("/state")
 async def state(
     refresh: bool = Query(default=False),
     refresh_request_id: str | None = Query(default=None),
+    device_id: str | None = None,
+    config_id: str | None = None,
+    entity_id: str | None = None,
 ) -> dict[str, Any]:
+    service = starter.state
+    selected = None
+    if any(value is not None for value in (device_id, config_id, entity_id)):
+        selected = _resolve_account(
+            {"device_id": device_id, "config_id": config_id, "entity_id": entity_id}
+        )
+
+        async def read_account() -> None:
+            await _read_and_store(selected)
+
+        service = RuntimeStateService(registry)
+        service.provide(read_account, source=INTEGRATION_ID)
     try:
-        state_payload = await starter.state.response(
+        state_payload = await service.response(
             refresh=refresh,
             refresh_request_id=refresh_request_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {
-        **state_payload,
-        "state": registry.state_snapshots,
-    }
+    state_payload["state"] = registry.state_snapshots
+    if selected is not None:
+        for field in ("entries", "state"):
+            values = state_payload[field]
+            state_payload[field] = {selected: values[selected]} if selected in values else {}
+    return state_payload
 
 
 @router.get("/events", response_model=IntegrationEventListResponse)
@@ -702,34 +785,24 @@ async def events() -> IntegrationEventListResponse:
 
 @router.post("/command")
 async def command(payload: IntegrationCommandRequest, request: Request) -> dict[str, Any]:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
-    raw_target = getattr(payload, "target", None)
-    target: dict[str, Any] = raw_target if isinstance(raw_target, dict) else {}
-    config_id = str(
-        payload.config_id or payload.args.get("config_id") or target.get("config_id") or ""
-    )
-    if not config_id and payload.entity_id and payload.entity_id.startswith("account:"):
-        config_id = payload.entity_id.split(":", 1)[1]
-    device_id = payload.device_id or target.get("device_id")
-    if not config_id and device_id:
-        for candidate_id, entry in registry.entries.items():
-            if str(entry["steam_id"]) == str(device_id):
-                config_id = candidate_id
-                break
-    if not config_id:
-        raise HTTPException(
-            status_code=400, detail="config_id, entity_id, or device_id is required"
-        )
     if payload.command != "refresh":
         raise HTTPException(status_code=400, detail=f"Unsupported command: {payload.command}")
+    target = getattr(payload, "target", {})
+    if not isinstance(target, dict):
+        raise HTTPException(400, "Invalid account target")
+    # Older clients put the configuration selector in args. Refresh has no other inputs.
+    if payload.args.keys() - {"config_id"} or getattr(payload, "params", {}) != {}:
+        raise HTTPException(400, "Refresh accepts no parameters")
+    data = payload.model_dump(mode="python")
+    config_id = _resolve_account(data, target, payload.args)
     result = await dispatch_automation_action_from_fastapi(
         automation_registry,
         request,
         {
-            **payload.model_dump(mode="python"),
-            "args": getattr(payload, "params", None) or payload.args,
+            **data,
+            "args": {},
             "config_id": config_id,
-            "device_id": device_id,
+            "device_id": registry.entries[config_id]["steam_id"],
         },
     )
     if not result.ok:

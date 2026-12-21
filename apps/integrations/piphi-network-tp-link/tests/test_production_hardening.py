@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
@@ -109,9 +110,11 @@ def test_power_transition_is_deduplicated_and_has_no_startup_event(monkeypatch) 
     assert events == ["device.turned_on"]
 
 
-def test_polling_marks_stale_once_then_emits_one_recovery(monkeypatch) -> None:
+@pytest.mark.parametrize("manual_refresh", [False, True])
+def test_polling_marks_stale_once_then_emits_one_recovery(monkeypatch, manual_refresh) -> None:
     registry.entries.clear()
-    registry.set("plug-1", {"config_id": "plug-1", "device_id": "plug-1"})
+    registry.set("plug-1", {"config_id": "plug-1", "device_id": "plug-1", "host": "192.168.1.20"})
+    registry.update_state("plug-1", {"is_on": True})
     attempts = 0
     events: list[str] = []
 
@@ -123,11 +126,22 @@ def test_polling_marks_stale_once_then_emits_one_recovery(monkeypatch) -> None:
         return {"is_on": False}
 
     async def bounded_sleep(_seconds):
-        if attempts >= 4:
+        await asyncio.sleep(0)
+        if attempts == 3:
+            assert registry.get("plug-1")["stale"] is True
+            assert registry.get("plug-1")["latest_state"]["is_on"] is True
+            if manual_refresh:
+                await config_routes.trigger_refresh("plug-1")
+                assert registry.get("plug-1")["stale"] is False
+        if attempts >= 5:
             raise asyncio.CancelledError
 
-    monkeypatch.setattr(config_routes, "fetch_and_store_state", flaky_fetch)
-    monkeypatch.setattr(config_routes.asyncio, "sleep", bounded_sleep)
+    monkeypatch.setattr(config_routes, "fetch_device_state", flaky_fetch)
+    monkeypatch.setattr(
+        config_routes,
+        "asyncio",
+        Mock(wraps=asyncio, sleep=bounded_sleep, CancelledError=asyncio.CancelledError),
+    )
     monkeypatch.setattr(
         config_routes,
         "schedule_event_send",
@@ -135,8 +149,15 @@ def test_polling_marks_stale_once_then_emits_one_recovery(monkeypatch) -> None:
     )
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(
-            config_routes.poll_device_state(
-                host="192.168.1.20", device_id="plug-1", container_id=None
+            asyncio.wait_for(
+                config_routes.poll_device_state(
+                    host="192.168.1.20", device_id="plug-1", container_id=None
+                ),
+                timeout=2,
             )
         )
     assert events == ["device.stale", "device.recovered"]
+    entry = registry.get("plug-1")
+    assert entry["latest_state"]["is_on"] is False
+    assert entry["stale"] is False
+    assert entry["consecutive_failures"] == 0

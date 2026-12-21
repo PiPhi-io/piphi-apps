@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -17,6 +20,7 @@ from pydantic import (
     ValidationError,
 )
 
+from .adb_cleanup import AdbCleanup, CleanupUnavailable, fingerprint
 from .network_policy import require_local_endpoint
 from .schemas import DeviceConfig
 
@@ -65,6 +69,11 @@ class AdbSidecarConfigurationError(AdbSidecarError):
 
 class AdbSidecarProtocolError(AdbSidecarError):
     pass
+
+
+class AdbOwnershipConflict(AdbSidecarError):
+    def __init__(self) -> None:
+        super().__init__("ownership_conflict", "ADB target ownership is unresolved")
 
 
 class _SnapshotResponse(BaseModel):
@@ -208,12 +217,46 @@ class AdbSidecarClient:
         self._owns_client = client is None
         self._enforce_network_policy = client is None
         self._targets: dict[str, _TargetLease] = {}
+        self._owner = os.getenv("PIPHI_CONTAINER_ID", "").strip()
+        self.cleanup = AdbCleanup(self._owner, self.base_url, self.token) if self._owner else None
+        self.pending_removals: set[str] = self.cleanup.pending if self.cleanup else set()
 
         parsed = urlsplit(self.base_url)
         if parsed.scheme != "http" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("ADB sidecar URL must be an unauthenticated local HTTP endpoint")
         self._sidecar_host = parsed.hostname
         self._sidecar_port = parsed.port or 80
+
+    def _sidecar_id(self, config_id: str) -> str:
+        # The sidecar indexes its sole controller by ID. Sibling containers
+        # can use the same Core ID; never forward the container or its token.
+        if self.cleanup is None:
+            return config_id
+        return "tv-" + fingerprint(self.cleanup.owner, config_id)
+
+    async def confirm_absence(self) -> None:
+        # A pre-upgrade raw ID (or container-only ID) cannot prove ownership.
+        # Check authenticated inventory without requesting a device refresh.
+        inventory = await self._request_json("GET", "/state")
+        if not isinstance(inventory, dict):
+            raise CleanupUnavailable
+        entries = inventory.get("entries")
+        owners = inventory.get("owned_config_ids")
+        summary = inventory.get("summary")
+        count = summary.get("active_config_count") if isinstance(summary, dict) else None
+        # A failed candidate can own cleanup without ever entering the registry.
+        if (
+            not isinstance(entries, dict)
+            or not isinstance(owners, list)
+            or type(count) is not int
+            or count != len(owners)
+            or any(not isinstance(key, str) or not key.strip() for key in owners)
+            or len(set(owners)) != count
+            or not entries.keys() <= set(owners)
+        ):
+            raise CleanupUnavailable
+        if owners:
+            raise AdbOwnershipConflict
 
     async def configure(self, config: DeviceConfig) -> AdbDeviceSnapshot:
         if not self.token:
@@ -222,24 +265,42 @@ class AdbSidecarClient:
                 "ADB sidecar authentication is not configured",
             )
         config_id = str(config.config_id or config.id)
-        await self._request_json(
-            "POST",
-            "/config",
-            payload={
-                "id": config_id,
-                "host": config.host,
-                "port": config.adb_port,
-                "alias": config.alias,
-                "queue_capacity": config.adb_queue_capacity,
-                "connect_timeout_ms": config.adb_connect_timeout_ms,
-                "operation_timeout_ms": config.adb_operation_timeout_ms,
-            },
-        )
+        sidecar_id = self._sidecar_id(config_id)
+        if self.cleanup:
+            self.cleanup.load()
+            if config_id in self.pending_removals:
+                raise CleanupUnavailable
+            # Keep the reservation for the whole live session. Even if the
+            # volume later becomes unwritable, a crash cannot grant a lease.
+            self.cleanup.record(config_id, "reserved")
+            self.pending_removals.add(config_id)
+            self._targets.pop(config_id, None)
+        accepted = False
+
+        def mark_accepted() -> None:
+            nonlocal accepted
+            accepted = True
+            self._targets.pop(config_id, None)
+
         try:
+            await self._request_json(
+                "POST",
+                "/config",
+                on_success=mark_accepted,
+                payload={
+                    "id": sidecar_id,
+                    "host": config.host,
+                    "port": config.adb_port,
+                    "alias": config.alias,
+                    "queue_capacity": config.adb_queue_capacity,
+                    "connect_timeout_ms": config.adb_connect_timeout_ms,
+                    "operation_timeout_ms": config.adb_operation_timeout_ms,
+                },
+            )
             raw_snapshot = await self._request_json(
                 "GET",
                 "/v1/adb/snapshot",
-                params={"config_id": config_id},
+                params={"config_id": sidecar_id},
             )
             try:
                 snapshot = _SnapshotResponse.model_validate(raw_snapshot)
@@ -248,14 +309,20 @@ class AdbSidecarClient:
                     "invalid_snapshot",
                     "ADB sidecar returned an invalid snapshot",
                 ) from exc
+            if snapshot.config_id != sidecar_id:
+                raise AdbSidecarProtocolError("config_id_mismatch", "ADB configuration mismatch")
             if not snapshot.connected or not snapshot.authorized or snapshot.target_id is None:
                 raise AdbSidecarConfigurationError(
                     "target_not_ready",
                     "ADB target is not connected and authorized",
                 )
-        except Exception:
-            await self._best_effort_deconfigure(config_id)
+        except (asyncio.CancelledError, Exception) as exc:
+            if accepted:
+                await self._best_effort_deconfigure(config_id)
+            if isinstance(exc, (httpx.HTTPError, OSError, ValueError)):
+                raise AdbSidecarError("offline", "ADB configuration was not confirmed") from None
             raise
+        self.pending_removals.discard(config_id)
         self._targets[config_id] = _TargetLease(target_id=snapshot.target_id)
         return self._snapshot(snapshot)
 
@@ -354,12 +421,12 @@ class AdbSidecarClient:
         *,
         reacquire: bool = False,
     ) -> AdbDeviceSnapshot:
-        if not reacquire:
-            self._require_target(config_id)
+        lease = self._require_target(config_id)
+        sidecar_id = self._sidecar_id(config_id)
         raw = await self._request_json(
             "GET",
             "/v1/adb/snapshot",
-            params={"config_id": config_id},
+            params={"config_id": sidecar_id},
         )
         try:
             response = _SnapshotResponse.model_validate(raw)
@@ -368,7 +435,7 @@ class AdbSidecarClient:
                 "invalid_snapshot",
                 "ADB sidecar returned an invalid snapshot",
             ) from exc
-        if response.config_id != config_id:
+        if response.config_id != sidecar_id:
             raise AdbSidecarProtocolError(
                 "config_id_mismatch",
                 "ADB sidecar snapshot did not match the configuration",
@@ -380,8 +447,8 @@ class AdbSidecarClient:
                 if not response.authorized
                 else "ADB target is offline",
             )
-        current = self._targets.get(config_id)
-        if current is None or current.target_id != response.target_id:
+        self._check_lease(config_id, lease)
+        if lease.target_id != response.target_id:
             if not reacquire:
                 raise AdbSidecarProtocolError(
                     "target_lease_changed",
@@ -391,15 +458,59 @@ class AdbSidecarClient:
         return self._snapshot(response)
 
     async def remove(self, config_id: str) -> bool:
-        existed = self._targets.pop(config_id, None) is not None
-        await self._request_json(
+        self.pending_removals.add(config_id)
+        self._targets.pop(config_id, None)
+        if self.cleanup:
+            self.cleanup.record(config_id, "reserved")
+        sidecar_id = self._sidecar_id(config_id)
+        receipt = await self._request_json(
             "POST",
             "/deconfigure",
-            payload={"config_id": config_id},
+            payload={"config_id": sidecar_id},
         )
-        return existed
+        if not self._confirmed_removal(receipt, sidecar_id):
+            raise AdbSidecarProtocolError("invalid_removal", "ADB cleanup was not confirmed")
+        if self.cleanup:
+            remaining = receipt.get("metadata", {}).get("remaining_configs", [])
+            if remaining:
+                raise AdbOwnershipConflict
+            self.cleanup.record(config_id, "removed")
+        self.pending_removals.discard(config_id)
+        return receipt["removed"]
+
+    @staticmethod
+    def _confirmed_removal(receipt: Any, sidecar_id: str) -> bool:
+        # Core accepts either outcome spelling and treats removed=false as
+        # confirmed absence. Every supplied echo must agree with the request.
+        if not isinstance(receipt, dict) or type(receipt.get("removed")) is not bool:
+            return False
+        echoes = [receipt[key] for key in ("config_id", "configId") if key in receipt]
+        if not echoes or any(value != sidecar_id for value in echoes):
+            return False
+        if (
+            ("status" not in receipt and "ok" not in receipt)
+            or receipt.get("status", "deconfigured") != "deconfigured"
+            or receipt.get("ok", True) is not True
+            or receipt.get("success", True) is not True
+            or receipt.get("error") is not None
+            or receipt.get("reason") is not None
+        ):
+            return False
+        metadata = receipt.get("metadata", {})
+        if not isinstance(metadata, dict):
+            return False
+        remaining = metadata.get("remaining_configs", [])
+        return isinstance(remaining, list) and all(
+            isinstance(key, str) and key.strip() not in ("", sidecar_id) for key in remaining
+        )
 
     async def close(self) -> None:
+        if self.cleanup:
+            for config_id in self._targets.keys() - self.pending_removals:
+                try:
+                    self.cleanup.record(config_id, "clean")
+                except CleanupUnavailable:
+                    logging.getLogger(__name__).warning("android_tv_adb_shutdown_not_confirmed")
         self._targets.clear()
         if self._owns_client:
             await self._client.aclose()
@@ -417,6 +528,7 @@ class AdbSidecarClient:
         raw = await self._request_json(
             "POST",
             "/v1/adb/execute",
+            lease=(config_id, target),
             payload={
                 "version": CONTRACT_VERSION,
                 "request_id": request_id,
@@ -450,6 +562,8 @@ class AdbSidecarClient:
         payload: dict[str, Any] | None = None,
         params: dict[str, str] | None = None,
         timeout_seconds: float = 15.0,
+        on_success: Callable[[], None] | None = None,
+        lease: tuple[str, _TargetLease] | None = None,
     ) -> Any:
         if not self.token:
             raise AdbSidecarConfigurationError(
@@ -458,6 +572,8 @@ class AdbSidecarClient:
             )
         if self._enforce_network_policy:
             await require_local_endpoint(self._sidecar_host, self._sidecar_port)
+        if lease is not None:
+            self._check_lease(*lease)
         request = self._client.build_request(
             method,
             path,
@@ -471,6 +587,9 @@ class AdbSidecarClient:
         except (httpx.TimeoutException, httpx.NetworkError) as exc:
             raise AdbSidecarError("offline", "ADB sidecar is unavailable") from exc
         try:
+            # The sidecar can own the target before we finish reading its reply.
+            if response.is_success and on_success is not None:
+                on_success()
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
@@ -481,7 +600,9 @@ class AdbSidecarClient:
                     )
         finally:
             await response.aclose()
-        if response.status_code >= 400:
+        if not response.is_success:
+            if path == "/deconfigure" and response.status_code == 409:
+                raise AdbOwnershipConflict
             code = "unauthorized" if response.status_code == 401 else "sidecar_request_failed"
             raise AdbSidecarError(code, "ADB sidecar request failed")
         try:
@@ -494,13 +615,14 @@ class AdbSidecarClient:
 
     async def _best_effort_deconfigure(self, config_id: str) -> None:
         try:
-            await self._request_json(
-                "POST",
-                "/deconfigure",
-                payload={"config_id": config_id},
-            )
-        except AdbSidecarError:
-            pass
+            async with asyncio.timeout(5):
+                await self.remove(config_id)
+        except Exception:  # noqa: BLE001 - preserve the original error and pending cleanup key
+            logging.getLogger(__name__).warning("android_tv_adb_rollback_pending")
+
+    def _check_lease(self, config_id: str, lease: _TargetLease) -> None:
+        if self._require_target(config_id) is not lease:
+            raise AdbSidecarProtocolError("target_lease_changed", "ADB configuration changed")
 
     def _require_target(self, config_id: str) -> _TargetLease:
         target = self._targets.get(config_id)

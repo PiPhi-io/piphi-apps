@@ -3,28 +3,16 @@ from __future__ import annotations
 from fastapi import APIRouter
 from piphi_runtime_kit_python import (
     IntegrationDiscoveryRequest,
-    build_discovery_response,
-    normalize_discovery_inputs,
 )
 
-from ..contract import CONFIG_SCHEMA
+from ..contract import CONFIG_SCHEMA, READINESS
 
 router = APIRouter(tags=["discovery"])
 
 
 @router.post("/discover")
 async def discover(payload: IntegrationDiscoveryRequest | None = None):
-    inputs = normalize_discovery_inputs(payload.inputs if payload else None)
-    return build_discovery_response(
-        [
-            {
-                "id": "demo-device",
-                "device_id": "demo-device",
-                "host": inputs.get("host", "127.0.0.1"),
-                "alias": "Demo Device",
-            }
-        ]
-    )
+    return {"devices": [], **READINESS}
 
 
 @router.get("/ui-config")

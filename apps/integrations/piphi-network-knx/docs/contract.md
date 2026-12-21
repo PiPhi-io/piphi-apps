@@ -5,11 +5,13 @@
 - Kind/preset/domain: `integration` / `protocol-bridge` / `bridge`
 - Port: `4223`
 
-`GET /health` is public. Every other endpoint requires `X-PiPhi-Integration-Token` matching `PIPHI_INTEGRATION_INTERNAL_TOKEN`; the runtime fails closed when no token is configured.
+`GET /health` and `GET /ready` are public. Startup requires `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`. Every operational request requires exactly one matching `X-Container-Id` and `X-PiPhi-Integration-Token`. Conflicting container scope is rejected before dispatch.
 
 Required endpoints are `/health`, `/entities`, `/command`, `/config`, and `/ui-config`. Discovery, snapshot sync, removal, state, diagnostics, contract metadata, and events are also exposed.
 
 ## Commands
+
+For commands with an idempotency key, only the original container can replay its terminal result. An unfinished claim, a receipt from an earlier version without owner information, or a key already used by another container returns HTTP 409 (`manual_review_required`). The reservation stays in place. Check device feedback before taking any further action.
 
 `read_datapoint` accepts `params.datapoint_id`. The ID is resolved only inside the selected configuration and cannot be a group address.
 

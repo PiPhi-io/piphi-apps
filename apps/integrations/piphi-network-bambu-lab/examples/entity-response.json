@@ -1,12 +1,16 @@
 {
   "entities": [
     {
-      "id": "bambu-printer",
-      "name": "Bambu printer",
-      "device_id": "bambu-printer",
+      "id": "piphi-network-bambu-lab:ced0bc7ce1d0bba40ed3",
+      "name": "Printer",
+      "config_id": "bambu-printer",
+      "device_id": "piphi-network-bambu-lab:ced0bc7ce1d0bba40ed3",
       "entity_type": "sensor",
       "capabilities": [
         "connected",
+        "available",
+        "stale",
+        "last_report_at",
         "simulation_mode",
         "print_status",
         "print_progress_percent",

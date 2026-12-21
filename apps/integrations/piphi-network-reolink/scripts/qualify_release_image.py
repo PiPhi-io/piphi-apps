@@ -21,6 +21,7 @@ def http_status(url: str, token: str | None = None) -> int:
     request = urllib.request.Request(url)
     if token:
         request.add_header("X-PiPhi-Integration-Token", token)
+        request.add_header("X-Container-Id", "reolink-qualification")
     try:
         with urllib.request.urlopen(request, timeout=3) as response:
             return response.status
@@ -104,6 +105,8 @@ def main() -> int:
         "--security-opt=no-new-privileges",
         "-e",
         f"PIPHI_INTEGRATION_INTERNAL_TOKEN={token}",
+        "-e",
+        "PIPHI_CONTAINER_ID=reolink-qualification",
         "-p",
         f"127.0.0.1:{args.port}:4225",
         args.reference,

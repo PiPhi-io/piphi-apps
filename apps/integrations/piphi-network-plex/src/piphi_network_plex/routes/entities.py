@@ -27,5 +27,5 @@ async def entities() -> dict[str, Any]:
         }
         for entry in entries
         for instance in plex_service.instances(str(entry["config_id"]))
-    ] or [FALLBACK_ENTITY]
+    ]
     return {"entities": runtime_entities, "capabilities": capabilities, "commands": commands}

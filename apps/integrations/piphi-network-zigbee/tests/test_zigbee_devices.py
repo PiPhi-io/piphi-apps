@@ -42,6 +42,7 @@ def test_normalizes_common_long_tail_sensor_exposes() -> None:
     device = normalize_zigbee2mqtt_device(
         {
             "friendly_name": "basement_sensor",
+            "ieee_address": "0x00158d0000000002",
             "definition": {
                 "exposes": [
                     {"property": "battery_low", "type": "binary", "access": 1},

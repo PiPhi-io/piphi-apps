@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from .app import create_app
 from .settings import runtime_port
 
@@ -9,7 +11,12 @@ app = create_app()
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=runtime_port())  # nosec B104
+    managed_host = (
+        os.getenv("PIPHI_RUNTIME_MODE") == "managed"
+        and os.getenv("PIPHI_RUNTIME_NETWORK_MODE") == "host"
+    )
+    host = "127.0.0.1" if managed_host else "0.0.0.0"  # nosec B104
+    uvicorn.run(app, host=host, port=runtime_port())
 
 
 if __name__ == "__main__":

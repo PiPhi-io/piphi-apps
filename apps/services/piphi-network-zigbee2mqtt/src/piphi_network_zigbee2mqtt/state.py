@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from functools import wraps
 from typing import Any
 
 from fastapi import HTTPException
@@ -11,7 +13,7 @@ from piphi_runtime_kit_python import (
 
 from .bridge_models import MqttSettings, SerialSettings, SidecarStore, Zigbee2MqttBridgeConfig
 from .config_renderer import render_zigbee2mqtt_config
-from .config_store import write_config_atomic
+from .config_store import rollback_config_write, write_config_atomic
 from .contract import CAPABILITIES, COMMANDS
 from .coordinator_claims import (
     CoordinatorClaimConflict,
@@ -22,8 +24,9 @@ from .coordinator_claims import (
 from .coordinator_probe import probe_coordinator
 from .mqtt_gateway import mqtt_gateway
 from .schemas import DeviceConfig
-from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
+from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION, validate_transport
 from .stopped_coordinator_evidence import verify_stopped_coordinator_evidence
+from .zigbee2mqtt_mqtt import Zigbee2MqttMqttClient
 
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID,
@@ -38,6 +41,47 @@ config_sync = starter.config_sync
 capabilities = CAPABILITIES
 commands = COMMANDS
 sidecar_store = SidecarStore()
+_binding_lock = asyncio.Lock()
+
+
+def serialized_binding(operation):
+    """Serialize changes and asynchronous observations of the single bridge."""
+    @wraps(operation)
+    async def guarded(*args, **kwargs):
+        async with _binding_lock:
+            return await operation(*args, **kwargs)
+
+    return guarded
+
+
+async def close_commissioning(mqtt: MqttSettings) -> None:
+    from .commissioning import permit_join_controller
+
+    await permit_join_controller.close(mqtt, Zigbee2MqttMqttClient(mqtt=mqtt).permit_join)
+
+
+async def revoke_binding() -> None:
+    # Revoking this provider is not proof the separately managed radio stopped.
+    previous = sidecar_store.current_config
+    mqtt_gateway.stop()
+    sidecar_store.clear()
+    if previous:
+        try:
+            await close_commissioning(previous.mqtt)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise HTTPException(
+                status_code=502, detail="Provider revoked; commissioning close remains unconfirmed"
+            ) from exc
+
+
+def _require_current_owner(entry: dict[str, Any]) -> None:
+    identity = (entry.get("config") or {}).get("coordinator_identity")
+    if (
+        not identity
+        or sidecar_store.coordinator_identity != stable_coordinator_identity(identity)
+        or sidecar_store.coordinator_owner_id != claim_owner_id()
+    ):
+        raise HTTPException(status_code=409, detail="Coordinator binding changed")
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
@@ -73,7 +117,9 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
     return entry
 
 
+@serialized_binding
 async def apply_config(config: DeviceConfig) -> None:
+    validate_transport()
     entry = make_entry(config)
     if config.serial_port:
         if not config.coordinator_identity:
@@ -99,25 +145,6 @@ async def apply_config(config: DeviceConfig) -> None:
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
-        elif sidecar_store.coordinator_identity != coordinator_identity:
-            probe = probe_coordinator(config.serial_port)
-            if not probe.available:
-                raise HTTPException(
-                    status_code=409,
-                    detail=probe.message or "Coordinator is unavailable or already in use.",
-                )
-        try:
-            claim = claim_store.claim(
-                coordinator_identity,
-                owner_id,
-                expected_generation=(
-                    previous_generation
-                    if previous_identity == coordinator_identity and previous_owner_id == owner_id
-                    else None
-                ),
-            )
-        except CoordinatorClaimConflict as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
         mqtt_base_topic = config.mqtt_base_topic.strip().strip("/")
         topic_prefix = str(config.mqtt_topic_prefix or "").strip().strip("/")
         if topic_prefix and not mqtt_base_topic.startswith(f"{topic_prefix}/"):
@@ -137,23 +164,67 @@ async def apply_config(config: DeviceConfig) -> None:
         )
         rendered = render_zigbee2mqtt_config(bridge_config)
         target_path = f"{bridge_config.data_path.rstrip('/')}/configuration.yaml"
+        same_claim = (previous_identity, previous_owner_id) == (coordinator_identity, owner_id)
+        if not same_claim and config.coordinator_stop_authority == "local":
+            probe = probe_coordinator(config.serial_port)
+            if not probe.available:
+                raise HTTPException(
+                    status_code=409,
+                    detail=probe.message or "Coordinator is unavailable or already in use.",
+                )
+        previous = sidecar_store.current_config
+        old_entry = registry.get(config.id) or {}
+        old_config = old_entry.get("config") or {}
+        rebind = (
+            not same_claim or sidecar_store.active_config_id != config.id
+            or previous is None or previous.mqtt != bridge_config.mqtt
+            or old_config.get("mqtt_binding") != config.mqtt_binding
+            or old_config.get("mqtt_credential_generation") != config.mqtt_credential_generation
+        )
         try:
-            write_result = write_config_atomic(rendered.yaml, target_path)
+            with claim_store.reserve(
+                coordinator_identity, owner_id, previous_generation if same_claim else None
+            ) as reservation:
+                claim = reservation.claim
+                if rebind:
+                    # Close with the original credentials, before switching brokers.
+                    await close_commissioning(previous.mqtt if previous else bridge_config.mqtt)
+                    claim_store.assert_fence(coordinator_identity, owner_id, claim.generation)
+                write_result = write_config_atomic(rendered.yaml, target_path)
+                was_connected = mqtt_gateway.base_topic is not None
+                try:
+                    if rebind:
+                        mqtt_gateway.stop()
+                    mqtt_gateway.configure(bridge_config.mqtt)
+                    if mqtt_gateway.status == "error":
+                        raise RuntimeError("MQTT gateway setup failed")
+                    claim_store.assert_fence(coordinator_identity, owner_id, claim.generation)
+                except BaseException:
+                    mqtt_gateway.stop()
+                    try:
+                        rollback_config_write(write_result)
+                    except BaseException:
+                        reservation.retain = True
+                        raise
+                    if previous and was_connected:
+                        claim_store.assert_fence(previous_identity, previous_owner_id, previous_generation)
+                        mqtt_gateway.configure(previous.mqtt)
+                    raise
+                reservation.retain = True
+        except CoordinatorClaimConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except (OSError, ValueError) as exc:
-            if previous_identity != coordinator_identity or previous_owner_id != owner_id:
-                claim_store.release(coordinator_identity, owner_id, claim.generation)
-            sidecar_store.last_error = f"Could not write Zigbee2MQTT configuration: {exc}"
+            sidecar_store.last_error = f"Could not apply Zigbee2MQTT configuration: {exc}"
             raise HTTPException(status_code=400, detail=sidecar_store.last_error) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail="Bridge setup failed") from exc
 
         rendered.config_path = write_result.config_path
         rendered.config_hash = write_result.config_hash
+        if rebind:
+            sidecar_store.clear()
+        sidecar_store.active_config_id = config.id
         sidecar_store.current_config = bridge_config
-        mqtt_gateway.configure(bridge_config.mqtt)
-        from .commissioning import permit_join_controller
-        from .zigbee2mqtt_mqtt import Zigbee2MqttMqttClient
-
-        recovery_client = Zigbee2MqttMqttClient(mqtt=bridge_config.mqtt)
-        await permit_join_controller.recover(bridge_config.mqtt, recovery_client.permit_join)
         sidecar_store.current_render = rendered
         sidecar_store.config_path = write_result.config_path
         sidecar_store.config_hash = write_result.config_hash
@@ -161,8 +232,10 @@ async def apply_config(config: DeviceConfig) -> None:
         sidecar_store.coordinator_identity = coordinator_identity
         sidecar_store.coordinator_owner_id = owner_id
         sidecar_store.coordinator_claim_generation = claim.generation
-        if previous_identity and previous_owner_id and previous_identity != coordinator_identity:
-            claim_store.release(previous_identity, previous_owner_id, previous_generation)
+    elif sidecar_store.active_config_id == config.id:
+        _require_current_owner(registry.get(config.id) or {})
+        registry.remove(config.id)
+        await revoke_binding()
 
     registry.set(config.id, entry)
     registry.update_state(
@@ -187,23 +260,17 @@ async def apply_config(config: DeviceConfig) -> None:
     )
 
 
+@serialized_binding
 async def remove_config(config_id: str) -> bool:
-    entry = registry.remove(config_id)
+    entry = registry.get(config_id)
     if entry is None:
         return False
-    config = entry.get("config") or {}
-    coordinator_identity = config.get("coordinator_identity")
-    if coordinator_identity:
-        owner_id = claim_owner_id()
-        claim_store.release(
-            stable_coordinator_identity(coordinator_identity),
-            owner_id,
-            sidecar_store.coordinator_claim_generation,
-        )
-        if sidecar_store.coordinator_owner_id == owner_id:
-            sidecar_store.coordinator_identity = None
-            sidecar_store.coordinator_owner_id = None
-            sidecar_store.coordinator_claim_generation = None
+    active = sidecar_store.active_config_id == config_id
+    if active:
+        _require_current_owner(entry)
+    registry.remove(config_id)
+    if active:
+        await revoke_binding()
     append_runtime_event(
         "runtime.config.removed",
         entry,

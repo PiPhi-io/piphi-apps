@@ -4,8 +4,8 @@ import asyncio
 import logging
 import threading
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
-from uuid import UUID
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
@@ -23,24 +23,29 @@ from piphi_runtime_kit_python import (
 
 from .contract import CAPABILITIES, COMMANDS
 from .mqtt_runtime import (
+    MAX_OBSERVATION_AGE,
+    STATE_FIELDS,
+    SourceObservation,
     ZigbeeMqttSubscription,
+    availability_value,
+    matches_entry,
     normalize_state_payload,
+    observation_metric,
+    parse_source_time,
     subscriptions_for_entry,
 )
-from .persistence import save_entries
+from .persistence import load_retired_ids, retire_config, save_entries
 from .schemas import DeviceConfig
 from .settings import (
     DEFAULT_MQTT_BASE_TOPIC,
-    DEFAULT_SIDECAR_BASE_URL,
     INTEGRATION_ID,
     INTEGRATION_NAME,
     INTEGRATION_VERSION,
 )
-from .sidecar_client import SidecarMessageSubscriber
+from .sidecar_client import SidecarMessageSubscriber, device_sidecar_url
 from .zigbee_devices import (
     capability_metadata_from_exposes,
     infer_capabilities,
-    normalize_device_id,
     normalize_exposes,
 )
 
@@ -57,14 +62,17 @@ config_sync = starter.config_sync
 
 capabilities = CAPABILITIES
 commands = COMMANDS
-mqtt_subscribers: dict[str, SidecarMessageSubscriber] = {}
-mqtt_subscription_errors: dict[str, str] = {}
+SubscriptionGroup = tuple[str, str]  # Sidecar URL and configured MQTT base.
+mqtt_subscribers: dict[SubscriptionGroup, SidecarMessageSubscriber] = {}
+mqtt_subscription_errors: dict[SubscriptionGroup, str] = {}
+pending_forgets: dict[str, dict[str, Any]] = {}
 logger = logging.getLogger(__name__)
+_observation_lock = threading.Lock()
+_latest_observations: dict[tuple[str, str, str], tuple[datetime, object | None]] = {}
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
     identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
-    device_id = _resolve_zigbee_device_id(config)
     config_id = _entry_id_for_config(config)
     capabilities = config.capabilities or infer_capabilities(config.definition)
     mqtt_base_topic = config.mqtt_base_topic or DEFAULT_MQTT_BASE_TOPIC
@@ -74,7 +82,7 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
     return {
         **identity,
         "config_id": config_id,
-        "device_id": device_id,
+        "device_id": config.ieee_address,
         "friendly_name": config.friendly_name,
         "ieee_address": config.ieee_address,
         "alias": config.alias,
@@ -93,22 +101,6 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
         "allowed_commands": config.allowed_commands,
         "config": config.model_dump(),
     }
-
-
-def _resolve_zigbee_device_id(config: DeviceConfig) -> str:
-    configured_device_id = str(config.device_id or "").strip()
-    physical_device_id = normalize_device_id(config.ieee_address or config.friendly_name)
-    if configured_device_id and not (_looks_like_uuid(configured_device_id) and physical_device_id):
-        return configured_device_id
-    return physical_device_id or configured_device_id
-
-
-def _looks_like_uuid(value: Any) -> bool:
-    try:
-        UUID(str(value or "").strip())
-    except (TypeError, ValueError):
-        return False
-    return True
 
 
 def _entry_id_for_config(config: DeviceConfig) -> str:
@@ -262,13 +254,16 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
     return entry
 
 
+def check_active_ids(incoming: set[str], deleted: set[str]) -> None:
+    if incoming.intersection(load_retired_ids() | pending_forgets.keys() | deleted):
+        raise HTTPException(status_code=409, detail="Forgotten Zigbee binding requires a new config_id")
+
+
 async def apply_config(config: DeviceConfig) -> None:
     entry = make_entry(config)
     entry_id = _entry_id_for_config(config)
     previous_entry = registry.get(entry_id)
     previous_state = registry.state_snapshots.get(entry_id)
-    if config.id != entry_id:
-        registry.remove(config.id)
     registry.set(entry_id, entry)
     registry.update_state(
         entry_id,
@@ -286,15 +281,6 @@ async def apply_config(config: DeviceConfig) -> None:
         },
         device_id=entry["device_id"],
     )
-    append_runtime_event(
-        "zigbee.config.applied",
-        entry,
-        {
-            "friendly_name": config.friendly_name,
-            "ieee_address": config.ieee_address,
-            "alias": config.alias,
-        },
-    )
     try:
         reconcile_mqtt_subscriptions()
         save_entries(registry.entries)
@@ -306,53 +292,109 @@ async def apply_config(config: DeviceConfig) -> None:
             registry.state_snapshots[entry_id] = previous_state
         reconcile_mqtt_subscriptions()
         raise
+    append_runtime_event(
+        "zigbee.config.applied",
+        entry,
+        {
+            "friendly_name": config.friendly_name,
+            "ieee_address": config.ieee_address,
+            "alias": config.alias,
+        },
+    )
 
 
-async def remove_config(config_id: str) -> bool:
+async def remove_config(config_id: str, *, forget: bool = False) -> bool:
     entry = registry.remove(config_id)
+    if forget:
+        if entry is not None:
+            pending_forgets[config_id] = entry
+        entry = pending_forgets.get(config_id)
+        try:
+            # A stale snapshot or a failed configs.json rewrite must not revive this ID.
+            retire_config(config_id)
+        except OSError as exc:
+            raise HTTPException(503, "Local revocation not persisted; retry forget") from exc
+        finally:
+            reconcile_mqtt_subscriptions()
     if entry is None:
         return False
-    append_runtime_event(
-        "zigbee.config.removed",
-        entry,
-        {"friendly_name": entry.get("friendly_name"), "alias": entry.get("alias")},
-    )
     try:
-        reconcile_mqtt_subscriptions()
+        if not forget:
+            reconcile_mqtt_subscriptions()
         save_entries(registry.entries)
-    except Exception:
+    except Exception as exc:
+        if forget:
+            raise HTTPException(503, "Local configuration cleanup failed; retry forget") from exc
         registry.set(config_id, entry)
         reconcile_mqtt_subscriptions()
         raise
+    pending_forgets.pop(config_id, None)
+    append_runtime_event(
+        "zigbee.config.removed",
+        entry,
+        {
+            "friendly_name": entry.get("friendly_name"),
+            "alias": entry.get("alias"),
+            "network_leave_requested": False,
+        },
+    )
     return True
+
+
+def mark_state_stale(
+    config_id: str, entry: dict[str, Any], reason: str, *, cursor: int | None = None,
+    generation: str | None = None, journal_id: str | None = None,
+) -> None:
+    if registry.get(config_id) is not entry:
+        return
+    current = entry.get("latest_state") or {}
+    update = {
+        **current, "mqtt_sequence": cursor, "mqtt_generation": generation,
+        "mqtt_journal_id": journal_id,
+    }
+    if current.get("availability_status") != "offline":
+        update.update(
+            connected=False, availability=None, availability_status="unknown",
+            availability_reason=reason, availability_updated_at=datetime.now(UTC).isoformat(),
+        )
+    registry.update_state(config_id, update, device_id=entry["device_id"])
 
 
 def reconcile_mqtt_subscriptions() -> None:
     desired = _subscriptions_by_sidecar()
-    for sidecar_url in list(mqtt_subscribers):
-        if sidecar_url not in desired:
-            mqtt_subscribers.pop(sidecar_url).stop()
-            mqtt_subscription_errors.pop(sidecar_url, None)
-    for sidecar_url, subscriptions in desired.items():
+    for group in list(mqtt_subscribers):
+        if group not in desired:
+            mqtt_subscribers.pop(group).stop()
+            mqtt_subscription_errors.pop(group, None)
+    for group, subscriptions in desired.items():
+        sidecar_url, base_topic = group
         topics = [subscription.topic for subscription in subscriptions]
-        existing = mqtt_subscribers.get(sidecar_url)
-        if existing and set(existing.topics) == set(topics):
+        topic_map = {subscription.topic: subscription for subscription in subscriptions}
+        on_message = partial(
+            _handle_sidecar_message, topic_map, sidecar_url=sidecar_url, base_topic=base_topic
+        )
+        existing = mqtt_subscribers.get(group)
+        # A reassigned topic needs a fresh journal baseline, even at the same URL.
+        if existing and getattr(existing, "topic_owners", None) == topic_map:
             continue
         if existing:
             existing.stop()
-        topic_map = {subscription.topic: subscription for subscription in subscriptions}
         subscriber = SidecarMessageSubscriber(
             base_url=sidecar_url,
             topics=topics,
-            on_message=lambda topic, payload, mapping=topic_map, url=sidecar_url: _handle_sidecar_message(
-                mapping, topic, payload, sidecar_url=url
-            ),
-            on_gap=lambda gap, url=sidecar_url: _handle_bridge_availability(
-                url, "unknown", reason=f"journal_gap:{gap['from_sequence']}-{gap['to_sequence']}"
+            on_message=on_message,
+            on_gap=lambda gap, url=sidecar_url, base=base_topic: _handle_bridge_availability(
+                url, "unknown", base_topic=base,
+                reason=f"journal_gap:{gap['from_sequence']}-{gap['to_sequence']}",
             ),
         )
+        subscriber.on_unavailable = partial(
+            _handle_bridge_availability, sidecar_url, "unknown",
+            base_topic=base_topic, reason="sidecar_unavailable",
+        )
+        subscriber.topic_owners = topic_map
         subscriber.start()
-        mqtt_subscribers[sidecar_url] = subscriber
+        mqtt_subscribers[group] = subscriber
 
 
 def stop_mqtt_subscriptions() -> None:
@@ -366,37 +408,44 @@ def mqtt_subscription_snapshot() -> dict[str, Any]:
     return {
         "running": any(subscriber.status in {"starting", "running"} for subscriber in mqtt_subscribers.values()),
         "servers": {
-            sidecar_url: {
+            (url if base == DEFAULT_MQTT_BASE_TOPIC else f"{url}#{base}"): {
                 **subscriber.snapshot(),
-                "error": mqtt_subscription_errors.get(sidecar_url),
+                "mqtt_base_topic": base,
+                "error": mqtt_subscription_errors.get((url, base)),
             }
-            for sidecar_url, subscriber in sorted(mqtt_subscribers.items())
+            for (url, base), subscriber in sorted(mqtt_subscribers.items())
         },
     }
 
 
-def _subscriptions_by_sidecar() -> dict[str, list[ZigbeeMqttSubscription]]:
-    grouped: dict[str, list[ZigbeeMqttSubscription]] = {}
+def _entry_base(entry: dict[str, Any]) -> str:
+    return str(entry.get("mqtt_base_topic") or DEFAULT_MQTT_BASE_TOPIC).strip("/")
+
+
+def subscriber_for(entry: dict[str, Any]) -> SidecarMessageSubscriber | None:
+    group = device_sidecar_url(entry.get("sidecar_base_url")), _entry_base(entry)
+    return mqtt_subscribers.get(group)
+
+
+def _subscriptions_by_sidecar() -> dict[SubscriptionGroup, list[ZigbeeMqttSubscription]]:
+    # The provider authorizes the entire batch. A stale base must have its own
+    # request, retry cycle and journal cursor, even on the same worker URL.
+    grouped: dict[SubscriptionGroup, list[ZigbeeMqttSubscription]] = {}
     for entry in registry.entries.values():
-        sidecar_url = str(entry.get("sidecar_base_url") or DEFAULT_SIDECAR_BASE_URL)
+        sidecar_url = device_sidecar_url(entry.get("sidecar_base_url"))
         subscriptions = subscriptions_for_entry(entry)
         if subscriptions:
-            target = grouped.setdefault(sidecar_url, [])
-            target.extend(subscriptions)
-            base_topic = str(entry.get("mqtt_base_topic") or DEFAULT_MQTT_BASE_TOPIC).strip("/")
-            existing_topics = {subscription.topic for subscription in target}
-            for suffix in ("state", "info", "health"):
-                topic = f"{base_topic}/bridge/{suffix}"
-                if topic not in existing_topics:
-                    target.append(
-                        ZigbeeMqttSubscription(
-                            topic=topic,
-                            config_id="__bridge__",
-                            device_id="__bridge__",
-                            kind="bridge",
-                        )
-                    )
-                    existing_topics.add(topic)
+            grouped.setdefault((sidecar_url, _entry_base(entry)), []).extend(subscriptions)
+    for (_, base_topic), target in grouped.items():
+        target.extend(
+            ZigbeeMqttSubscription(
+                topic=f"{base_topic}/bridge/{suffix}",
+                config_id="__bridge__",
+                device_id="__bridge__",
+                kind="bridge",
+            )
+            for suffix in ("state", "info", "health")
+        )
     return grouped
 
 
@@ -406,6 +455,7 @@ def _handle_sidecar_message(
     payload: Any,
     *,
     sidecar_url: str | None = None,
+    base_topic: str = DEFAULT_MQTT_BASE_TOPIC,
 ) -> None:
     subscription = topic_map.get(topic)
     if subscription is None:
@@ -413,14 +463,16 @@ def _handle_sidecar_message(
     if subscription.kind == "bridge":
         status, reason = _bridge_status(payload)
         if status:
-            _handle_bridge_availability(sidecar_url or DEFAULT_SIDECAR_BASE_URL, status, reason=reason)
+            _handle_bridge_availability(
+                sidecar_url or device_sidecar_url(None), status, base_topic=base_topic, reason=reason
+            )
         return
     if subscription.kind == "availability":
         if isinstance(payload, dict):
-            value = payload.get("state") or payload.get("availability") or payload.get("status")
-        else:
-            value = payload
-        normalized = {"availability": value}
+            entry = registry.get(subscription.config_id)
+            if not entry or not matches_entry(payload, entry):
+                return
+        normalized = {"availability": availability_value(payload)}
     elif isinstance(payload, dict):
         normalized = payload
     else:
@@ -449,13 +501,14 @@ def _handle_bridge_availability(
     sidecar_url: str,
     status: str,
     *,
+    base_topic: str = DEFAULT_MQTT_BASE_TOPIC,
     reason: str | None = None,
 ) -> None:
     observed_at = datetime.now(UTC).isoformat()
     bridge_available = True if status == "online" else False if status == "offline" else None
     for config_id, entry in list(registry.entries.items()):
-        entry_url = str(entry.get("sidecar_base_url") or DEFAULT_SIDECAR_BASE_URL).rstrip("/")
-        if entry_url != sidecar_url.rstrip("/"):
+        entry_url = device_sidecar_url(entry.get("sidecar_base_url")).rstrip("/")
+        if entry_url != sidecar_url.rstrip("/") or _entry_base(entry) != base_topic:
             continue
         snapshot = registry.state_snapshots.get(config_id)
         current_state = snapshot.get("state") if isinstance(snapshot, dict) else {}
@@ -476,31 +529,48 @@ def _handle_bridge_availability(
                 "availability_status": "offline" if status == "offline" else "unknown",
                 "availability_updated_at": observed_at,
                 "bridge_available": bridge_available,
+                "mqtt_sequence": None,
                 "bridge_availability_updated_at": observed_at,
                 "availability_reason": reason,
             }
-        registry.update_state(config_id, update, device_id=str(entry.get("device_id") or config_id))
-        deliver_state_telemetry(
-            entry,
-            str(entry.get("device_id") or config_id),
-            {
-                "connected": update["connected"],
-                "availability": update["availability"],
-                "availability_status": update["availability_status"],
-                "bridge_available": update["bridge_available"],
-            },
-        )
+        registry.update_state(config_id, update, device_id=entry["device_id"])
 
 
-def _handle_mqtt_payload(subscription: ZigbeeMqttSubscription, payload: dict[str, Any]) -> None:
+def _handle_mqtt_payload(
+    subscription: ZigbeeMqttSubscription, payload: dict[str, Any], *,
+    observations: tuple[SourceObservation, ...] = (),
+) -> None:
     entry = registry.get(subscription.config_id)
-    if entry is None:
+    if entry is None or entry["device_id"] != subscription.device_id:
+        return
+    if entry.get("mqtt_topic") and subscription not in subscriptions_for_entry(entry):
+        return
+    if not payload or not matches_entry(payload, entry):
         return
     state_update = normalize_state_payload(payload)
+    # Endpoint-specific observations may have no generic local state fields.
+    if not state_update and (not observations or any(prop in payload for prop in STATE_FIELDS.values())):
+        return
     current_snapshot = registry.state_snapshots.get(subscription.config_id)
     current_state = current_snapshot.get("state") if isinstance(current_snapshot, dict) else {}
     if not isinstance(current_state, dict):
         current_state = {}
+    connected = state_update.get("connected", True)
+    if current_state.get("bridge_available") is False and connected:
+        return
+    # The sidecar only supplies merged state. No envelope field, including
+    # last_seen, establishes a sample time for an individual cached property.
+    if (subscription.kind == "state" and connected
+            and not any(payload.get(key) for key in ("stale", "retain", "retained"))
+            and payload.get("connected", True) is True):
+        for sample in observations:
+            raw = payload.get(sample.property)
+            if raw is not None and type(raw) is type(sample.value) and raw == sample.value:
+                deliver_state_telemetry(entry, sample)
+    if not state_update:
+        return
+    if current_state.get("availability_reason"):
+        state_update["availability_reason"] = None
     semantic_update = _semantic_state(state_update)
     if semantic_update and all(current_state.get(key) == value for key, value in semantic_update.items()):
         registry.update_state(
@@ -527,7 +597,6 @@ def _handle_mqtt_payload(subscription: ZigbeeMqttSubscription, payload: dict[str
             "changed_capabilities": sorted(_semantic_state(state_update)),
         },
     )
-    deliver_state_telemetry(entry, subscription.device_id, state_update)
 
 
 def _semantic_state(value: dict[str, Any]) -> dict[str, Any]:
@@ -540,18 +609,51 @@ def _semantic_state(value: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if key not in ignored}
 
 
-def deliver_state_telemetry(
-    entry: dict[str, Any],
-    device_id: str,
-    state_update: dict[str, Any],
-) -> None:
-    metrics = _telemetry_metrics_from_state(state_update)
-    if not metrics:
+def deliver_state_telemetry(entry: dict[str, Any], sample: SourceObservation) -> None:
+    observed = parse_source_time(sample.measured_at)
+    now = datetime.now(UTC)
+    if observed is None or not now - MAX_OBSERVATION_AGE <= observed <= now:
         return
+    metric = observation_metric(entry, sample)
+    if metric is None:
+        return
+    device_id, capability, value = metric
+    # Reserve before dispatch. Only proven non-delivery can reopen this instant.
+    key = (entry["config_id"], device_id, capability)
+    attempt = (observed, object())
+    with _observation_lock:
+        for old_key, (stamp, _) in list(_latest_observations.items()):
+            if stamp < now - MAX_OBSERVATION_AGE:
+                del _latest_observations[old_key]
+        previous = _latest_observations.get(key)
+        if previous and (observed < previous[0] or
+                         (observed == previous[0] and previous[1] is not None)):
+            return
+        _latest_observations[key] = attempt
+    _send_observation(entry, device_id, {capability: value}, observed.isoformat(), key, attempt)
+
+
+def _send_observation(
+    entry: dict[str, Any], device_id: str, metrics: dict[str, Any], timestamp: str,
+    key: tuple[str, str, str], attempt: tuple[datetime, object],
+) -> None:
+    def release() -> None:
+        with _observation_lock:
+            if _latest_observations.get(key) is attempt:
+                _latest_observations[key] = (attempt[0], None)
+
+    def skipped(reason, context):
+        release()
+        _log_telemetry_skipped(reason, context)
+
+    def failed(exc, context):
+        if getattr(exc, "status_code", None) in (400, 401, 403, 404, 410, 422):
+            release()
+        _log_telemetry_error(exc, context)
 
     container_id = str(entry.get("container_id") or "").strip() or None
     config_id = str(entry.get("config_id") or "").strip() or None
-    resolved_device_id = str(device_id or entry.get("device_id") or entry.get("config_id") or "").strip()
+    resolved_device_id = str(device_id or entry.get("device_id") or "").strip()
     if not resolved_device_id:
         return
 
@@ -565,6 +667,9 @@ def deliver_state_telemetry(
                 "config_id": config_id,
                 "device_id": resolved_device_id,
                 "metrics": metrics,
+                "timestamp": timestamp,
+                "on_skipped": skipped,
+                "on_error": failed,
             },
             daemon=True,
         )
@@ -579,18 +684,10 @@ def deliver_state_telemetry(
         config_id=config_id,
         container_id=container_id,
         metrics=metrics,
-        on_skipped=_log_telemetry_skipped,
-        on_error=_log_telemetry_error,
+        timestamp=timestamp,
+        on_skipped=skipped,
+        on_error=failed,
     )
-
-
-def _telemetry_metrics_from_state(state_update: dict[str, Any]) -> dict[str, Any]:
-    return {
-        str(key): value
-        for key, value in state_update.items()
-        if isinstance(value, (bool, int, float, str))
-        and key not in {"mqtt_server", "mqtt_topic"}
-    }
 
 
 def _deliver_state_telemetry_from_thread(
@@ -599,6 +696,9 @@ def _deliver_state_telemetry_from_thread(
     config_id: str | None,
     device_id: str,
     metrics: dict[str, Any],
+    timestamp: str,
+    on_skipped,
+    on_error,
 ) -> None:
     async def send() -> None:
         isolated_client = TelemetryClient(
@@ -614,8 +714,9 @@ def _deliver_state_telemetry_from_thread(
             config_id=config_id,
             container_id=container_id,
             metrics=metrics,
-            on_skipped=_log_telemetry_skipped,
-            on_error=_log_telemetry_error,
+            timestamp=timestamp,
+            on_skipped=on_skipped,
+            on_error=on_error,
         )
 
     try:

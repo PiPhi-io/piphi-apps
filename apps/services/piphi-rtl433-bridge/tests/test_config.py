@@ -31,17 +31,85 @@ def test_persisted_radio_configuration_is_restored(tmp_path, monkeypatch) -> Non
     assert config.protocol_ids == ("40", "41")
 
 
-def test_simulation_mode_uses_bounded_synthetic_process(monkeypatch) -> None:
-    monkeypatch.setenv("RTL433_SIMULATION_MODE", "true")
-    config = load_bridge_config()
+@pytest.mark.parametrize("value", ["true", " YES ", "1", "on", "false", "0", "", "invalid"])
+def test_legacy_simulation_rejected_before_state_read(monkeypatch, tmp_path, value) -> None:
+    monkeypatch.setenv("RTL433_SIMULATION_MODE", value)
+    monkeypatch.setenv("PIPHI_RTL433_STATE_PATH", str(tmp_path / "radio.json"))
+    monkeypatch.setattr(type(tmp_path), "read_text", lambda _: pytest.fail("read radio state"))
+    with pytest.raises(ValueError, match="RTL433_SIMULATION_MODE"):
+        load_bridge_config()
 
-    assert config.simulation_mode is True
-    assert config.rtl433_command[1:3] == ["-u", "-c"]
-    assert "PiPhi-Synthetic" in config.rtl433_command[3]
 
-    reconfigured = reconfigure_bridge_config(config, frequency="915mhz")
-    assert reconfigured.simulation_mode is True
-    assert reconfigured.rtl433_command == config.rtl433_command
+@pytest.mark.parametrize("key", ["simulation_mode", "RTL433_SIMULATION_MODE"])
+def test_legacy_simulation_in_state_does_not_fall_back_to_radio(tmp_path, monkeypatch, key):
+    state = tmp_path / "radio.json"
+    state.write_text(f'{{"{key}":true,"frequency":"915M"}}')
+    monkeypatch.setenv("PIPHI_RTL433_STATE_PATH", str(state))
+    with pytest.raises(ValueError, match=key):
+        load_bridge_config()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{",
+        "[]",
+        "{}",
+        '{"frequency":"bad"}',
+        '{"frequency":"-915M"}',
+        '{"rtl433_protocols":"; ,;"}',
+        '{"frequency":null}',
+        '{"receiver_gain":false}',
+        '{"rtlsdr_device":""}',
+        '{"rtl433_protocols":"400"}',
+        '{"frequency":"915M","unknown":"secret"}',
+        '{"frequency":"bad","frequency":"915M"}',
+    ],
+)
+def test_invalid_state_never_falls_back_to_hardware(tmp_path, monkeypatch, text):
+    path = tmp_path / "radio.json"
+    path.write_text(text)
+    monkeypatch.setenv("PIPHI_RTL433_STATE_PATH", str(path))
+    with pytest.raises(ValueError, match="state") as error:
+        load_bridge_config()
+    assert "secret" not in str(error.value)
+
+
+def test_unreadable_state_is_not_first_boot(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIPHI_RTL433_STATE_PATH", str(tmp_path / "missing.json"))
+    assert load_bridge_config().frequency == "433.92M"
+    monkeypatch.setenv("PIPHI_RTL433_STATE_PATH", str(tmp_path))
+    with pytest.raises(ValueError, match="state"):
+        load_bridge_config()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:private@runtime.test/ingest/rtl433",
+        "https://runtime.test/?token=private",
+        "file:///private",
+        "http://runtime.test:bad/ingest/rtl433",
+        "http://runtime.test/#private",
+        "http://runtime.test:0/ingest/rtl433",
+        "http://runtime.test:65536/ingest/rtl433",
+    ],
+)
+def test_invalid_environment_destination_is_rejected_without_echoing_url(monkeypatch, url):
+    monkeypatch.setenv("RUNTIME_INGEST_URL", url)
+    monkeypatch.setenv("RTL433_INGEST_TOKEN", "private-token")
+    with pytest.raises(ValueError, match="RUNTIME_INGEST_URL") as error:
+        load_bridge_config()
+    assert "private" not in str(error.value)
+
+
+def test_token_overrides_case_variants_and_stays_private(monkeypatch):
+    monkeypatch.setenv("RTL433_INGEST_TOKEN", "private-token")
+    monkeypatch.setenv("BRIDGE_EXTRA_HEADERS_JSON", '{"x-piphi-bridge-token":"spoof"}')
+    monkeypatch.setenv("MQTT_PASSWORD", "private-password")
+    config = reconfigure_bridge_config(load_bridge_config(), frequency="915M")
+    assert config.extra_headers == {"X-PiPhi-Bridge-Token": "private-token"}
+    assert "private" not in repr(config)
 
 
 def test_load_bridge_config_builds_validated_command_and_headers(monkeypatch) -> None:
@@ -205,12 +273,46 @@ def test_parse_protocol_ids_accepts_commas_and_semicolons() -> None:
     assert parse_protocol_ids("40, 41; 42") == ("40", "41", "42")
 
 
-def test_parse_extra_headers_returns_empty_dict_for_invalid_json() -> None:
-    assert parse_extra_headers("{bad-json") == {}
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("RADIO_BAND", "-915M"),
+        ("RADIO_BAND", "91-5mhz"),
+        ("RADIO_BAND", "invalid"),
+        ("RTL433_PROTOCOLS", ","),
+        ("RTL433_PROTOCOLS", " ; , ; "),
+    ],
+)
+def test_invalid_radio_selection_never_enables_a_receiver(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError):
+        load_bridge_config()
 
 
-def test_parse_extra_headers_returns_empty_dict_for_non_object_json() -> None:
-    assert parse_extra_headers('["not", "an", "object"]') == {}
+def test_blank_protocols_and_friendly_band_are_still_supported():
+    assert parse_protocol_ids("  ") == ()
+    assert parse_frequency_selection("915-MHz") == ("915mhz", "")
+    assert resolve_frequency(radio_band="868_mhz") == "868M"
+    assert parse_extra_headers("") == {}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"Authorization":"private"',
+        '["private"]',
+        '"private"',
+        "null",
+        '{"Authorization":null}',
+        '{"Authorization":{"private":true}}',
+        '{"Authorization":"private","authorization":"other"}',
+    ],
+)
+def test_service_refuses_malformed_headers_without_disclosing_values(monkeypatch, raw):
+    monkeypatch.setenv("BRIDGE_EXTRA_HEADERS_JSON", raw)
+    with pytest.raises(ValueError, match="BRIDGE_EXTRA_HEADERS_JSON") as error:
+        load_bridge_config()
+    assert "private" not in str(error.value)
 
 
 def test_build_packet_topics_and_envelope() -> None:

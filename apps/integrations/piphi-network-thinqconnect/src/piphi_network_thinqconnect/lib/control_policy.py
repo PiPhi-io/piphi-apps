@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Never
 
 from fastapi import HTTPException
 
@@ -36,7 +36,6 @@ CONSEQUENTIAL_COMMANDS = frozenset(
 )
 
 BOUNDED_ADJUSTMENT_COMMANDS = frozenset({"set_brightness", "set_fan_speed"})
-CERTIFIED_SIMULATOR_MAPPING = "thinqconnect-sdk-1.0.14-simulator-v1"
 
 
 def command_risk(command: str) -> str:
@@ -47,35 +46,13 @@ def command_risk(command: str) -> str:
     return "consequential"
 
 
-def require_write_policy(
-    *,
-    command: str,
-    device: dict[str, Any],
-    latest_state: dict[str, Any],
-) -> None:
-    if command == "refresh":
-        return
-    if not device.get("simulation_mode"):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "live_write_unverified",
-                "message": "ThinQ writes remain simulator-only until a provider-authorized model mapping is qualified.",
-                "risk": command_risk(command),
-                "qualification": "unverified",
-            },
-        )
-    if latest_state.get("control_mapping_certification") != CERTIFIED_SIMULATOR_MAPPING:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "uncertified_control_mapping",
-                "message": "The selected control mapping is not certified by a frozen simulator fixture.",
-                "risk": command_risk(command),
-            },
-        )
-    if latest_state.get("online") is not True:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "precondition_failed", "precondition": "device_online"},
-        )
+def reject_write(command: str) -> Never:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "live_write_unverified",
+            "message": "ThinQ appliance writes are disabled pending provider qualification.",
+            "risk": command_risk(command),
+            "qualification": "unverified",
+        },
+    )

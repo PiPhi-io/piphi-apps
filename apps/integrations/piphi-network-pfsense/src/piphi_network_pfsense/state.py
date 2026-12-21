@@ -99,7 +99,6 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
         "alias": config.alias,
         "connection": {
             "base_url": config.base_url,
-            "simulation_mode": config.simulation_mode,
             "verify_tls": config.verify_tls,
             "insecure_transport": config.allow_insecure_transport,
             "custom_ca": bool(config.ca_bundle_path),
@@ -194,6 +193,15 @@ async def refresh_automation(request: AutomationActionRequest) -> dict[str, Any]
     }
 
 
+def _command_failure(exc: HTTPException | PfSenseError) -> dict[str, Any]:
+    failure: dict[str, Any] = {"error": str(exc), "retryable": False}
+    if isinstance(exc, PfSenseError):
+        failure["remediation"] = exc.remediation
+        if exc.remediation in {"verify_service_status", "verify_outcome"}:
+            failure["outcome"] = "unknown"
+    return failure
+
+
 @automations.action(
     "diagnostic_ping",
     label="Ping an allow-listed target from pfSense.",
@@ -237,7 +245,7 @@ async def diagnostic_ping_automation(
         append_runtime_event(
             "runtime.command.failed",
             entry,
-            {"command": "diagnostic_ping", "host": host, "error": str(exc)},
+            {"command": "diagnostic_ping", "host": host, **_command_failure(exc)},
         )
         raise
     append_runtime_event(
@@ -262,6 +270,8 @@ async def diagnostic_ping_automation(
     result_schema={
         "service": {"type": "string"},
         "running": {"type": ["boolean", "null"]},
+        "outcome": {"type": "string"},
+        "restart_verified": {"type": "boolean"},
     },
 )
 async def restart_service_automation(
@@ -285,20 +295,22 @@ async def restart_service_automation(
         append_runtime_event(
             "runtime.command.failed",
             entry,
-            {"command": "restart_service", "service": service_name, "error": str(exc)},
+            {"command": "restart_service", "service": service_name, **_command_failure(exc)},
         )
         raise
-    append_runtime_event(
-        "runtime.command.succeeded",
-        entry,
-        {"command": "restart_service", "service": service_name},
-    )
-    return {
+    # A running service may have been running before the request.
+    acceptance = {
         "command": "restart_service",
-        "config_id": config_id,
-        "device_id": str(entry["device_id"]),
         "service": service_name,
         "running": result.get("status"),
+        "outcome": "accepted",
+        "restart_verified": False,
+    }
+    append_runtime_event("runtime.command.succeeded", entry, acceptance)
+    return {
+        **acceptance,
+        "config_id": config_id,
+        "device_id": str(entry["device_id"]),
     }
 
 
@@ -329,7 +341,7 @@ async def start_service_automation(request: AutomationActionRequest) -> dict[str
         append_runtime_event(
             "runtime.command.failed",
             entry,
-            {"command": "start_service", "service": service_name, "error": str(exc)},
+            {"command": "start_service", "service": service_name, **_command_failure(exc)},
         )
         raise
     append_runtime_event(
@@ -371,7 +383,7 @@ async def wake_on_lan_automation(request: AutomationActionRequest) -> dict[str, 
         append_runtime_event(
             "runtime.command.failed",
             entry,
-            {"command": "wake_on_lan", "target_id": target_id, "error": str(exc)},
+            {"command": "wake_on_lan", "target_id": target_id, **_command_failure(exc)},
         )
         raise
     append_runtime_event(

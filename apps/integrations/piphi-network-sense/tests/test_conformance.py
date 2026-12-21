@@ -23,7 +23,7 @@ RUNTIME_HEADERS = dict(build_runtime_auth_headers(container_id="sense-test", int
 async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None:
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", RUNTIME_TOKEN)
     monkeypatch.setattr(service_module, "schedule_telemetry_delivery", lambda **_kwargs: None)
-    sense_service.client_factory = FakeSenseClient
+    monkeypatch.setattr(sense_service, "client_factory", FakeSenseClient)
     transport = httpx.ASGITransport(app=app)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

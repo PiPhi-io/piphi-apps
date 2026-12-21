@@ -12,14 +12,17 @@ from piphi_runtime_kit_python import (
     AutomationActionResult,
     AutomationRegistry,
     SQLiteAutomationIdempotencyStore,
+    RuntimeAuthContext,
     build_local_event_record,
     build_runtime_identity,
     create_runtime_starter,
     schedule_telemetry_delivery,
+    shutdown_background_tasks,
 )
 
 from .bacnet_client import BacnetReadError, BacnetReader, BacpypesReader, DeviceSnapshot
 from .contract import CAPABILITIES, COMMANDS
+from .runtime_auth import ScopedTelemetry, managed_auth, scope
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -44,6 +47,8 @@ bacnet_reader: BacnetReader = BacpypesReader()
 runtime_configs: dict[str, DeviceConfig] = {}
 poll_tasks: dict[str, asyncio.Task[None]] = {}
 poll_status: dict[str, dict[str, Any]] = {}
+config_lock = asyncio.Lock()
+pending_generation: int | None = None
 MAX_POLL_BACKOFF_SECONDS = 900.0
 POLL_JITTER_RATIO = 0.1
 
@@ -81,6 +86,8 @@ def append_runtime_event(
 
 
 def get_entry_or_404(config_id: str) -> dict[str, Any]:
+    if not scope.owns(registry):
+        raise HTTPException(503, "Runtime scope unavailable")
     entry = registry.get(config_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="unknown BACnet configuration")
@@ -128,6 +135,7 @@ def _store_snapshot(
     config_id: str,
     entry: dict[str, Any],
     snapshot: DeviceSnapshot,
+    auth: RuntimeAuthContext,
 ) -> None:
     state = _snapshot_state(
         snapshot,
@@ -155,8 +163,8 @@ def _store_snapshot(
         )
     schedule_telemetry_delivery(
         process_state=runtime.process_state,
-        telemetry_client=telemetry,
-        auth_context=runtime.auth,
+        telemetry_client=ScopedTelemetry(telemetry, registry, entry),
+        auth_context=auth,
         config_id=str(entry["config_id"]),
         device_id=str(entry["device_id"]),
         container_id=entry.get("container_id"),
@@ -170,17 +178,30 @@ async def _read_and_store(config_id: str) -> DeviceSnapshot:
     entry = registry.get(config_id)
     if config is None or entry is None:
         raise BacnetReadError("The BACnet configuration is no longer active.")
+    auth = managed_auth()
+    if auth is None or config.container_id != auth.container_id or entry.get("container_id") != auth.container_id:
+        raise HTTPException(503, "BACnet runtime scope unavailable")
     snapshot = await bacnet_reader.read_snapshot(config)
-    _store_snapshot(config_id, entry, snapshot)
+    if managed_auth() is not auth or registry.get(config_id) is not entry:
+        raise HTTPException(503, "BACnet runtime scope changed")
+    _store_snapshot(config_id, entry, snapshot, auth)
     return snapshot
 
 
 async def poll_once(config_id: str) -> bool:
+    auth = managed_auth()
+    original = registry.get(config_id)
+    if auth is None or original is None or original.get("container_id") != auth.container_id:
+        return False
     try:
         await _read_and_store(config_id)
         return True
+    except HTTPException:
+        return False
     except BacnetReadError:
         entry = registry.get(config_id)
+        if managed_auth() is not auth or entry is not original:
+            return False
         previous = poll_status.get(config_id, {})
         failed_at = datetime.now(tz=UTC).isoformat()
         failures = int(previous.get("consecutive_failures", 0)) + 1
@@ -256,6 +277,9 @@ async def _stop_poll_task(config_id: str) -> None:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    auth = managed_auth()
+    if auth is None or config.container_id != auth.container_id or not scope.owns(registry):
+        raise HTTPException(503, "BACnet runtime scope unavailable")
     config_id = str(config.config_id or config.id)
     previous = runtime_configs.get(config_id)
     if previous is not None and (
@@ -270,11 +294,15 @@ async def apply_config(config: DeviceConfig) -> None:
     # setup or reconfiguration therefore leaves the previous poller and snapshot
     # untouched.
     snapshot = await bacnet_reader.read_snapshot(config)
+    if managed_auth() is not auth:
+        raise HTTPException(503, "BACnet runtime scope changed")
     await _stop_poll_task(config_id)
+    if managed_auth() is not auth:
+        raise HTTPException(503, "BACnet runtime scope changed")
     entry = make_entry(config)
     registry.set(config_id, entry)
     runtime_configs[config_id] = config
-    _store_snapshot(config_id, entry, snapshot)
+    _store_snapshot(config_id, entry, snapshot, auth)
     append_runtime_event(
         "runtime.config.applied",
         entry,
@@ -287,11 +315,15 @@ async def apply_config(config: DeviceConfig) -> None:
 
 
 async def remove_config(config_id: str) -> bool:
+    auth = managed_auth()
+    original = registry.get(config_id)
+    if auth is None or original is None or original.get("container_id") != auth.container_id:
+        return False
     await _stop_poll_task(config_id)
+    if managed_auth() is not auth or registry.get(config_id) is not original:
+        return False
     runtime_configs.pop(config_id, None)
     poll_status.pop(config_id, None)
-    if not runtime_configs:
-        await bacnet_reader.close()
     entry = registry.remove(config_id)
     if entry is None:
         return False
@@ -300,6 +332,8 @@ async def remove_config(config_id: str) -> bool:
         entry,
         {"profile": entry.get("profile")},
     )
+    if not runtime_configs:
+        await bacnet_reader.close()
     return True
 
 
@@ -310,12 +344,18 @@ async def shutdown_runtime() -> None:
 
 
 async def reset_runtime_state() -> None:
+    global pending_generation
+    await shutdown_background_tasks(runtime.process_state, grace_period_seconds=0)
     await shutdown_runtime()
     runtime_configs.clear()
     poll_status.clear()
     registry.entries.clear()
     registry.state_snapshots.clear()
     registry.recent_events.clear()
+    pending_generation = None
+    runtime.set_current_generation(None)
+    runtime.auth.container_id = runtime.auth.internal_token = ""
+    scope.reset()
 
 
 async def _refresh_all_state() -> None:

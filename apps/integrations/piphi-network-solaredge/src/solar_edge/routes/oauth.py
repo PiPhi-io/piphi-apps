@@ -2,26 +2,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import AliasChoices, BaseModel, Field
 
+from ..runtime_auth import check_scope, managed_credentials
 from ..schemas import DeviceConfig
 from ..solaredge_client import SolarEdgeAuthenticationError, SolarEdgeClientError
 from ..state import apply_config, oauth_client, remove_config, solaredge_service
-from ..state import runtime
 
 router = APIRouter(tags=["oauth"])
 
 
 class OAuthStartRequest(BaseModel):
     config_id: str = Field(min_length=1, max_length=128)
-    container_id: str = Field(min_length=1, max_length=128)
+    container_id: str = Field(min_length=1, max_length=128, validation_alias=AliasChoices("container_id", "containerId"))
 
 
 @router.post("/oauth/start")
 async def oauth_start(payload: OAuthStartRequest) -> dict[str, Any]:
-    expected_container, _expected_token = runtime.auth.resolve()
-    if not expected_container or payload.container_id != expected_container:
+    if payload.container_id != managed_credentials()[0]:
         raise HTTPException(status_code=401, detail="Runtime container scope does not match OAuth request")
     try:
         authorization_url, state = oauth_client.begin(
@@ -40,12 +39,15 @@ async def oauth_start(payload: OAuthStartRequest) -> dict[str, Any]:
 
 @router.get("/oauth/callback")
 async def oauth_callback(
+    request: Request,
     code: str = Query(min_length=1),
     state: str = Query(min_length=1),
     site_id: int = Query(gt=0),
 ) -> dict[str, Any]:
+    container, _ = managed_credentials()
+    check_scope(request.query_params.multi_items(), container)
     try:
-        grant = await oauth_client.complete(state=state, code=code, site_id=site_id)
+        grant = await oauth_client.complete(state=state, code=code, site_id=site_id, container_id=container)
         await apply_config(DeviceConfig(
             id=grant.config_id,
             config_id=grant.config_id,

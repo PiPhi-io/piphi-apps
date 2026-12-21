@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from mqtt_peer import DeterministicMqttBroker, DeterministicMqttModule
 from pydantic import ValidationError
 
 from piphi_network_zigbee2mqtt.app import create_app
@@ -17,7 +18,6 @@ from piphi_network_zigbee2mqtt.bridge_models import (
 from piphi_network_zigbee2mqtt.commissioning import PermitJoinController
 from piphi_network_zigbee2mqtt.config_renderer import render_zigbee2mqtt_config
 from piphi_network_zigbee2mqtt.security import REDACTED, redact
-from piphi_network_zigbee2mqtt.simulation import DeterministicMqttBroker, DeterministicMqttModule
 
 
 @pytest.mark.anyio
@@ -30,7 +30,7 @@ async def test_production_auth_leaves_only_health_public(monkeypatch) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         assert (await client.get("/health")).status_code in {200, 503}
         assert (await client.get("/entities")).status_code == 503
-        monkeypatch.setenv("PIPHI_ZIGBEE2MQTT_SIDECAR_TOKEN", "sidecar-secret")
+        monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "sidecar-secret")
         assert (await client.get("/entities")).status_code == 401
         response = await client.get(
             "/entities", headers={"authorization": "Bearer sidecar-secret"}

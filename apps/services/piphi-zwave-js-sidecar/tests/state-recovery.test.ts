@@ -26,7 +26,6 @@ function transactionalFactory(): DriverSessionFactory {
       async removeFailedNode() {},
       async replaceFailedNode() { return true; },
       async backupNVM() { return Uint8Array.from([1]); },
-      async restoreNVM() {},
       async start() {
         if (shouldFail) throw new Error("replacement_start_failed");
         lifecycle = "ready";

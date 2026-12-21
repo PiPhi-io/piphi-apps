@@ -37,9 +37,13 @@ CONFIG = {
 
 
 @pytest.mark.anyio
-async def test_config_entities_feedback_reads_writes_and_persistence(fake_knx) -> None:
+async def test_config_entities_feedback_reads_writes_and_persistence(
+    fake_knx, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         response = await client.post("/config", json=CONFIG)
         assert response.status_code == 200
         fake = fake_knx.instances[0]
@@ -128,9 +132,13 @@ async def test_config_entities_feedback_reads_writes_and_persistence(fake_knx) -
 
 
 @pytest.mark.anyio
-async def test_write_validation_unknown_outcome_and_disconnect_event(fake_knx) -> None:
+async def test_write_validation_unknown_outcome_and_disconnect_event(
+    fake_knx, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         await client.post("/config", json=CONFIG)
         fake = fake_knx.instances[0]
         invalid = await client.post(
@@ -180,14 +188,16 @@ async def test_write_validation_unknown_outcome_and_disconnect_event(fake_knx) -
 
 @pytest.mark.anyio
 async def test_runtime_token_protects_operational_routes(fake_knx, monkeypatch) -> None:
-    monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED")
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "secret")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         assert (await client.get("/health")).status_code == 200
         assert (await client.get("/entities")).status_code == 401
         assert (
-            await client.get("/entities", headers={"X-PiPhi-Integration-Token": "secret"})
+            await client.get(
+                "/entities",
+                headers={"X-PiPhi-Integration-Token": "secret", "X-Container-Id": "test-container"},
+            )
         ).status_code == 200
 
 
@@ -195,7 +205,6 @@ async def test_runtime_token_protects_operational_routes(fake_knx, monkeypatch) 
 async def test_every_operational_route_denies_unauthenticated_requests(
     fake_knx, monkeypatch
 ) -> None:
-    monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED")
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "route-secret")
     transport = httpx.ASGITransport(app=app)
     routes = [
@@ -226,7 +235,6 @@ async def test_every_operational_route_denies_unauthenticated_requests(
 
 @pytest.mark.anyio
 async def test_missing_runtime_token_fails_closed(fake_knx, monkeypatch) -> None:
-    monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED")
     monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -235,9 +243,13 @@ async def test_missing_runtime_token_fails_closed(fake_knx, monkeypatch) -> None
 
 
 @pytest.mark.anyio
-async def test_diagnostics_state_and_restore(fake_knx) -> None:
+async def test_diagnostics_state_and_restore(
+    fake_knx, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         await client.post("/config", json=CONFIG)
         assert (await client.get("/diagnostics")).json()["diagnostics"]["sessions"][0]["connected"]
         assert (await client.get("/state")).json()["summary"]["active_config_count"] == 1
@@ -253,9 +265,13 @@ async def test_diagnostics_state_and_restore(fake_knx) -> None:
 
 
 @pytest.mark.anyio
-async def test_reconfigure_is_atomic_and_duplicate_endpoint_is_rejected(fake_knx) -> None:
+async def test_reconfigure_is_atomic_and_duplicate_endpoint_is_rejected(
+    fake_knx, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         assert (await client.post("/config", json=CONFIG)).status_code == 200
         original = manager.sessions["office"].client
 
@@ -272,9 +288,13 @@ async def test_reconfigure_is_atomic_and_duplicate_endpoint_is_rejected(fake_knx
 
 
 @pytest.mark.anyio
-async def test_config_snapshot_sync_removes_stale_configs(fake_knx) -> None:
+async def test_config_snapshot_sync_removes_stale_configs(
+    fake_knx, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         await client.post("/config", json=CONFIG)
         sync = await client.post(
             "/config/sync",
@@ -285,11 +305,15 @@ async def test_config_snapshot_sync_removes_stale_configs(fake_knx) -> None:
 
 
 @pytest.mark.anyio
-async def test_endpoint_reservation_blocks_concurrent_duplicate_config(fake_knx) -> None:
+async def test_endpoint_reservation_blocks_concurrent_duplicate_config(
+    fake_knx, core_headers,
+) -> None:
     fake_knx.start_gate = asyncio.Event()
     fake_knx.start_entered = asyncio.Event()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         first = asyncio.create_task(client.post("/config", json=CONFIG))
         await fake_knx.start_entered.wait()
         duplicate = await client.post("/config", json={**CONFIG, "id": "duplicate"})
@@ -300,11 +324,15 @@ async def test_endpoint_reservation_blocks_concurrent_duplicate_config(fake_knx)
 
 
 @pytest.mark.anyio
-async def test_config_lifecycle_serializes_same_identity(fake_knx) -> None:
+async def test_config_lifecycle_serializes_same_identity(
+    fake_knx, core_headers,
+) -> None:
     fake_knx.start_gate = asyncio.Event()
     fake_knx.start_entered = asyncio.Event()
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         applying = asyncio.create_task(client.post("/config", json=CONFIG))
         await fake_knx.start_entered.wait()
         conflicting = await client.post(
@@ -317,13 +345,17 @@ async def test_config_lifecycle_serializes_same_identity(fake_knx) -> None:
 
 
 @pytest.mark.anyio
-async def test_stable_redacted_group_identity_and_last_good_recovery(fake_knx) -> None:
+async def test_stable_redacted_group_identity_and_last_good_recovery(
+    fake_knx, core_headers,
+) -> None:
     fixed = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
     original_clock = manager.clock
     manager.clock = lambda: fixed
     try:
         transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver", headers=core_headers
+        ) as client:
             await client.post("/config", json=CONFIG)
             fake = fake_knx.instances[0]
             fake.receive("light", True)
@@ -349,9 +381,13 @@ async def test_stable_redacted_group_identity_and_last_good_recovery(fake_knx) -
 
 
 @pytest.mark.anyio
-async def test_persistence_failure_preserves_working_config(fake_knx, monkeypatch) -> None:
+async def test_persistence_failure_preserves_working_config(
+    fake_knx, monkeypatch, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         assert (await client.post("/config", json=CONFIG)).status_code == 200
         original = manager.sessions["office"]
 
@@ -370,9 +406,13 @@ async def test_persistence_failure_preserves_working_config(fake_knx, monkeypatc
 
 
 @pytest.mark.anyio
-async def test_operational_responses_do_not_expose_network_or_group_addresses(fake_knx) -> None:
+async def test_operational_responses_do_not_expose_network_or_group_addresses(
+    fake_knx, core_headers,
+) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         await client.post("/config", json=CONFIG)
         for path in ("/health", "/diagnostics", "/state", "/entities", "/events"):
             response = await client.get(path)

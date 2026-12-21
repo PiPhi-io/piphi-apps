@@ -95,9 +95,9 @@ func TestRemoveConfigCancelsTrackedPoller(t *testing.T) {
 		Address:  "11:22:33:AA:BB:CC",
 	})
 
-	removed := app.removeConfig("bedroom")
+	result, err := app.removeConfig("bedroom")
 
-	if !removed {
+	if err != nil || !result.Removed {
 		t.Fatalf("expected removeConfig to report removal")
 	}
 	if !cancelled {

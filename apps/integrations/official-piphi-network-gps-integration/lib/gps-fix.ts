@@ -145,11 +145,11 @@ export function toTimestampMs(value: unknown): number {
 }
 
 function isFreshSnapshot(
-  snapshot: SentenceSnapshotBase | null,
+  snapshot: { tsMs: number } | null,
   now: number,
   maxAgeMs = CURRENT_FIX_MAX_AGE_MS,
 ): boolean {
-  return Boolean(snapshot && typeof snapshot.tsMs === "number" && now - snapshot.tsMs <= maxAgeMs);
+  return Boolean(snapshot && snapshot.tsMs <= now && now - snapshot.tsMs <= maxAgeMs);
 }
 
 export function normalizeFixStatus(value: unknown): string {
@@ -274,10 +274,12 @@ export function createMergedFixSnapshot(fixState: FixState, now = Date.now()): M
   const freshGga = isFreshSnapshot(fixState.gga, now) ? fixState.gga : null;
   const freshGsa = isFreshSnapshot(fixState.gsa, now) ? fixState.gsa : null;
 
-  const coordinateCandidates = [freshRmc, freshGga]
+  // A GSA fix mode cannot validate coordinates from a void RMC sentence.
+  const coordinateCandidates = [freshRmc?.status === "valid" ? freshRmc : null, freshGga]
     .filter(
       (candidate): candidate is RmcSnapshot | GgaSnapshot =>
-        Boolean(candidate && candidate.latitude != null && candidate.longitude != null),
+        Boolean(candidate && candidate.latitude != null && candidate.longitude != null &&
+          candidate.tsMs >= (fixState.lastGoodFix?.tsMs ?? -Infinity)),
     )
     .sort((left, right) => right.tsMs - left.tsMs);
 
@@ -338,7 +340,7 @@ export function createMergedFixSnapshot(fixState: FixState, now = Date.now()): M
     };
   }
 
-  if (fixState.lastGoodFix && now - fixState.lastGoodFix.tsMs <= STALE_FIX_MAX_AGE_MS) {
+  if (fixState.lastGoodFix && isFreshSnapshot(fixState.lastGoodFix, now, STALE_FIX_MAX_AGE_MS)) {
     const staleFixAgeMs = now - fixState.lastGoodFix.tsMs;
     const metrics: FixMetrics = {
       ...fixState.lastGoodFix.metrics,
@@ -423,10 +425,14 @@ export function applyParsedSentenceToFixState(
       : null,
   };
 
-  if (parsed.sentenceId === "RMC") {
-    nextFixState.rmc = parseRmcSentence(parsed);
-  } else if (parsed.sentenceId === "GGA") {
-    nextFixState.gga = parseGgaSentence(parsed);
+  if (parsed.sentenceId === "RMC" || parsed.sentenceId === "GGA") {
+    const position = parsed.sentenceId === "RMC" ? parseRmcSentence(parsed) : parseGgaSentence(parsed);
+    // Reject before caching: a future position must not become live on a later monitor tick.
+    if (position.tsMs > now || position.tsMs < (fixState.lastGoodFix?.tsMs ?? -Infinity)) {
+      return { fixState, snapshot: null };
+    }
+    if (position.source === "rmc") nextFixState.rmc = position;
+    else nextFixState.gga = position;
   } else if (parsed.sentenceId === "GSA") {
     nextFixState.gsa = parseGsaSentence(parsed, now);
   } else {

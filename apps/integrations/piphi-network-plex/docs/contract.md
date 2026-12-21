@@ -46,6 +46,6 @@ Return `{"ok": true, ...}` for accepted commands. For validation failures, retur
 - `GET /state`
 - `GET /contract`
 - `GET /events`
-- `POST /telemetry/example`
+- `POST /telemetry/example` and `POST /telemetry/device/{config_id}/example` are retired (HTTP 410, `ok: false`). Neither sends telemetry.
 
 Keep `manifest.json`, the contract source file, and route handlers in sync.

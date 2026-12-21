@@ -35,5 +35,5 @@ USER piphi
 VOLUME ["/var/lib/piphi/octopus"]
 EXPOSE 4212
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["python", "-c", "import json,urllib.request;json.load(urllib.request.urlopen('http://127.0.0.1:4212/health',timeout=3))"]
-CMD ["uvicorn", "piphi_network_octopus_energy.main:app", "--host", "0.0.0.0", "--port", "4212", "--no-access-log"]
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_octopus_energy.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["python", "-m", "piphi_network_octopus_energy.main"]

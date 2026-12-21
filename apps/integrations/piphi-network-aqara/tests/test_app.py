@@ -5,6 +5,7 @@ import pytest
 from piphi_network_aqara import runtime as runtime_module
 from piphi_network_aqara.cloud.client import AqaraCloudAuthError
 from piphi_network_aqara.cloud.models import (
+    AqaraAuthTokens,
     AqaraCloudDevice,
     AqaraResourceInfo,
     AqaraResourceValue,
@@ -472,6 +473,35 @@ async def test_diagnostics_and_state_recursively_redact_canary_secrets_and_pii(a
     assert "person@example.test" not in diagnostics_text
     assert "Private room" not in diagnostics_text
     assert "private-open-id" not in diagnostics_text
+
+
+@pytest.mark.asyncio
+async def test_rotated_credentials_survive_restart(async_client, fake_cloud_client, monkeypatch):
+    did = "lumi.rotate"
+    fake_cloud_client.devices[did] = AqaraCloudDevice(did=did, name="Sensor", model="lumi.sensor_ht", state=1)
+    config = {
+        "id": "rotating", "did": did, "region": "us", "app_id": "app", "key_id": "key",
+        "app_key": "secret", "access_token": "old", "refresh_token": "single-use", "open_id": "owner",
+    }
+    (await async_client.post("/config", json=config)).raise_for_status()
+
+    async def read(credentials, **kwargs):
+        if credentials.access_token != "new":
+            raise AqaraCloudAuthError("expired")
+        return []
+
+    async def rotate(credentials):
+        assert credentials.refresh_token == "single-use"
+        return AqaraAuthTokens(access_token="new", refresh_token="next", open_id="owner", expires_in=3600)
+
+    monkeypatch.setattr(fake_cloud_client, "resource_values", read)
+    monkeypatch.setattr(fake_cloud_client, "refresh_access_token", rotate)
+    (await async_client.post("/command", json={"command": "refresh", "config_id": "rotating"})).raise_for_status()
+    await runtime_module.reset_runtime_state()
+    restored = runtime_module.config_store.load()["rotating"]
+    assert (restored["access_token"], restored["refresh_token"]) == ("new", "next")
+    await runtime_module.apply_config(runtime_module.AqaraCloudConfig.model_validate(restored))
+    assert len((await async_client.get("/entities")).json()["entities"]) == 1
 
 
 @pytest.mark.asyncio

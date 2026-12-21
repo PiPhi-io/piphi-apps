@@ -66,7 +66,14 @@ unsafe protection changes are excluded.
 
 ## Docker
 
+Fresh installs use the named volume `piphi-network-huawei-solar-data` so Docker
+copies the private `/app/data` directory (10001:10001, mode 0700) into empty
+storage. On replacement, retain the existing mount at `/app/data`, including
+legacy binds such as `/var/lib/piphi/huawei-solar`. The worker needs write
+access as UID 10001 to that directory and its `automation-actions.sqlite3`
+ledger to preserve command replay.
+
 ```bash
 docker build -t ghcr.io/piphi-io/piphi-network-huawei-solar:0.2.0 .
-docker run --rm -p 4213:4213 ghcr.io/piphi-io/piphi-network-huawei-solar:0.2.0
+docker run --rm -p 4213:4213 -v piphi-network-huawei-solar-data:/app/data ghcr.io/piphi-io/piphi-network-huawei-solar:0.2.0
 ```

@@ -13,8 +13,8 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 
-from piphi_network_tesla_ev.app import _fake_transport, service
-from piphi_network_tesla_ev.fake_fleet import ACCOUNT_SUBJECT, VIN
+from piphi_network_tesla_ev.app import service
+from fake_fleet import ACCOUNT_SUBJECT, VIN, FakeFleetTransport
 from piphi_network_tesla_ev.tesla import TeslaAPIError
 
 
@@ -103,6 +103,7 @@ async def test_oauth_scope_selection_matches_requested_features(
     ],
 )
 async def test_oauth_callback_failures_are_typed_and_state_is_single_use(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
     status: int,
     payload: dict[str, str],
@@ -110,7 +111,6 @@ async def test_oauth_callback_failures_are_typed_and_state_is_single_use(
     category: str,
 ) -> None:
     """Adapt HA's OAuth error matrix without leaking provider response bodies."""
-    assert _fake_transport is not None
     state, _ = await start_oauth(client)
     _fake_transport.inject("/oauth2/v3/token", status, payload)
 
@@ -131,10 +131,10 @@ async def test_oauth_callback_failures_are_typed_and_state_is_single_use(
 
 @pytest.mark.anyio
 async def test_initial_setup_failure_leaves_no_partial_entry(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """Follow HA's setup-error tests and prove connect-before-save semantics."""
-    assert _fake_transport is not None
     session = await oauth_session(client)
     _fake_transport.inject("/api/1/vehicles", 500, {"error": "outage"})
 
@@ -182,10 +182,10 @@ async def test_reauthentication_flow_updates_only_the_existing_account(
 
 @pytest.mark.anyio
 async def test_rate_limit_without_retry_after_is_not_sticky(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """Mirror HA's no-After case: preserve state but try next scheduled refresh."""
-    assert _fake_transport is not None
     await configure(client)
     device = only_device()
     good = await service.refresh("account-1", device)
@@ -202,16 +202,21 @@ async def test_rate_limit_without_retry_after_is_not_sticky(
     assert len(_fake_transport.requests) > calls_after_failure
     assert recovered["vehicleState"] == "asleep"
     assert recovered["errorCategory"] is None
-    assert recovered["dataQuality"] == "cached"
-    assert recovered["stale"] is True
+    # The retry succeeded, but the provider still returned the original sample.
+    assert recovered["dataQuality"] == "last_known" and recovered["stale"]
+    assert recovered["observedAt"] is None and recovered["lastRefreshAt"] == good["lastRefreshAt"]
+    _fake_transport.clock.advance(1)
+    newer = await service.refresh("account-1", device)
+    assert newer["dataQuality"] == "cached" and newer["stale"]
+    assert newer["observedAt"] != good["observedAt"]
 
 
 @pytest.mark.anyio
 async def test_asleep_force_live_still_uses_cached_data_and_never_wakes(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """Preserve HA's sleep-first principle even when a caller requests freshness."""
-    assert _fake_transport is not None
     await configure(client)
     await service.refresh("account-1", only_device(), force_live=True)
     paths = [request["path"] for request in _fake_transport.requests]
@@ -222,10 +227,10 @@ async def test_asleep_force_live_still_uses_cached_data_and_never_wakes(
 
 @pytest.mark.anyio
 async def test_diagnostics_are_redacted_and_keep_live_boundary_explicit(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """Use HA's diagnostics snapshot idea with explicit secret/privacy canaries."""
-    assert _fake_transport is not None
     await configure(client)
     response = await client.get("/diagnostics", headers=HEADERS)
     assert response.status_code == 200
@@ -236,17 +241,17 @@ async def test_diagnostics_are_redacted_and_keep_live_boundary_explicit(
     assert _fake_transport.valid_refresh_token not in rendered
     assert "fixture-secret" not in rendered
     assert response.json()["diagnostics"]["qualification"] == {
-        "simulator": True,
+        "simulator": False,
         "live_account": False,
     }
 
 
 @pytest.mark.anyio
 async def test_invalid_command_target_fails_before_provider_request(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """Adapt HA's unknown-device service test to PiPhi command targeting."""
-    assert _fake_transport is not None
     await configure(client)
     before = len(_fake_transport.requests)
     response = await client.post(
@@ -265,10 +270,10 @@ async def test_invalid_command_target_fails_before_provider_request(
 
 @pytest.mark.anyio
 async def test_idempotent_wake_replay_never_sends_a_second_command(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """Match HA's service-call assertions while enforcing PiPhi idempotency."""
-    assert _fake_transport is not None
     await configure(
         client,
         oauth_options={"enable_wake": True},
@@ -298,10 +303,10 @@ async def test_idempotent_wake_replay_never_sends_a_second_command(
 
 @pytest.mark.anyio
 async def test_wake_auth_failure_is_not_blindly_retried(
+    _fake_transport: FakeFleetTransport,
     client: httpx.AsyncClient,
 ) -> None:
     """A mutating command follows HA's fail-closed service pattern, without retry."""
-    assert _fake_transport is not None
     await configure(
         client,
         oauth_options={"enable_wake": True},

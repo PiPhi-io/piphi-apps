@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import socket
+import time
+from contextlib import closing, suppress
 from typing import Any
 
 from fastapi import APIRouter
@@ -10,6 +11,7 @@ from piphi_runtime_kit_python import (
     build_discovery_response,
     normalize_discovery_inputs,
 )
+from wled import WLEDError
 from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
 
 from ..contract import CONFIG_SCHEMA
@@ -37,24 +39,28 @@ class _Listener(ServiceListener):
 
 def _browse() -> set[str]:
     listener = _Listener()
-    zc = Zeroconf()
-    browser = ServiceBrowser(zc, SERVICE, listener)
-    try:
-        import time
-
-        time.sleep(2)
-        return set(list(listener.hosts)[:32])
-    finally:
-        browser.cancel()
-        zc.close()
+    with closing(Zeroconf()) as zc:
+        browser = ServiceBrowser(zc, SERVICE, listener)
+        try:
+            time.sleep(2)
+            return set(list(listener.hosts)[:32])
+        finally:
+            browser.cancel()
 
 
 async def _probe(host: str) -> dict[str, Any] | None:
+    client = None
     try:
-        device = await asyncio.wait_for(SafeWLEDClient(local_endpoint(host)).update(), timeout=12)
+        client = SafeWLEDClient(local_endpoint(host))
+        device = await asyncio.wait_for(client.update(), timeout=12)
         mac = normalize_mac(device.info.mac_address)
-    except (OSError, TimeoutError, ValueError, socket.gaierror):
+    except (OSError, ValueError, WLEDError):
         return None
+    finally:
+        if client is not None:
+            # A transport error during cleanup must not mask probe cancellation.
+            with suppress(OSError, WLEDError):
+                await client.close()
     return {
         "id": f"wled-{mac}",
         "device_id": f"wled-{mac}",

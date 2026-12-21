@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python import (
     RuntimeConfig,
     RuntimeConfigSnapshot,
@@ -10,18 +10,22 @@ from piphi_runtime_kit_python import (
     build_config_remove_response,
     validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
+from pydantic import AliasChoices, Field
 
-from ..schemas import DeviceConfig
+from ..schemas import DeviceConfig, check_legacy_selection
 from ..state import (
     apply_config,
     config_sync,
+    preflight_config,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
+
+
+class ScopedSnapshot(RuntimeConfigSnapshot):
+    container_id: str = Field(validation_alias=AliasChoices("container_id", "containerId"))
 
 
 async def _apply_typed_config(config: RuntimeConfig) -> None:
@@ -30,21 +34,37 @@ async def _apply_typed_config(config: RuntimeConfig) -> None:
 
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    payload = payload.model_copy(update=request.state.runtime_scope)
+    preflight_config(payload)
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
         container_id=payload.container_id,
-        metadata={"host": payload.host, "alias": payload.alias, "simulation_mode": payload.simulation_mode},
+        metadata={"host": payload.host, "alias": payload.alias, "simulation_mode": False},
     )
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
+async def sync_config(snapshot: ScopedSnapshot, request: Request):
+    try:
+        check_legacy_selection(snapshot.model_extra)
+        typed_configs = [
+            config.model_copy(update=request.state.runtime_scope)
+            for config in validate_typed_configs(snapshot.configs, DeviceConfig)
+        ]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid printer configuration") from exc
+    seen_ids: set[str] = set()
+    seen_serials: set[str | None] = set()
+    for config in typed_configs:
+        preflight_config(config)
+        key = config.config_id or config.id
+        if key in seen_ids or config.serial in seen_serials:
+            raise HTTPException(status_code=409, detail="Duplicate printer target")
+        seen_ids.add(key)
+        seen_serials.add(config.serial)
     return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
+        snapshot=snapshot.model_copy(update={**request.state.runtime_scope, "configs": typed_configs}),
         active_config_ids=registry.ids(),
         apply_config=_apply_typed_config,
         remove_config=remove_config,

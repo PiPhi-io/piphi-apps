@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -14,6 +15,45 @@ from piphi_network_weatherxm.weatherxm import WeatherXMError, WeatherXMReading
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("timestamp", ["not-a-date", "0001-01-01T00:00:00+01:00"])
+async def test_provider_timestamp_failure_rejects_setup_and_preserves_last_reading(
+    monkeypatch: pytest.MonkeyPatch, timestamp: str
+) -> None:
+    config = DeviceConfig(id="timestamp", station_id="station-time", api_token="canary-token")
+    weather = {"timestamp": timestamp, "temperature": 99}
+
+    async def get(self, url, **kwargs):
+        return httpx.Response(
+            200, request=httpx.Request("GET", url),
+            json={"id": "station-time", "current_weather": weather},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    with pytest.raises(HTTPException) as raised:
+        await state.apply_config(config)
+    assert raised.value.status_code == 422
+    assert raised.value.detail == "WeatherXM validation failed (provider_contract)"
+    assert state.registry.get(config.id) is None
+    assert config.id not in state._poll_tasks
+
+    weather.update(timestamp=datetime.now(UTC).isoformat(), temperature=18)
+    await state.apply_config(config)
+    try:
+        entry = state.get_entry_or_404(config.id)
+        last_success = entry["last_success_at"]
+        weather.update(timestamp=timestamp, temperature=99)
+        snapshot = await state.refresh_entry(entry)
+        assert snapshot["error_class"] == "provider_contract"
+        assert snapshot["connected"] is False
+        assert snapshot["available"] is False
+        assert snapshot["stale"] is True
+        assert snapshot["temperature_c"] == 18
+        assert snapshot["last_success_at"] == last_success
+    finally:
+        await state.remove_config(config.id)
 
 
 class FakeClient:
@@ -37,6 +77,26 @@ class FakeClient:
 
     async def close(self) -> None:
         pass
+
+
+@pytest.mark.anyio
+async def test_invalid_client_metrics_rejected_before_activation(monkeypatch: pytest.MonkeyPatch) -> None:
+    class InvalidClient(FakeClient):
+        async def latest_reading(self, station_id: str) -> WeatherXMReading:
+            reading = await super().latest_reading(station_id)
+            reading.metrics["temperature_c"] = float("nan")
+            return reading
+
+    monkeypatch.setattr(state, "WeatherXMClient", InvalidClient)
+    try:
+        with pytest.raises(HTTPException) as rejected:
+            await state.apply_config(DeviceConfig(id="invalid", station_id="roof", api_token="token"))
+        assert rejected.value.status_code == 422
+        assert "provider_contract" in rejected.value.detail
+        assert state.registry.get("invalid") is None
+        assert "invalid" not in state._poll_tasks
+    finally:
+        await state.remove_config("invalid")
 
 
 @pytest.mark.anyio
@@ -134,7 +194,7 @@ def test_production_config_rejects_arbitrary_base_url() -> None:
         DeviceConfig(id="ssrf", station_id="station", api_token="token", base_url="http://169.254.169.254/latest")
 
 
-def test_explicit_test_mode_allows_only_loopback_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_legacy_test_flag_cannot_enable_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PIPHI_ALLOW_TEST_BASE_URL", "1")
-    config = DeviceConfig(id="local", station_id="station", api_token="token", base_url="http://localhost:9000/api/v1")
-    assert config.base_url == "http://localhost:9000/api/v1"
+    with pytest.raises(ValueError, match="fixed to the WeatherXM"):
+        DeviceConfig(id="local", station_id="station", api_token="token", base_url="http://localhost:9000/api/v1")

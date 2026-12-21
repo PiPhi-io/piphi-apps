@@ -8,11 +8,11 @@ import pytest
 from piphi_network_i2c import sensors
 
 
-def test_require_mock_enabled_raises_without_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unconfigured_backend_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_MOCK_HARDWARE", raising=False)
 
-    with pytest.raises(RuntimeError, match="Mock hardware is disabled"):
-        sensors.require_mock_enabled()
+    with pytest.raises(sensors.BackendUnavailable):
+        sensors.read_state(sensors.SensorConfig())
 
 
 def test_scan_blinka_i2c_addresses_returns_empty_when_board_missing(
@@ -27,12 +27,13 @@ def test_scan_blinka_i2c_addresses_returns_empty_when_board_missing(
     assert addresses == []
 
 
-def test_hardware_diagnostics_advertises_mock_only() -> None:
+def test_hardware_diagnostics_reports_no_available_backend() -> None:
     diagnostics = sensors.hardware_diagnostics()
 
     assert diagnostics == {
-        "default_adapter": "mock",
-        "supported_adapters": ["mock"],
+        "default_adapter": None,
+        "supported_adapters": [],
+        "status": "implementation-blocked",
         "mock_enabled": False,
     }
 
@@ -44,7 +45,7 @@ def test_parse_address_supports_hex_and_decimal() -> None:
 
 def test_discover_devices_uses_verified_chip_id(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sensors, "read_bosch_chip_id", lambda config, address: 0x61)
-    devices = sensors.discover_devices(
+    devices = sensors._experimental_discovery(
         sensors.SensorConfig(adapter="linux_i2c", bus=1, address=0x76, sensor_model="auto")
     )
 
@@ -61,7 +62,7 @@ def test_read_state_routes_explicit_pmsa003i_without_address_guessing(
         lambda config: {"connected": True, "sensor_model": "pmsa003i", "pm2_5_standard_ugm3": 11},
     )
 
-    payload = sensors.read_state(
+    payload = sensors._experimental_read(
         sensors.SensorConfig(adapter="mcp2221a", bus=1, address=0x12, sensor_model="pmsa003i")
     )
 
@@ -72,7 +73,7 @@ def test_read_state_routes_explicit_pmsa003i_without_address_guessing(
 def test_discovery_drops_wrong_explicit_bosch_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sensors, "read_bosch_chip_id", lambda config, address: 0x61)
 
-    devices = sensors.discover_devices(
+    devices = sensors._experimental_discovery(
         sensors.SensorConfig(adapter="linux_i2c", bus=1, address=0x76, sensor_model="bme280")
     )
 
@@ -87,7 +88,7 @@ def test_generic_normal_read_never_scans_bus(monkeypatch: pytest.MonkeyPatch) ->
     )
 
     with pytest.raises(RuntimeError, match="Generic I2C reads are unsupported"):
-        sensors.read_state(
+        sensors._experimental_read(
             sensors.SensorConfig(
                 adapter="linux_i2c",
                 bus=1,
@@ -106,7 +107,7 @@ def test_auto_normal_read_without_target_never_scans_bus(monkeypatch: pytest.Mon
     )
 
     with pytest.raises(RuntimeError, match="Generic I2C reads are unsupported"):
-        sensors.read_state(
+        sensors._experimental_read(
             sensors.SensorConfig(
                 adapter="linux_i2c",
                 bus=1,
@@ -118,7 +119,7 @@ def test_auto_normal_read_without_target_never_scans_bus(monkeypatch: pytest.Mon
 
 def test_generic_explicit_target_discovery_requires_maintenance_scan() -> None:
     with pytest.raises(RuntimeError, match="cannot safely verify"):
-        sensors.discover_devices(
+        sensors._experimental_discovery(
             sensors.SensorConfig(
                 adapter="linux_i2c",
                 bus=1,
@@ -139,7 +140,7 @@ def test_generic_full_bus_scan_requires_explicit_maintenance_opt_in(
         lambda config: scans.append((config.adapter, config.bus)) or [0x40],
     )
 
-    devices = sensors.discover_devices(
+    devices = sensors._experimental_discovery(
         sensors.SensorConfig(
             adapter="linux_i2c",
             bus=3,
@@ -157,10 +158,10 @@ def test_i2c_discovery_ids_include_adapter_bus_and_address(
 ) -> None:
     monkeypatch.setattr(sensors, "read_bosch_chip_id", lambda config, address: 0x60)
 
-    bus_one = sensors.discover_devices(
+    bus_one = sensors._experimental_discovery(
         sensors.SensorConfig(adapter="linux_i2c", bus=1, address=0x76, sensor_model="auto")
     )[0]
-    bus_two = sensors.discover_devices(
+    bus_two = sensors._experimental_discovery(
         sensors.SensorConfig(adapter="linux_i2c", bus=2, address=0x76, sensor_model="auto")
     )[0]
 
@@ -171,7 +172,7 @@ def test_i2c_discovery_ids_include_adapter_bus_and_address(
 
 def test_normalize_config_rejects_ranges_and_ignored_bus_combinations() -> None:
     with pytest.raises(ValueError, match="0x03..0x77"):
-        sensors.normalize_config({"address": "0x78", "sensor_model": "generic"})
+        sensors.normalize_config({"adapter": "mock", "address": "0x78", "sensor_model": "generic"})
     with pytest.raises(ValueError, match="Unsupported I2C adapter"):
         sensors.normalize_config({"adapter": "ft232h", "bus": 2, "sensor_model": "generic"})
 
@@ -196,12 +197,12 @@ def test_preflight_rejects_permission_and_kernel_driver_without_mutation(
     )
     monkeypatch.setattr(sensors.os, "access", lambda *_args: False)
     with pytest.raises(PermissionError, match="not readable/writable"):
-        sensors.preflight_target(config, dev_root=dev, sys_root=sys_root)
+        sensors._experimental_preflight(config, dev_root=dev, sys_root=sys_root)
     monkeypatch.setattr(sensors.os, "access", lambda *_args: True)
     driver = sys_root / "bus" / "i2c" / "devices" / "1-0076" / "driver"
     driver.mkdir(parents=True)
     with pytest.raises(BlockingIOError, match="automatic unbind is forbidden"):
-        sensors.preflight_target(config, dev_root=dev, sys_root=sys_root)
+        sensors._experimental_preflight(config, dev_root=dev, sys_root=sys_root)
 
 
 def test_adapter_identity_is_stable_opaque_and_excludes_raw_id() -> None:
@@ -219,7 +220,7 @@ def test_auto_detected_model_is_reported_effectively(monkeypatch: pytest.MonkeyP
         lambda config: {"connected": True, "sensor_model": config.sensor_model},
     )
 
-    payload = sensors.read_state(
+    payload = sensors._experimental_read(
         sensors.SensorConfig(adapter="linux_i2c", address=0x76, sensor_model="auto")
     )
 

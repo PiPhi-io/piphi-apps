@@ -27,13 +27,14 @@ class FakeClient:
         self.auth_calls = 0
         self.read_calls = []
         self.closed = False
+        self.observed = dt.datetime.now(dt.timezone.utc).isoformat()
 
     async def authenticate(self, _config):
         self.auth_calls += 1
 
     async def read(self, *, include_summary):
         self.read_calls.append(include_summary)
-        return SolarEdgeReading(1234567, "Home solar", "Active", None, "W", 3200.0, 1400.0, -1800.0, None, None, today_energy_kwh=12.4)
+        return SolarEdgeReading(1234567, "Home solar", "Active", self.observed, "W", 3200.0, 1400.0, -1800.0, None, None, today_energy_kwh=12.4)
 
     async def close(self):
         self.closed = True
@@ -126,7 +127,7 @@ async def test_daily_counter_reset_never_creates_negative_statistics(monkeypatch
         async def read(self, *, include_summary):
             value = 5.0 if not self.read_calls else 1.0
             self.read_calls.append(include_summary)
-            return SolarEdgeReading(1234567, "Home", "Active", f"2026-11-2{8 + len(self.read_calls)}T00:00:00+00:00", "W", 1.0, None, None, None, None, today_energy_kwh=value)
+            return SolarEdgeReading(1234567, "Home", "Active", self.observed, "W", 1.0, None, None, None, None, today_energy_kwh=value)
 
     client = ResetClient()
     registry = FakeRegistry()
@@ -156,7 +157,6 @@ async def test_failed_read_preserves_last_values_and_sends_failure_heartbeat(mon
     active = service_module.ActiveSession(
         config=config(), client=FailingClient(),
         entry={"config_id": "site-one", "device_id": "solaredge-1234567", "container_id": "container-1"},
-        credentials_key="redacted-fingerprint",
     )
     service._active = {"site-one": active}
 

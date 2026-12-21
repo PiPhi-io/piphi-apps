@@ -7,7 +7,6 @@ import {
   cancelExclusion,
   createNVMBackup,
   reconcileFailedNode,
-  restoreNVMBackup,
 } from "../state.js";
 
 export function registerAdminRoutes(app: FastifyInstance): void {
@@ -27,10 +26,13 @@ export function registerAdminRoutes(app: FastifyInstance): void {
     if (request.body?.confirmation !== `remove-failed:${nodeId}`) return reply.code(400).send({ ok: false, error: "remove_failed_confirmation_required" });
     return reconcileFailedNode("remove", nodeId);
   });
-  app.post<{ Params: { nodeId: string }; Body: { confirmation?: string; dsk?: string; security_classes?: string[] } }>("/v1/admin/nodes/:nodeId/replace-failed", async (request, reply) => {
+  app.post<{ Params: { nodeId: string }; Body: { confirmation?: string; dsk?: string; security_classes?: string[]; timeout_seconds?: number } }>("/v1/admin/nodes/:nodeId/replace-failed", async (request, reply) => {
     const nodeId = boundedNodeId(request.params.nodeId);
     if (request.body?.confirmation !== `replace-failed:${nodeId}`) return reply.code(400).send({ ok: false, error: "replace_failed_confirmation_required" });
-    return reply.code(202).send(await reconcileFailedNode("replace", nodeId, { dsk: request.body.dsk ?? "", security_classes: request.body.security_classes ?? [] }));
+    return reply.code(202).send(await reconcileFailedNode("replace", nodeId, {
+      dsk: request.body.dsk ?? "", security_classes: request.body.security_classes ?? [],
+      timeout_seconds: boundedTimeout(request.body.timeout_seconds),
+    }));
   });
   app.post<{ Body: { confirmation?: string } }>("/v1/admin/nvm/backups", async (request, reply) => {
     if (request.body?.confirmation !== "backup-controller-nvm") return reply.code(400).send({ ok: false, error: "nvm_backup_confirmation_required" });
@@ -38,13 +40,14 @@ export function registerAdminRoutes(app: FastifyInstance): void {
   });
   app.post<{ Params: { backupId: string }; Body: { confirmation?: string } }>("/v1/admin/nvm/backups/:backupId/restore", async (request, reply) => {
     if (!/^[a-zA-Z0-9-]{1,100}$/.test(request.params.backupId)) return reply.code(400).send({ ok: false, error: "backup_id_invalid" });
-    return reply.code(202).send(await restoreNVMBackup(request.params.backupId, request.body?.confirmation ?? ""));
+    // A cached controller snapshot cannot attest identity after a destructive restore.
+    return reply.code(501).send({ ok: false, error: "nvm_restore_disabled", retryable: false });
   });
 }
 
 function boundedTimeout(value: unknown): number {
   const parsed = Number(value ?? 60);
-  if (!Number.isInteger(parsed) || parsed < 15 || parsed > 300) throw new Error("administration_timeout_invalid");
+  if (!Number.isInteger(parsed) || parsed < 15 || parsed > 300) throw Object.assign(new Error("administration_timeout_invalid"), { statusCode: 400 });
   return parsed;
 }
 

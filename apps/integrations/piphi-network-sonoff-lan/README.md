@@ -22,7 +22,9 @@ pdm run pytest
 pdm run python scripts/validate.py
 ```
 
-The runtime listens on port `4202` by default and exposes the common PiPhi runtime route contract:
+The image and its health check use `PORT` (default `4202`). Managed host networking binds HTTP to `127.0.0.1`; manual and bridge launches bind to `0.0.0.0`. This setting does not change the device's DIY Mode port.
+
+The runtime exposes the common PiPhi runtime route contract:
 
 - `GET /health`
 - `GET /diagnostics`

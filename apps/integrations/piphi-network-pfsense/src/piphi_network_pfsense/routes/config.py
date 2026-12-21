@@ -65,7 +65,6 @@ async def configure(payload: DeviceConfig, request: Request) -> Any:
             "alias": payload.alias,
             "api": "pfrest-v2",
             "read_only": payload.read_only,
-            "simulation_mode": payload.simulation_mode,
         },
     )
 

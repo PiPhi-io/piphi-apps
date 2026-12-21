@@ -27,9 +27,10 @@ export async function loadPersistedConfigs(): Promise<ActiveConfig[]> {
 export async function persistConfigs(configs: ActiveConfig[]): Promise<void> {
   const path = configPath();
   const temporary = `${path}.tmp`;
-  const safeConfigs = configs.map(({ configId, deviceId, integrationId, path, containerId, configName }) => ({
+  const safeConfigs = configs.map(({ configId, deviceId, receiverId, integrationId, path, containerId, configName }) => ({
     configId,
     deviceId,
+    receiverId,
     integrationId,
     path,
     containerId,

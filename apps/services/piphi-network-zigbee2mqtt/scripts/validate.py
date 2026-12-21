@@ -8,7 +8,8 @@ from piphi_network_zigbee2mqtt.contract import COMMANDS, ENDPOINTS, REQUIRED_END
 from piphi_network_zigbee2mqtt.settings import INTEGRATION_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
-manifest = json.loads((ROOT / "src" / "manifest.json").read_text())
+manifest_path = ROOT / "src" / "manifest.json"
+manifest = json.loads(manifest_path.read_text())
 app_metadata = json.loads((ROOT / "piphi-app.json").read_text())
 pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
 behavior_path = ROOT / "src" / "behaviors.json"
@@ -43,9 +44,9 @@ if (
 ):
     errors.append("Linux runtime image must match the GHCR release target")
 
-if manifest.get("$schema") != "./schema/piphi-manifest.schema.json":
-    errors.append("manifest must reference ./schema/piphi-manifest.schema.json")
-if not (ROOT / "schema" / "piphi-manifest.schema.json").exists():
+if manifest.get("$schema") != "../schema/piphi-manifest.schema.json":
+    errors.append("manifest must reference ../schema/piphi-manifest.schema.json")
+elif not (manifest_path.parent / manifest["$schema"]).is_file():
     errors.append("schema/piphi-manifest.schema.json is missing")
 
 for key in REQUIRED_ENDPOINTS:

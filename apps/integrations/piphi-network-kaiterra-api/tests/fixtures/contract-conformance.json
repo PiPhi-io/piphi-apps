@@ -81,7 +81,7 @@
         "contract_version": "automation.runtime.command.v1",
         "command": "refresh",
         "target": {
-          "device_id": "00000000-0031-0101-0000-00007e57c0de",
+          "device_id": "piphi-network-kaiterra-api:db4f43e653aeb0f6efa3fea072c8a4a1",
           "config_id": "kaiterra-sensedge"
         },
         "params": {},

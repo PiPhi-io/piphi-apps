@@ -14,7 +14,7 @@
     { "id": "refresh", "kind": "action", "status": "implemented", "scope": "all commissioned endpoints", "risk": "read_only" },
     { "id": "turn_on", "kind": "action", "status": "implemented", "scope": "On/Off cluster", "risk": "bounded_mutation", "idempotent": true },
     { "id": "turn_off", "kind": "action", "status": "implemented", "scope": "On/Off cluster", "risk": "bounded_mutation", "idempotent": true },
-    { "id": "toggle", "kind": "action", "status": "implemented", "scope": "On/Off cluster", "risk": "bounded_mutation", "idempotent": false },
+    { "id": "toggle", "kind": "action", "status": "excluded", "scope": "On/Off cluster", "reason": "No durable target-bound toggle intent" },
     { "id": "matter_event", "kind": "event", "status": "implemented", "scope": "subscribed Matter events", "source": "matterjs-server node_event" },
     { "id": "ble_wifi_commissioning", "kind": "administration", "status": "implemented", "scope": "factory-reset Wi-Fi Matter devices", "source": "Matter BLE PASE and Network Commissioning", "risk": "disabled by default; write-only credentials held in a unique temporary Matter Server slot and cleared after every attempt" },
     { "id": "thread_commissioning", "kind": "administration", "status": "excluded", "scope": "Thread Matter devices", "reason": "Separate border-router, credentials, and physical qualification workstream" },

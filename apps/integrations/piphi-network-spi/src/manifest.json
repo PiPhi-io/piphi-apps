@@ -1,10 +1,17 @@
 {
   "manifest_version": "1.0",
+  "marketplace": {
+    "access_declared": true,
+    "access": [
+      {"id": "persistent_data", "label": "Automation replay receipts", "reason": "Keeps replay receipts locally to prevent duplicate SPI requests after restart.", "required": true}
+    ]
+  },
+  "kind": "integration",
   "id": "piphi-network-spi",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "implementation-blocked", "activation": "implementation-blocked", "windows_backends": [], "requirements": ["implemented-physical-spi-backend"], "notes": "Physical SPI backends are intentionally disabled; only explicit mock protocol fixtures are supported.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "native", "windows": "native", "macos": "native"}, "preference_reason": "Linux documents spidev userspace SPI; USB-to-SPI via PyFtdi needs native libusb and its Windows support is explicitly untested/unofficial. Evidence: https://docs.kernel.org/spi/spidev.html; https://eblot.github.io/pyftdi/installation.html. Inference/limits: docs/backend-research.json#piphi-network-spi; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "not-implemented", "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding. Preserve the existing implementation block. Native exact spidev/chip-select owner with explicit mode/clock limits and governed permissions.", "remaining_work": ["Implement exact bus/chip-select identity and permission preflight.", "Replace default-board selection with bounded sensor transactions and exclusive leases.", "Add bus/permission fixtures before selected-hardware qualification.", "Choose and qualify a real desktop bridge/driver on each OS. No internal desktop SPI bus or Windows FTDI compatibility is claimed.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Preserve the existing implementation block. Native selected USB-to-SPI bridge with explicit chip-select and bounded sensor transactions, not a generic raw bus API.", "remaining_work": ["Implement and package a reviewed bridge driver/backend.", "Enforce identity, ownership, mode and clock bounds.", "Qualify selected sensors, driver permissions and disconnect recovery.", "Choose and qualify a real desktop bridge/driver on each OS. No internal desktop SPI bus or Windows FTDI compatibility is claimed.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Preserve the existing implementation block. Native USB-to-SPI bridge on Intel/Apple Silicon; no assumed exposed internal SPI bus.", "remaining_work": ["Implement explicit bridge selection and safe sensor transactions.", "Package host libraries per architecture and qualify USB access.", "Test reconnect, sleep/wake and signed lifecycle without arbitrary SPI writes.", "Choose and qualify a real desktop bridge/driver on each OS. No internal desktop SPI bus or Windows FTDI compatibility is claimed.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "PiPhi Network SPI Sensors",
   "version": "0.1.6",
-  "description": "Authenticated mock-only SPI sensor contract; physical SPI backends remain unverified and disabled.",
+  "description": "Implementation blocked: physical SPI access is unavailable. Synthetic sensors exist only in tests.",
   "maintainer": {
     "name": "PiPhi Integrations Team",
     "website": "https://github.com/PiPhi-io"
@@ -25,8 +32,7 @@
           }
         ],
         "environment": {
-          "PIPHI_SPI_PORT": "3675",
-          "PIPHI_ALLOW_MOCK_HARDWARE": "false"
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/.piphinetwork/automation-actions.sqlite3"
         },
         "privileged": false,
         "read_only": true,
@@ -39,36 +45,7 @@
       },
       "discovery": {
         "method": "direct",
-        "inputs": [
-          {
-            "name": "adapter",
-            "label": "Adapter",
-            "type": "select",
-            "required": true,
-            "options": [
-              "mock"
-            ],
-            "description": "Only the opt-in mock backend is enabled. Physical transport settings are not part of the 0.1.6 public contract."
-          },
-          {
-            "name": "adapter_id",
-            "label": "Opaque Adapter ID",
-            "type": "text",
-            "required": false
-          },
-          {
-            "name": "sensor_model",
-            "label": "Sensor Model",
-            "type": "select",
-            "required": true,
-            "options": [
-              "auto",
-              "bme680",
-              "bme280",
-              "bmp280"
-            ]
-          }
-        ]
+        "inputs": []
       }
     }
   },
@@ -251,7 +228,7 @@
   "runtime_contract": {
     "version": 1,
     "port_binding": "core_allocated",
-    "port_env": "PIPHI_SPI_PORT"
+    "port_env": "PORT"
   },
   "onboarding": {
     "mode": "discovery"

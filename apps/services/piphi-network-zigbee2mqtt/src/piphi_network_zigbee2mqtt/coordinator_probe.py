@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .bridge_models import CoordinatorProbeResponse
+from .settings import validate_transport
 
 
 def probe_coordinator(
@@ -15,6 +16,7 @@ def probe_coordinator(
     proc_root: Path = Path("/proc"),
     system: str | None = None,
 ) -> CoordinatorProbeResponse:
+    validate_transport()
     token = str(port or "").strip()
     if not token:
         raise ValueError("Coordinator port is required.")

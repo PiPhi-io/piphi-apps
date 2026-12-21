@@ -205,10 +205,11 @@ async def test_authenticated_fc15_binding_rejects_transport_overrides(
 @pytest.mark.anyio
 async def test_failed_reconfiguration_preserves_working_session(
     monkeypatch: pytest.MonkeyPatch,
+    bearer_headers,
 ) -> None:
     monkeypatch.setattr(state, "session_factory", FakeSession)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://sidecar") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://sidecar", headers=bearer_headers) as client:
         try:
             assert (await client.post("/config", json=config_payload("transactional"))).status_code == 200
             original = state.get_controller("transactional")

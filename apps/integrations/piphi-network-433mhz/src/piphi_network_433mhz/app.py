@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import hmac
 import json
+import logging
 import os
-import secrets
+import re
 import time
 from collections import OrderedDict
-from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +15,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from piphi_runtime_kit_python import (
     AutomationActionRequest,
@@ -29,10 +29,8 @@ from piphi_runtime_kit_python import (
     RuntimeConfig,
     RuntimeConfigApplyResponse,
     RuntimeConfigRemoveResponse,
-    RuntimeConfigSnapshot,
     RuntimeConfigSyncResponse,
     RuntimeDiagnosticsResponse,
-    RuntimeHealthResponse,
     SQLiteAutomationIdempotencyStore,
     build_config_apply_response,
     build_discovery_response,
@@ -43,13 +41,10 @@ from piphi_runtime_kit_python import (
     create_tracked_task,
     resolve_core_base_url,
     runtime_lifespan,
-    schedule_event_delivery,
     schedule_telemetry_delivery,
-    validate_typed_configs,
 )
 from piphi_runtime_kit_python.fastapi import (
     dispatch_automation_action_from_fastapi,
-    sync_runtime_auth_from_fastapi_payload,
 )
 from pydantic import BaseModel, ConfigDict
 
@@ -62,6 +57,16 @@ from .profiles import (
     list_profiles,
     metric_units,
     normalize_profile_id,
+)
+from .runtime_auth import (
+    INTEGRATION_ID,
+    Rtl433DeviceConfig,
+    ScopedSnapshot,
+    authorize_runtime_request,
+    fetch_authorized_snapshot,
+    installed_integration,
+    managed_credentials,
+    removal_target,
 )
 
 
@@ -89,7 +94,6 @@ def _resolve_discovery_cache_path() -> Path | None:
     return Path(value or "/var/lib/piphi/discovery.json")
 
 
-INTEGRATION_ID = "piphi-network-433mhz"
 INTEGRATION_NAME = "PiPhi Network 433MHz Devices"
 INTEGRATION_VERSION = "0.2.1"
 RTL433_BRIDGE_SERVICE_ID = "piphi.service.rtl433-bridge"
@@ -128,6 +132,9 @@ registry = starter.registry
 telemetry = starter.telemetry_client
 event_client = starter.event_client
 config_sync = starter.config_sync
+# Older Core installations supply their UUID through authenticated configuration.
+# Keep that session binding through removal so an absent retry is still scoped.
+_legacy_installation: str | None = None
 recent_seen_devices: OrderedDict[str, dict[str, Any]] = OrderedDict()
 discovery_waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 packet_fingerprints: OrderedDict[str, float] = OrderedDict()
@@ -165,14 +172,6 @@ async def _clear_discovery_cache_action(
 
 
 automation_registry.action("clear_discovery_cache")(_clear_discovery_cache_action)
-
-
-class Rtl433DeviceConfig(RuntimeConfig):
-    profile: str = "auto"
-    model: str
-    station_id: str
-    channel: str | None = None
-    alias: str | None = None
 
 
 class Rtl433Packet(BaseModel):
@@ -217,7 +216,8 @@ def make_registry_entry(config: Rtl433DeviceConfig) -> dict[str, Any]:
         "config_id": _optional_config_attr(config, "config_id") or config.id,
         "device_id": device_key,
         "container_id": _optional_config_attr(config, "container_id"),
-        "integration_id": _optional_config_attr(config, "integration_id") or INTEGRATION_ID,
+        "integration_id": config.integration_id or installed_integration() or INTEGRATION_ID,
+        "configured_profile": profile_id,
         "profile": profile_id,
         "model": config.model,
         "station_id": config.station_id,
@@ -244,56 +244,18 @@ def append_runtime_event(
     )
 
 
-def emit_leak_transition_event(
-    *,
-    entry: dict[str, Any],
-    previous_metrics: dict[str, Any],
-    current_metrics: dict[str, Any],
-    profile_id: str,
-    source_transport: str,
-) -> None:
-    # Generic RF fields are not safety-qualified. Canonical leak events remain
-    # disabled until an immutable model/decoder qualification matrix exists.
-    return
-    if "leak_detected" not in previous_metrics or "leak_detected" not in current_metrics:
-        return
-    previous_value = previous_metrics.get("leak_detected")
-    current_value = current_metrics.get("leak_detected")
-    if (
-        previous_value == current_value
-        or not isinstance(previous_value, bool)
-        or not isinstance(current_value, bool)
-    ):
-        return
-
-    event_type = "rtl433.safety.leak.detected" if current_value else "rtl433.safety.leak.cleared"
-    event_payload = {
-        "capability": "leak_detected",
-        "previous_value": previous_value,
-        "current_value": current_value,
-        "profile": profile_id,
-        "transport": source_transport,
-    }
-    append_runtime_event(
-        event_type=event_type,
-        device=entry,
-        payload=event_payload,
-        severity="warning",
-    )
-    schedule_event_delivery(
-        process_state=runtime.process_state,
-        event_client=event_client,
-        auth_context=runtime.auth,
-        event_type=event_type,
-        device=entry,
-        payload=event_payload,
-        source=INTEGRATION_ID,
-        severity="warning",
+def _matches_config(config_id: str, desired: dict[str, Any]) -> bool:
+    current = registry.entries.get(config_id)
+    # Packet processing can refine profile and observed metrics at runtime.
+    return current is not None and all(
+        current.get(key) == value for key, value in desired.items() if key != "profile"
     )
 
 
 async def apply_config(config: Rtl433DeviceConfig) -> None:
     entry = make_registry_entry(config)
+    if config.id in registry.state_snapshots and _matches_config(config.id, entry):
+        return
     registry.set(config.id, entry)
     registry.update_state(
         config.id,
@@ -322,6 +284,8 @@ async def apply_config(config: Rtl433DeviceConfig) -> None:
 
 async def remove_config(config_id: str) -> bool:
     removed = registry.remove(config_id)
+    if config_id in registry.entries or config_id in registry.state_snapshots:
+        raise RuntimeError("Configuration removal incomplete")
     if removed is None:
         return False
     append_runtime_event(
@@ -377,7 +341,8 @@ def persist_discovery_cache(*, force: bool = False) -> None:
         return
 
     payload = {
-        "version": 1,
+        "version": 2,
+        "container_id": runtime.auth.container_id,
         "updated_at": now_iso(),
         "devices": list(recent_seen_devices.values()),
     }
@@ -404,7 +369,9 @@ def load_discovery_cache() -> None:
         print(f"rtl433_discovery_cache_load_failed path={DISCOVERY_CACHE_PATH} error={exc}")
         return
 
-    devices = payload.get("devices") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or payload.get("container_id") != runtime.auth.container_id:
+        return
+    devices = payload.get("devices")
     if not isinstance(devices, list):
         return
 
@@ -471,39 +438,37 @@ async def wait_for_discovery_devices(requested_profile: Any = None) -> list[dict
     return filter_recent_devices(requested_profile)
 
 
-async def startup_sync(_runtime_context, _client) -> None:
+def reset_session() -> None:
+    global _last_cache_persist_monotonic, _legacy_installation
+    _legacy_installation = None
+    registry.entries.clear()
+    registry.state_snapshots.clear()
+    registry.recent_events.clear()
+    runtime.set_current_generation(None)
+    runtime.auth.container_id = runtime.auth.internal_token = ""
+    recent_seen_devices.clear()
+    packet_fingerprints.clear()
+    last_discovery_event_at.clear()
+    _last_cache_persist_monotonic = 0.0
+    for key in ingress_counters:
+        ingress_counters[key] = 0
+
+
+async def startup_sync(runtime_context, client) -> None:
+    reset_session()
+    container, token = managed_credentials()
+    if not container or not token:
+        return
+    runtime_context.auth.update(container_id=container, internal_token=token)
     load_discovery_cache()
+    try:
+        snapshot = await fetch_authorized_snapshot(client, container, token)
+        if snapshot is not None:
+            await apply_runtime_config_snapshot(snapshot)
+    except Exception:  # noqa: BLE001 - restore must fail closed without logging Core payloads
+        logging.getLogger(__name__).warning("Core configuration restore failed")
 
-    result = await starter.rehydrate_configs(
-        client=_client,
-        apply_snapshot=apply_runtime_config_snapshot,
-        config_model=Rtl433DeviceConfig,
-        snapshot_model=RuntimeConfigSnapshot,
-    )
-
-    if result.snapshot_applied:
-        print(
-            "rtl433_startup_rehydrate_complete "
-            f"loaded={result.snapshot_config_count} "
-            f"generation={result.snapshot_generation} "
-            "source=snapshot"
-        )
-
-    if result.core_applied:
-        print(
-            "rtl433_startup_rehydrate_complete "
-            f"loaded={result.core_config_count} "
-            f"generation={result.core_generation} "
-            "source=core"
-        )
-    elif result.core_error:
-        print(f"rtl433_startup_core_rehydrate_failed error={result.core_error}")
-    elif result.missing_runtime_auth:
-        print("rtl433_startup_missing_runtime_credentials standalone_mode=true")
-    elif result.core_attempted:
-        print("rtl433_startup_rehydrate_no_configs")
-
-    if not MQTT_SOURCE_ENABLED:
+    if not MQTT_SOURCE_ENABLED or managed_credentials() != (container, token):
         return
     mqtt_client = MqttJsonClient(
         MqttBrokerConfig(
@@ -527,43 +492,38 @@ async def startup_sync(_runtime_context, _client) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    async with runtime_lifespan(runtime, on_startup=startup_sync):
-        yield
+    try:
+        async with runtime_lifespan(runtime, on_startup=startup_sync):
+            yield
+    finally:
+        reset_session()
 
 
 app = FastAPI(lifespan=lifespan)
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, _exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": "Invalid request"})
+
+
 @app.middleware("http")
 async def require_runtime_auth(request: Request, call_next) -> Response:
-    if request.url.path in {"/health", "/ingest/rtl433"}:
+    if request.url.path == "/health" and request.method == "GET":
         return await call_next(request)
-    expected = str(os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN") or "").strip()
-    allow_unauthenticated = _env_flag("PIPHI_ALLOW_UNAUTHENTICATED", False)
-    if not expected and not allow_unauthenticated:
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "runtime authentication is not configured"},
-        )
-    supplied = str(request.headers.get("X-PiPhi-Integration-Token") or "")
-    if expected and not hmac.compare_digest(supplied, expected):
-        return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+    try:
+        container, token = await authorize_runtime_request(request, MAX_PACKET_BYTES)
+        if runtime.auth.container_id and runtime.auth.resolve() != (container, token):
+            raise HTTPException(503, "Runtime authentication changed")
+        runtime.auth.update(container_id=container, internal_token=token)
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     return await call_next(request)
 
 
 @app.get("/health")
-async def health() -> RuntimeHealthResponse:
-    stale_count = refresh_availability()
-    return starter.health_response(
-        metadata={
-            "active_configs": len(registry.ids()),
-            "recent_discovery_count": len(recent_seen_devices),
-            "supported_profile_count": len(PROFILE_DEFINITIONS),
-            "mqtt_source_enabled": MQTT_SOURCE_ENABLED,
-            "stale_config_count": stale_count,
-            "ingress": dict(ingress_counters),
-        }
-    )
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
 
 
 @app.get("/diagnostics")
@@ -785,13 +745,29 @@ def _clean_discovery_input(value: Any) -> str | None:
     return cleaned or None
 
 
+def _bind_configuration_scope(
+    devices: list[Rtl433DeviceConfig], envelope_scope: str | None = None
+) -> str | None:
+    scopes = {installed_integration(), _legacy_installation, envelope_scope}
+    scopes.update(device.integration_id for device in devices)
+    scopes.discard(None)
+    if len(scopes) > 1:
+        raise HTTPException(401, "Invalid integration scope")
+    scope = next(iter(scopes), None)
+    for device in devices:
+        device.integration_id = scope
+        device.container_id = runtime.auth.container_id
+    return scope if not installed_integration() and scope != INTEGRATION_ID else None
+
+
 @app.post("/config")
 async def config(
     payload: Rtl433DeviceConfig,
-    request: Request,
 ) -> RuntimeConfigApplyResponse:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    global _legacy_installation
+    legacy = _bind_configuration_scope([payload])
     await apply_config(payload)
+    _legacy_installation = legacy
     device_key = build_device_key(payload.model, payload.station_id, payload.channel)
     return build_config_apply_response(
         config_id=_optional_config_attr(payload, "config_id") or payload.id,
@@ -805,41 +781,69 @@ async def config(
 
 
 async def apply_runtime_config_snapshot(
-    snapshot: RuntimeConfigSnapshot,
+    snapshot: ScopedSnapshot,
 ) -> RuntimeConfigSyncResponse:
-    raw_configs: list[Mapping[str, Any]] = [
-        config.model_dump() if isinstance(config, RuntimeConfig) else config
-        for config in snapshot.configs
-    ]
-    typed_configs = validate_typed_configs(
-        raw_configs,
-        Rtl433DeviceConfig,
-    )
-    return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
+    global _legacy_installation
+    legacy = _bind_configuration_scope(snapshot.configs, snapshot.integration_id)
+    current = runtime.process_state.current_generation
+    # An explicit deconfigure changes membership without advancing Core's generation.
+    # Only a newer snapshot can replace that state; identical retries still use SDK sync.
+    replay = current is not None and snapshot.generation in (None, current)
+    if replay and (
+        len(snapshot.configs) != len(registry.entries)
+        or any(not _matches_config(device.id, make_registry_entry(device)) for device in snapshot.configs)
+    ):
+        return config_sync.build_stale_response(snapshot=snapshot, active_config_ids=registry.ids())
+    response = await config_sync.apply_snapshot(
+        snapshot=snapshot,
         active_config_ids=registry.ids(),
-        apply_config=_apply_typed_config,
+        apply_config=apply_config,
         remove_config=remove_config,
         get_active_config_ids=registry.ids,
     )
-
-
-async def _apply_typed_config(config: RuntimeConfig) -> None:
-    await apply_config(Rtl433DeviceConfig.model_validate(config.model_dump()))
+    if response.status == "synced":
+        _legacy_installation = legacy
+    return response
 
 
 @app.post("/config/sync")
 async def sync_config(
-    snapshot: RuntimeConfigSnapshot,
-    request: Request,
+    snapshot: ScopedSnapshot,
 ) -> RuntimeConfigSyncResponse:
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
     return await apply_runtime_config_snapshot(snapshot)
 
 
+@app.post("/deconfigure")
+async def deconfigure_body(request: Request) -> RuntimeConfigRemoveResponse:
+    return await _deconfigure(request, None)
+
+
 @app.post("/deconfigure/{config_id}")
-async def deconfigure(config_id: str) -> RuntimeConfigRemoveResponse:
-    removed = await remove_config(config_id)
+async def deconfigure(request: Request, config_id: str) -> RuntimeConfigRemoveResponse:
+    return await _deconfigure(request, config_id)
+
+
+async def _deconfigure(request: Request, path_id: str | None) -> RuntimeConfigRemoveResponse:
+    config_id, integration = removal_target(request, path_id)
+    entry = registry.entries.get(config_id)
+    if entry is not None and entry["container_id"] != runtime.auth.container_id:
+        raise HTTPException(401, "Invalid runtime container scope")
+    installed = installed_integration() or _legacy_installation
+    stored = entry["integration_id"] if entry is not None else INTEGRATION_ID
+    if installed and stored not in (installed, INTEGRATION_ID):
+        raise HTTPException(401, "Invalid integration scope")
+    if integration is not None and integration != (installed or stored):
+        raise HTTPException(401, "Invalid integration scope")
+    try:
+        removed = await remove_config(config_id)
+    except Exception as exc:
+        raise HTTPException(500, "Configuration removal failed") from exc
+    if (
+        removed is not (entry is not None)
+        or config_id in registry.entries
+        or config_id in registry.state_snapshots
+    ):
+        raise HTTPException(500, "Configuration removal incomplete")
     return RuntimeConfigRemoveResponse(
         config_id=config_id,
         removed=removed,
@@ -901,7 +905,6 @@ async def command(
     payload: IntegrationCommandRequest,
     request: Request,
 ) -> dict[str, Any]:
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
     if payload.command == "clear_discovery_cache":
         result = await dispatch_automation_action_from_fastapi(
             automation_registry,
@@ -926,13 +929,11 @@ async def command(
 
 @app.post("/ingest/rtl433")
 async def ingest_rtl433(packet: Rtl433Packet, request: Request) -> dict[str, Any]:
-    _authorize_ingest(request)
     content_length = request.headers.get("content-length")
     if content_length and content_length.isdecimal() and int(content_length) > MAX_PACKET_BYTES:
         raise HTTPException(
             status_code=413, detail="rtl_433 packet exceeds the configured size limit"
         )
-    runtime.auth.sync_from_headers(request.headers)
     payload = packet.model_dump(exclude_none=True)
     if len(json.dumps(payload, separators=(",", ":")).encode("utf-8")) > MAX_PACKET_BYTES:
         raise HTTPException(
@@ -942,23 +943,55 @@ async def ingest_rtl433(packet: Rtl433Packet, request: Request) -> dict[str, Any
 
 
 async def handle_mqtt_packet(_topic: str, envelope: dict[str, Any]) -> None:
+    credentials = managed_credentials()
+    if not all(credentials) or runtime.auth.resolve() != credentials:
+        return
     packet = envelope.get("packet")
     if not isinstance(packet, dict):
         return
-    await process_rtl433_packet(packet, source_transport="mqtt")
+    await process_rtl433_packet(
+        packet, source_transport="mqtt", received_at=envelope.get("received_at")
+    )
+
+
+_ABSOLUTE_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])"
+)
+
+
+def _source_time(value: Any) -> str | None:
+    """Only absolute rtl_433 clocks are comparable across receivers."""
+    try:
+        if type(value) in (float, int):
+            parsed = datetime.fromtimestamp(value, UTC)
+        elif isinstance(value, str) and _ABSOLUTE_TIME.fullmatch(value):
+            parsed = datetime.fromisoformat(value)
+        else:
+            return None
+        if datetime(1970, 1, 1, tzinfo=UTC) < parsed <= datetime.now(UTC):
+            return parsed.astimezone(UTC).isoformat()
+    except (ValueError, OSError, OverflowError):
+        pass
+    return None
 
 
 async def process_rtl433_packet(
     payload: dict[str, Any],
     *,
     source_transport: str,
+    received_at: Any = None,
 ) -> dict[str, Any]:
+    # Only packet.time can establish when the decoder observed a measurement.
+    captured = _source_time(payload.get("time"))
+    receipt = _source_time(received_at) or _source_time(payload.get("received_at")) or now_iso()
     if not _bounded_json(payload):
         ingress_counters["invalid"] += 1
         raise HTTPException(
             status_code=422, detail="rtl_433 packet contains unsupported or excessive values"
         )
-    fingerprint = _packet_fingerprint(payload)
+    # An undated preview must not suppress a later timestamped measurement.
+    fingerprint = ("capture:" if captured else "preview:") + _packet_fingerprint(payload)
     if _is_duplicate_fingerprint(fingerprint):
         ingress_counters["duplicates"] += 1
         return {
@@ -1009,7 +1042,8 @@ async def process_rtl433_packet(
         registry.update_state(
             config_id,
             {
-                "last_packet_at": now_iso(),
+                "last_packet_at": receipt,
+                "captured_at": captured,
                 "last_packet_monotonic": time.monotonic(),
                 "available": True,
                 "model": discovered["model"],
@@ -1021,7 +1055,8 @@ async def process_rtl433_packet(
             },
         )
 
-        if metrics:
+        # The SDK substitutes delivery time when timestamp is omitted or None.
+        if metrics and captured is not None:
             schedule_telemetry_delivery(
                 process_state=runtime.process_state,
                 telemetry_client=telemetry,
@@ -1029,18 +1064,13 @@ async def process_rtl433_packet(
                 config_id=str(entry["config_id"]),
                 device_id=str(entry["device_id"]),
                 container_id=entry.get("container_id"),
+                timestamp=captured,
                 metrics=metrics,
                 units=metric_units(profile_id, list(metrics.keys())),
             )
 
-        emit_leak_transition_event(
-            entry=entry,
-            previous_metrics=previous_metrics,
-            current_metrics=metrics,
-            profile_id=profile_id,
-            source_transport=source_transport,
-        )
-
+        # Generic RF fields are telemetry only. Canonical leak events require
+        # qualification of the specific model and decoder.
         append_runtime_event(
             event_type="rtl433.packet.matched",
             device=entry,
@@ -1088,19 +1118,6 @@ async def process_rtl433_packet(
             for metric_name in extract_metrics(payload, discovered["profile"])
         ],
     }
-
-
-def _authorize_ingest(request: Request) -> None:
-    expected_token = str(os.getenv("RTL433_INGEST_TOKEN") or "").strip()
-    if not expected_token:
-        if _env_flag("PIPHI_ALLOW_UNAUTHENTICATED", False):
-            return
-        raise HTTPException(
-            status_code=503, detail="rtl_433 ingest authentication is not configured"
-        )
-    received_token = str(request.headers.get("X-PiPhi-Bridge-Token") or "").strip()
-    if not received_token or not secrets.compare_digest(received_token, expected_token):
-        raise HTTPException(status_code=401, detail="Invalid rtl_433 bridge authentication")
 
 
 def _packet_fingerprint(payload: dict[str, Any]) -> str:

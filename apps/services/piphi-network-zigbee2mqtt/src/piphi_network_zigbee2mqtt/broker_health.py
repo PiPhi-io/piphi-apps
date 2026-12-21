@@ -5,11 +5,13 @@ import ssl
 from urllib.parse import urlparse
 
 from .bridge_models import MqttCheckResponse
+from .settings import validate_transport
 
 
 async def check_mqtt_tcp(
     server: str, *, timeout_seconds: float = 3.0, dry_run: bool = False
 ) -> MqttCheckResponse:
+    validate_transport()
     host, port = parse_mqtt_endpoint(server)
     if dry_run:
         return MqttCheckResponse(ok=True, server=server, host=host, port=port, status="planned")

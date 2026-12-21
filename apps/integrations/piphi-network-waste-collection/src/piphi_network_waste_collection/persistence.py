@@ -60,14 +60,17 @@ class ScheduleStore:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute("DELETE FROM schedules WHERE config_id = ?", (config_id,))
 
-    def load_all(self) -> list[dict[str, Any]]:
+    def load_rows(self) -> list[tuple[str, str]]:
+        """Keep the storage key and original JSON together until restore validates them."""
         if not self.path.exists():
             return []
         with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT payload FROM schedules ORDER BY config_id"
+            return connection.execute(
+                "SELECT config_id, payload FROM schedules ORDER BY config_id"
             ).fetchall()
-        return [json.loads(row[0]) for row in rows]
+
+    def load_all(self) -> list[dict[str, Any]]:
+        return [json.loads(payload) for _, payload in self.load_rows()]
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=5)

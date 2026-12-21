@@ -18,7 +18,9 @@ The original alpha used `chip-tool` subprocesses, regex parsing, and a manually 
 - Host networking for IPv6 and mDNS
 - BLE disabled by default and enabled explicitly with `MATTER_ENABLE_BLE=true`
 - PiPhi API and Matter.js backend bound to loopback by default
-- Every API route except `/health` requires `PIPHI_MATTER_SIDECAR_TOKEN` (or the Core-injected internal token)
+- Every API route except `/health` requires exactly one `Authorization: Bearer …` with `PIPHI_MATTER_SIDECAR_TOKEN`.
+  Missing or reused runtime credentials prevent controller startup. The managed Matter Server
+  receives only selected OS and BLE environment variables, not PiPhi runtime or service credentials.
 - Mutating device commands and commissioning are disabled by default and restricted to negotiated, allow-listed actions
 - The sidecar exposes no PiPhi device entities; the parent integration owns entity projection
 
@@ -34,10 +36,11 @@ The original alpha used `chip-tool` subprocesses, regex parsing, and a manually 
 | `POST` | `/v1/commission/wifi` | Experimentally provision a factory-reset Wi-Fi device over BLE using write-only setup and network credentials |
 | `POST` | `/v1/commission/thread` | Compatibility endpoint returning `410`; Thread is a separate workstream |
 | `GET` | `/v1/registry` | Matter.js-owned commissioned-node inventory |
-| `POST` | `/v1/nodes/:node/decommission` | Decommission a whole node after matching `confirm_node_id` |
+| `POST` | `/v1/nodes/:node/decommission` | Request node decommission with matching `confirm_node_id`; verify controller absence only |
 | `POST` | `/v1/admin/backup/quiesce` | Stop controller I/O while retaining its exclusive storage lease |
 | `POST` | `/v1/admin/backup/resume` | Resume the controller after Core snapshots the persistent volume |
-| `GET/POST/DELETE` | `/v1/configs` | Manage PiPhi aliases and enabled endpoints |
+| `GET/POST` | `/v1/configs` | Manage PiPhi aliases and enabled endpoints |
+| `DELETE` | `/v1/configs/:nodeId/:endpointId` | Forget one local endpoint config only (200 removed, 404 absent) |
 | `POST` | `/v1/telemetry/poll` | Return the current subscription-backed cache |
 | `GET` | `/v1/events` | Read the bounded Matter event journal |
 | `GET` | `/v1/matter/snapshot` | Read the redacted controller snapshot and replay watermark |
@@ -49,13 +52,50 @@ The original alpha used `chip-tool` subprocesses, regex parsing, and a manually 
 
 Credentials and setup payloads are never returned by health, discovery, telemetry, events, or diagnostics.
 The legacy endpoint-shaped registry deletion route returns `410` and never removes a node.
+
+`DELETE /v1/configs/:nodeId/:endpointId` removes an existing local configuration
+and blocks commands to that endpoint across discovery and restart. It does not
+remove the controller node. Explicit `POST /v1/configs` restores the endpoint.
+Controller endpoints that were never configured remain available to the integration;
+deleting a missing config returns 404.
+
+`POST /v1/nodes/:nodeId/decommission` requires `{"confirm_node_id":"<nodeId>"}`.
+The sidecar persists the departure and drops that node's configs before contacting Matter.
+Commands remain blocked across restart. A fresh controller inventory must show
+absence for HTTP 200, including a node already absent on the first request or a retry:
+
+```json
+{"node_id":"1234","controller_absent":true,"physical_fabric_removal_confirmed":false}
+```
+
+`controller_absent` describes only this controller's inventory. The pinned
+`@matter-server/ws-controller` 1.6.0 can delete its local node record when the device
+is offline or the fabric operation fails. Both paths emit the same event. The device
+may still hold the fabric; `false` means **unverified**, not known failure. Core and
+Integration must not display physical removal as confirmed or infer it from HTTP 200.
+Verify device state independently before attempting to pair again.
+
+An uncertain controller outcome or a still-present node returns HTTP 409
+`{"ok":false,"error":"matter_departure_pending"}`. A repeated POST checks inventory
+only; it never repeats the device operation. A successful fresh commission of a previously
+departed ID re-enables commands and supplies `enrollment_id` on `GET /v1/registry`.
+For that ID, also send `confirm_enrollment_id` from the enrollment the user confirmed.
+Never refresh this value automatically on retry. Preserve `piphi-configured-endpoints.json`
+with controller storage; after a departure its format includes enrollment guards and
+requires a guard-aware sidecar.
+
 The API refuses non-loopback binding; remote access must go through authenticated PiPhi Core APIs.
 Never clone and run a restored Matter storage directory concurrently with its source instance.
 
 Core must generate one high-entropy sidecar token and inject the same value as
 `PIPHI_MATTER_SIDECAR_TOKEN` into the sidecar and parent. `MATTER_ALLOW_CONTROL=true` enables only
 negotiated On/Off commands; `MATTER_ALLOW_COMMISSIONING=true` separately enables commissioning and
-confirmed decommissioning. Both consequential-action gates default to false.
+user-authorized decommission requests. Both consequential-action gates default to false.
+
+OnOff writes require Matter Server schema 14+ for a direct post-command `read` of
+`<endpoint>/6/0`. Only one write can run through dispatch and readback at a time.
+Toggle is disabled because the ledger does not bind keys to targets. A cached success cannot confirm a
+new observation. An unconfirmed write may have taken effect; do not retry it automatically.
 
 The release qualification command `npm run qualify:backup-restore` starts the real pinned
 Matter Server, creates a checksummed backup while quiesced, restores it into an empty target,

@@ -11,9 +11,9 @@
   },
   "groups": [
     {
-      "id": "runtime-foundation", "status": "implemented", "scope": ["all-configurations"],
+      "id": "runtime-foundation", "status": "planned", "scope": ["all-configurations"],
       "source_refs": ["core_vocabulary"],
-      "reason": "The scaffold implements configuration presence, connectivity state, refresh dispatch, and its configuration event.",
+      "reason": "Device setup, connectivity and refresh require a verified Dyson transport.",
       "state": ["connected"], "events": ["runtime.config.applied"], "conditions": ["state_matches"], "actions": ["refresh"]
     },
     {

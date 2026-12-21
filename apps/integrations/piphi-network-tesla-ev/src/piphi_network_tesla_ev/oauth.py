@@ -44,10 +44,7 @@ class OAuthSettings:
         }
         if not all(values.values()):
             raise OAuthError("provider_credentials_not_configured")
-        if (
-            not values["redirect_uri"].startswith("https://")
-            and os.getenv("PIPHI_TESLA_FAKE_FLEET") != "release-qualification-v1"
-        ):
+        if not values["redirect_uri"].startswith("https://"):
             raise OAuthError("invalid_redirect_uri")
         return cls(**values)
 

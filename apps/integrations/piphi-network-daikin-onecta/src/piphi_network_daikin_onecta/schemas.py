@@ -26,6 +26,6 @@ class DeviceConfig(RuntimeConfig):
     @field_validator("access_token")
     @classmethod
     def non_empty_token(cls, value: SecretStr) -> SecretStr:
-        if not value.get_secret_value():
+        if not value.get_secret_value().strip():
             raise ValueError("must not be empty")
         return value

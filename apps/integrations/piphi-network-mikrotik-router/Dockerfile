@@ -25,4 +25,6 @@ ENV PIPHI_AUTOMATION_LEDGER_PATH=/data/piphi/automation-actions.sqlite3
 VOLUME ["/data/piphi"]
 EXPOSE 4218
 USER piphi
-CMD ["uvicorn", "piphi_network_mikrotik_router.main:app", "--host", "0.0.0.0", "--port", "4218"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_mikrotik_router.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["python", "-m", "piphi_network_mikrotik_router.main"]

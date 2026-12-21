@@ -21,7 +21,7 @@ class TestKitSolarEdgeClient:
         assert include_summary is True
         return SolarEdgeReading(
             site_id=1234567, site_name="Test home", site_status="Active",
-            last_update="2026-09-10 12:00:00", unit="W",
+            last_update=dt.datetime.now(dt.timezone.utc).isoformat(), unit="W",
             production_power_w=4400.0, consumption_power_w=1900.0,
             grid_power_w=-2500.0, battery_power_w=None, battery_soc_percent=None,
             today_energy_kwh=19.2, month_energy_kwh=430.0,

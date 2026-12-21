@@ -1,11 +1,12 @@
 {
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-dyson",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "implementation-blocked", "activation": "implementation-blocked", "windows_backends": [], "requirements": ["functional-provider-transport"], "notes": "Scaffold connectivity/actions do not implement a verified Dyson transport; packaging cannot supply missing functionality.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "Community libdyson-neon demonstrates a Python provider approach, not an official Dyson compatibility guarantee. PiPhi's provider transport is still missing. Evidence: https://raw.githubusercontent.com/libdyson-wg/libdyson-neon/main/README.md; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-dyson; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "not-implemented", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state. Preserve the existing implementation block. Containerized network client with private credentials/state and no host-device passthrough.", "remaining_work": ["Implement verified provider transport and device identity.", "Add authentication, session recovery and read-only protocol fixtures.", "Qualify lifecycle and explicit command authority before removing the implementation block.", "Select and implement a reviewed transport, authentication and fixtures on all OSes before removing the implementation block.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Preserve the existing implementation block. Native worker reusing the shared network transport, not a separate Windows provider.", "remaining_work": ["Implement the shared provider transport and protected credential persistence.", "Package dependencies and qualify TLS, lifecycle and recovery.", "Keep device writes separately gated.", "Select and implement a reviewed transport, authentication and fixtures on all OSes before removing the implementation block.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Preserve the existing implementation block. Native worker reusing the shared network transport on both Mac architectures.", "remaining_work": ["Implement provider transport and protected per-user state.", "Build for Intel/Apple Silicon and test TLS, lifecycle and sleep/wake.", "Qualify Developer ID/Gatekeeper admission and explicit control authority.", "Select and implement a reviewed transport, authentication and fixtures on all OSes before removing the implementation block.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "Dyson",
   "version": "0.1.0",
-  "description": "Monitor and control capability-negotiated Dyson air treatment devices.",
+  "description": "Dyson device support is unavailable. This runtime provides diagnostics and configuration removal only.",
   "metadata": {
     "generator": "piphi-network-create",
     "scaffold_version": "0.3.0",
@@ -22,6 +23,11 @@
   "platforms": [
     "linux"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -29,20 +35,23 @@
         "image": "docker.io/piphinetwork/piphi-network-dyson:0.1.0",
         "ports": [
           {
-            "container": 4216,
-            "host": 4216
+            "container": 4216
           }
         ],
         "environment": {
           "LOG_LEVEL": "info"
         },
+        "volumes": [
+          {
+            "host": "piphi-network-dyson-data",
+            "container": "/app/data",
+            "mode": "rw"
+          }
+        ],
         "restart_policy": {
           "name": "unless-stopped",
           "maximum_retry_count": 0
         }
-      },
-      "discovery": {
-        "method": "passive"
       }
     }
   },
@@ -71,83 +80,23 @@
   "config": {
     "source": "endpoint",
     "endpoint": "/ui-config",
-    "required": true,
-    "editable_fields": [
-      "host",
-      "alias",
-      "poll_interval_seconds",
-      "safety_mode"
-    ],
+    "required": false,
+    "editable_fields": [],
     "runtime_fields": [
       "id",
       "config_id",
       "container_id",
       "device_id"
     ],
-    "identity_fields": [
-      "host"
-    ]
+    "identity_fields": []
   },
-  "identity": {
-    "fields": [
-      "host"
-    ]
-  },
-  "capabilities": {
-    "connected": {
-      "kind": "sensor",
-      "unit": "bool"
-    },
-    "refresh": {
-      "kind": "action"
-    }
-  },
-  "commands": {
-    "refresh": {
-      "description": "Refresh the device state.",
-      "timeout_ms": 5000
-    }
-  },
-  "entities": [
-    {
-      "id": "demo-device",
-      "name": "Demo Device",
-      "device_id": "demo-device",
-      "entity_type": "air_treatment",
-      "capabilities": [
-        "connected",
-        "refresh"
-      ],
-      "available_commands": [
-        {
-          "id": "refresh",
-          "label": "Refresh",
-          "kind": "action"
-        }
-      ],
-      "dashboard": {
-        "allowed_widgets": [
-          "tile",
-          "stat",
-          "button"
-        ],
-        "default_widget": "tile"
-      }
-    }
-  ],
-  "ui": {
-    "experience_packages": [
-      {
-        "registry_id": "io.piphi.dyson-status",
-        "version_range": ">=0.1,<1",
-        "auto_install": true
-      }
-    ]
-  },
+  "capabilities": {},
+  "commands": {},
+  "entities": [],
   "marketplace": {
     "metadata_version": 2,
     "display_name": "Dyson",
-    "summary": "Monitor and control capability-negotiated Dyson air treatment devices.",
+    "summary": "Dyson setup, monitoring and control are unavailable. Device transport is not implemented.",
     "category": "air_quality",
     "regions": [
       "WW"
@@ -162,25 +111,9 @@
       "security_contact": "support@piphi.io"
     },
     "access": [
-      {
-        "id": "local_network",
-        "label": "Local network access",
-        "reason": "Discovers or communicates with supported services and devices on the homeowner's local network.",
-        "required": true
-      },
-      {
-        "id": "credentials",
-        "label": "Account or device credentials",
-        "reason": "Authenticates only to the configured vendor account, service, or local device and keeps credentials out of state and diagnostics.",
-        "required": true
-      }
+      {"id": "persistent_data", "label": "Automation replay receipts", "reason": "Preserves existing replay receipts on the private volume. Blocked commands do not use them.", "required": true}
     ],
-    "compatibility": [
-      {
-        "brand": "Dyson",
-        "model": "Supported connected air treatment devices"
-      }
-    ],
+    "compatibility": [],
     "documentation_url": "https://github.com/PiPhi-io/piphi-network-dyson",
     "support_url": "https://github.com/PiPhi-io/piphi-network-dyson/issues",
     "changelog_url": "https://github.com/PiPhi-io/piphi-network-dyson/releases",
@@ -194,26 +127,12 @@
         "status": "unverified"
       }
     },
-    "device_types": [
-      "air purifier",
-      "fan",
-      "humidifier",
-      "heater"
-    ],
-    "protocols": [
-      "Dyson cloud API",
-      "MQTT",
-      "HTTPS"
-    ],
-    "discovery_methods": [
-      "account discovery",
-      "local device discovery"
-    ],
-    "connectivity": "hybrid",
-    "offline_support": "partial",
+    "device_types": [],
+    "protocols": [],
+    "discovery_methods": [],
     "privacy_url": "https://github.com/PiPhi-io/piphi-network-dyson/blob/main/docs/privacy.md"
   },
   "onboarding": {
-    "mode": "account"
+    "mode": "none"
   }
 }

@@ -31,7 +31,7 @@ WORKDIR /app
 RUN groupadd --system --gid 10001 piphi \
     && useradd --system --uid 10001 --gid piphi --home-dir /nonexistent --shell /usr/sbin/nologin piphi \
     && mkdir -p /var/lib/piphi/zigbee \
-    && chown piphi:piphi /var/lib/piphi
+    && chown piphi:piphi /var/lib/piphi /var/lib/piphi/zigbee
 
 COPY pyproject.toml ./
 COPY src ./src
@@ -46,6 +46,6 @@ VOLUME ["/var/lib/piphi"]
 EXPOSE 8730
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import json, urllib.request; json.load(urllib.request.urlopen('http://127.0.0.1:8730/health', timeout=3))" || exit 1
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_zigbee.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
 
-CMD ["uvicorn", "piphi_network_zigbee.main:app", "--host", "0.0.0.0", "--port", "8730"]
+CMD ["piphi_network_zigbee"]

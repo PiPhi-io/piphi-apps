@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import json
+from pathlib import Path
 from typing import Any, ClassVar
 
 import httpx
@@ -33,8 +36,13 @@ class FakeClient:
     async def fetch_devices(self) -> AccountSnapshot:
         if self.failure:
             raise OnectaError(self.failure)
+        devices = provider_payload()
+        if self.patches:
+            point = devices[0]["managementPoints"][0]
+            modes = point["temperatureControl"]["value"]["operationModes"]
+            modes["heating"]["setpoints"]["roomTemperature"]["value"] = self.patches[-1]["value"]
         return AccountSnapshot(
-            provider_payload(), Quota(minute_remaining=8, day_remaining=99)
+            devices, Quota(minute_remaining=8, day_remaining=99)
         )
 
     async def set_target_temperature(self, **kwargs: Any) -> Quota:
@@ -52,6 +60,37 @@ async def clean_runtime(monkeypatch: pytest.MonkeyPatch):
     yield
     for config_id in list(state.registry.ids()):
         await state.remove_config(config_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("blocked", ["fetch", "config_lock", "account_lock"])
+async def test_candidate_cancelled_before_install_closes_transport(monkeypatch, blocked):
+    config = DeviceConfig(id="cancel", oauth_subject="same", access_token="working")
+    await state.apply_config(config)
+    current = state.runtime_data.clients["cancel"]
+    entered = asyncio.Event()
+
+    class Candidate(FakeClient):
+        async def fetch_devices(self):
+            entered.set()
+            if blocked == "fetch":
+                await asyncio.Event().wait()
+            return await super().fetch_devices()
+
+    monkeypatch.setattr(state.runtime_data, "client_factory", Candidate)
+    lock = asyncio.Lock()
+    if blocked == "config_lock":
+        monkeypatch.setattr(state.runtime_data, "config_lock", lock)
+    elif blocked == "account_lock":
+        monkeypatch.setitem(state.runtime_data.locks, "cancel", lock)
+    async with lock:
+        task = asyncio.create_task(state.apply_config(config))
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+    assert state.runtime_data.clients["cancel"] is current and not current.closed
+    assert FakeClient.instances[-1].closed
 
 
 @pytest.mark.anyio
@@ -122,7 +161,7 @@ async def test_target_control_requires_opt_in_and_validates_range_and_step() -> 
         await state.set_target_temperature("enabled", target, 21.2)
 
     result = await state.set_target_temperature("enabled", target, 21.5)
-    assert result["target_temperature_c"] == 21.5
+    assert result == {"outcome": "pending"}
     assert state.runtime_data.clients["enabled"].patches == [
         {
             "gateway_id": "gateway-private-id",
@@ -203,8 +242,7 @@ async def test_quota_and_failure_backoff_never_poll_faster_than_configured() -> 
     assert state._next_delay(entry) == 1800
 
 
-@pytest.mark.anyio
-async def test_temperature_command_is_idempotent_and_never_fans_out() -> None:
+async def temperature_payload():
     await state.apply_config(
         DeviceConfig(
             id="command",
@@ -215,14 +253,42 @@ async def test_temperature_command_is_idempotent_and_never_fans_out() -> None:
     )
     entry = state.registry.get("command")
     device_id = entry["climate_points"][0]["device_id"]
-    payload = {
+    return {
         "command": "set_target_temperature",
         "target": {"config_id": "command", "device_id": device_id},
         "params": {"target_temperature_c": 22.0},
     }
-    headers = {"X-PiPhi-Idempotency-Key": "onecta-temperature-command-1"}
+
+
+async def dispatch_temperature():
+    state.runtime_data.client_factory = FakeClient
+    payload = await temperature_payload()
+    headers = {
+        "X-Container-Id": "owned",
+        "X-PiPhi-Integration-Token": "test-token",
+        "X-PiPhi-Idempotency-Key": "replacement-command",
+    }
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/command", json=payload, headers=headers)
+    response.raise_for_status()
+    assert response.json()["metadata"]["outcome"] == "pending"
+    result = {
+        "writes": len(state.runtime_data.clients["command"].patches),
+        "replayed": response.json().get("replayed", False),
+    }
+    Path("result.json").write_text(json.dumps(result))
+
+
+@pytest.mark.anyio
+async def test_temperature_command_is_idempotent_and_never_fans_out(monkeypatch) -> None:
+    payload = await temperature_payload()
+    headers = {"X-PiPhi-Idempotency-Key": "onecta-temperature-command-1"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
+    ) as client:
         first = await client.post("/command", json=payload, headers=headers)
         replay = await client.post("/command", json=payload, headers=headers)
         fanout = await client.post(
@@ -233,9 +299,14 @@ async def test_temperature_command_is_idempotent_and_never_fans_out() -> None:
                 "params": {"target_temperature_c": 22.5},
             },
         )
+        monkeypatch.setenv("PIPHI_CONTAINER_ID", "next")
+        other = await client.post("/command", json=payload, headers={**headers, "X-Container-Id": "next"})
+        assert other.json()["error"] == "idempotency_key_conflict"
+        assert "outcome" not in other.json()["metadata"]
 
     assert first.status_code == 200
-    assert first.json()["status"] == "success"
+    assert first.json()["status"] == "failed"
+    assert first.json()["metadata"]["outcome"] == "pending"
     assert replay.json()["replayed"] is True
     assert len(state.runtime_data.clients["command"].patches) == 1
     assert fanout.json()["status"] == "failed"

@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
+from .. import sensors
 from ..state import MANIFEST, UI_CONFIG_SCHEMA, read_current_state, starter
 
 router = APIRouter(tags=["runtime"])
@@ -16,6 +17,7 @@ async def manifest() -> dict[str, Any]:
 
 @router.get("/ui-config")
 async def ui_config() -> dict[str, Any]:
+    sensors.require_backend()
     return UI_CONFIG_SCHEMA
 
 
@@ -24,6 +26,7 @@ async def state(
     refresh: bool = Query(default=False),
     refresh_request_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    sensors.require_backend()
     if not refresh:
         return read_current_state()
     try:

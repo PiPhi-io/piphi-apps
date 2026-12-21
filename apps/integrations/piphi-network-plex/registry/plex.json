@@ -78,6 +78,12 @@
     },
     "access": [
       {
+        "id": "persistent_data",
+        "label": "Automation replay receipts",
+        "reason": "Keeps replay receipts locally to prevent duplicate Plex actions after restart.",
+        "required": true
+      },
+      {
         "id": "plex_account",
         "label": "Plex account access",
         "reason": "Discovers the Plex servers available to the configured account.",

@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
-from ..contract import FALLBACK_ENTITY
+from ..contract import LOCATION_ENTITY
 from ..state import capabilities, commands, registry
 
 router = APIRouter(tags=["entities"])
@@ -19,10 +19,7 @@ async def entities() -> dict[str, Any]:
             "name": entry.get("alias") or "MET Norway forecast",
             "config_id": entry["config_id"],
             "device_id": entry["device_id"],
-            "entity_type": FALLBACK_ENTITY["entity_type"],
-            "capabilities": FALLBACK_ENTITY["capabilities"],
-            "available_commands": FALLBACK_ENTITY["available_commands"],
-            "dashboard": FALLBACK_ENTITY["dashboard"],
+            **LOCATION_ENTITY,
         }
         for entry in entries
     ]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from pathlib import Path
 from typing import Protocol
@@ -42,7 +43,14 @@ class AsyncioCommandRunner:
             process = await asyncio.create_subprocess_exec(
                 *command,
                 cwd=cwd,
-                env=env or None,
+                env={
+                    key: value for key, value in (env or os.environ).items()
+                    if key.upper() not in {
+                        "PIPHI_INTEGRATION_INTERNAL_TOKEN",
+                        "PIPHI_ZIGBEE2MQTT_SIDECAR_TOKEN",
+                        "PIPHI_COORDINATOR_EVIDENCE_KEY",
+                    }
+                },
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )

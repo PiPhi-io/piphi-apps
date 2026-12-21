@@ -19,6 +19,21 @@ is active. A failed initial probe is rejected and creates no configuration.
 The stable target identity excludes host and port, so an address change does not
 change device ownership after the same physical target is authenticated.
 
+### Removal and recovery
+
+Upgrade the sidecar before the parent. Authenticated `GET /state` without a
+refresh returns `owned_config_ids`, a sorted list covering registered targets
+and controllers retained only for cleanup. `summary.active_config_count`
+counts these owners. An empty `entries` object alone cannot prove absence:
+a failed probe can leave a disconnect outstanding without a usable lease.
+
+Retry `POST /deconfigure` with the same configuration ID after a
+`503 adb_cleanup_pending`. A `409 adb_config_ownership_conflict` means a
+different owner remains. Resolve that record through its original parent;
+do not guess an older ID. An empty authoritative snapshot must finish any
+retained cleanup before acknowledgement. Removing a target does not revoke
+pairing on the Android device.
+
 `GET /v1/adb/mdns` returns at most 32 sanitized, unverified Android 11+
 `_adb-tls-pairing` or `_adb-tls-connect` candidates from authoritative Platform
 Tools. `POST /v1/adb/pair` accepts one six-digit code, validates the endpoint as

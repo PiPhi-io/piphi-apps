@@ -106,7 +106,7 @@
         "zwave_js",
         "zwave_js_docs"
       ],
-      "reason": "Secure inclusion/exclusion, failed-node reconciliation, and checked NVM backup/restore have bounded authenticated software contracts and fake-controller tests; physical RF, controller, device, and restore qualification remains explicitly outstanding.",
+      "reason": "Secure inclusion/exclusion, failed-node reconciliation, and NVM backup have authenticated software contracts and fake-controller tests. Physical RF, controller and device qualification remains outstanding. NVM restore is disabled.",
       "state": [
         "controller_rf_region",
         "controller_statistics",
@@ -132,8 +132,7 @@
         "cancel_exclusion",
         "remove_failed_node",
         "replace_failed_node",
-        "backup_nvm",
-        "restore_nvm"
+        "backup_nvm"
       ]
     },
     {
@@ -160,6 +159,7 @@
         "execute_arbitrary_server_command",
         "send_raw_serial_frame",
         "factory_reset_controller",
+        "restore_nvm",
         "restore_untrusted_nvm",
         "normalize_device_entities"
       ]

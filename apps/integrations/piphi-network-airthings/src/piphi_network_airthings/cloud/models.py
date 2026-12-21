@@ -48,6 +48,7 @@ _METRIC_RANGES = {
     "rssi_dbm": (-200.0, 0.0),
     MOLD_RISK_METRIC_KEY: (0.0, 10.0),
 }
+_INTEGRAL_METRICS = frozenset({"battery_percent", "rssi_dbm"})
 
 
 def _coerce_datetime(value: Any) -> str:
@@ -70,37 +71,20 @@ def _coerce_datetime(value: Any) -> str:
     raise ValueError("Airthings sample timestamp is missing.")
 
 
-def _coerce_float(value: Any) -> float | None:
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (OverflowError, TypeError, ValueError):
-        return None
-
-
-def _coerce_int(value: Any) -> int | None:
-    if value is None:
+def _validated_metric(metric_key: str, value: Any) -> float | int | None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         numeric = float(value)
-        return int(numeric) if math.isfinite(numeric) else None
     except (OverflowError, TypeError, ValueError):
-        return None
-
-
-def _validated_metric(metric_key: str, value: float | int | None) -> float | int | None:
-    try:
-        numeric = float(value) if value is not None else math.nan
-    except (OverflowError, TypeError, ValueError):
-        return None
-    if not math.isfinite(numeric):
         return None
     minimum, maximum = _METRIC_RANGES[metric_key]
-    return value if minimum <= numeric <= maximum else None
+    if not minimum <= numeric <= maximum:
+        return None
+    return int(numeric) if metric_key in _INTEGRAL_METRICS else numeric
 
 
-def _validated_metrics(metrics: dict[str, float | int | None]) -> dict[str, float | int | None]:
+def _validated_metrics(metrics: dict[str, Any]) -> dict[str, float | int | None]:
     return {
         metric_key: _validated_metric(metric_key, value)
         for metric_key, value in metrics.items()
@@ -151,16 +135,16 @@ class AirthingsLatestSample:
     def from_api_payload(cls, serial_number: str, payload: dict[str, Any]) -> "AirthingsLatestSample":
         if isinstance(payload.get("sensors"), list):
             sensor_map = {
-                "radonShortTermAvg": ("radon_short_term_bqm3", _coerce_float),
-                "radonLongTermAvg": ("radon_long_term_bqm3", _coerce_float),
-                "temp": ("temperature_c", _coerce_float),
-                "humidity": ("humidity_percent", _coerce_float),
-                "pressure": ("pressure_hpa", _coerce_float),
-                "co2": ("co2_ppm", _coerce_float),
-                "voc": ("voc_ppb", _coerce_float),
-                "pm1": ("pm1_ugm3", _coerce_float),
-                "pm25": ("pm25_ugm3", _coerce_float),
-                "rssi": ("rssi_dbm", _coerce_int),
+                "radonShortTermAvg": "radon_short_term_bqm3",
+                "radonLongTermAvg": "radon_long_term_bqm3",
+                "temp": "temperature_c",
+                "humidity": "humidity_percent",
+                "pressure": "pressure_hpa",
+                "co2": "co2_ppm",
+                "voc": "voc_ppb",
+                "pm1": "pm1_ugm3",
+                "pm25": "pm25_ugm3",
+                "rssi": "rssi_dbm",
             }
             metrics: dict[str, float | int | None] = {key: None for key in _DEFAULT_UNITS}
             units = dict(_DEFAULT_UNITS)
@@ -168,21 +152,17 @@ class AirthingsLatestSample:
                 if not isinstance(sensor, dict):
                     continue
                 sensor_type = str(sensor.get("sensorType") or sensor.get("type") or "").strip()
-                mapping = sensor_map.get(sensor_type)
-                if mapping is None:
+                metric_key = sensor_map.get(sensor_type)
+                if metric_key is None:
                     continue
-                metric_key, coercer = mapping
-                metrics[metric_key] = _validated_metric(
-                    metric_key,
-                    coercer(sensor.get("value")),
-                )
+                metrics[metric_key] = _validated_metric(metric_key, sensor.get("value"))
                 sensor_unit = str(sensor.get("unit") or "").strip()
                 if sensor_unit:
                     units[metric_key] = sensor_unit
-            metrics["battery_percent"] = _validated_metric(
-                "battery_percent",
-                _coerce_int(payload.get("batteryPercentage") or payload.get("battery")),
-            )
+            battery = _validated_metric("battery_percent", payload.get("batteryPercentage"))
+            if battery is None:
+                battery = _validated_metric("battery_percent", payload.get("battery"))
+            metrics["battery_percent"] = battery
             recorded_at = _coerce_datetime(payload.get("recorded") or payload.get("time"))
             return cls(
                 serial_number=serial_number,
@@ -194,17 +174,17 @@ class AirthingsLatestSample:
 
         data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
         metrics = _validated_metrics({
-            "radon_short_term_bqm3": _coerce_float(data.get("radonShortTermAvg")),
-            "radon_long_term_bqm3": _coerce_float(data.get("radonLongTermAvg")),
-            "temperature_c": _coerce_float(data.get("temp")),
-            "humidity_percent": _coerce_float(data.get("humidity")),
-            "pressure_hpa": _coerce_float(data.get("pressure")),
-            "co2_ppm": _coerce_float(data.get("co2")),
-            "voc_ppb": _coerce_float(data.get("voc")),
-            "pm1_ugm3": _coerce_float(data.get("pm1")),
-            "pm25_ugm3": _coerce_float(data.get("pm25")),
-            "battery_percent": _coerce_int(data.get("battery")),
-            "rssi_dbm": _coerce_int(data.get("rssi")),
+            "radon_short_term_bqm3": data.get("radonShortTermAvg"),
+            "radon_long_term_bqm3": data.get("radonLongTermAvg"),
+            "temperature_c": data.get("temp"),
+            "humidity_percent": data.get("humidity"),
+            "pressure_hpa": data.get("pressure"),
+            "co2_ppm": data.get("co2"),
+            "voc_ppb": data.get("voc"),
+            "pm1_ugm3": data.get("pm1"),
+            "pm25_ugm3": data.get("pm25"),
+            "battery_percent": data.get("battery"),
+            "rssi_dbm": data.get("rssi"),
         })
         units = {**_DEFAULT_UNITS}
         recorded_at = _coerce_datetime(data.get("recorded") or data.get("time"))

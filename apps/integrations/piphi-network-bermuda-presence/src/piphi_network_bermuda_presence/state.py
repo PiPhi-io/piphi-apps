@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
+    AutomationActionResult,
     AutomationRegistry,
     RuntimeConfigSnapshot,
     SQLiteAutomationIdempotencyStore,
@@ -18,8 +19,9 @@ from piphi_runtime_kit_python import (
 
 from .contract import CAPABILITIES, COMMANDS
 from .coordinator import PresenceCoordinator, entity_id
+from .destination import check_destinations
 from .gateway import GatewayError
-from .persistence import load_state, save_state
+from .persistence import STORAGE_ERROR, ledger_path, load_state, save_state, verify_managed_storage
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -32,11 +34,7 @@ runtime = starter.runtime
 registry = starter.registry
 telemetry = starter.telemetry_client
 config_sync = starter.config_sync
-automations = AutomationRegistry(
-    idempotency_store=SQLiteAutomationIdempotencyStore(
-        os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3")
-    )
-)
+automations = AutomationRegistry(idempotency_store=SQLiteAutomationIdempotencyStore(ledger_path()))
 
 capabilities = CAPABILITIES
 commands = COMMANDS
@@ -55,7 +53,7 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
         **identity,
         "host": config.gateway_url,
         "alias": config.alias,
-        "config": config.model_dump(exclude={"api_token"}),
+        "config": config.model_dump(include=set(DeviceConfig.model_fields) - {"api_token"}),
     }
 
 
@@ -104,6 +102,7 @@ def _reject_duplicate_target(entry: dict[str, Any]) -> None:
 
 async def apply_config(config: DeviceConfig) -> None:
     async with _config_lock:
+        check_destinations((*_configs.values(), config))
         await _apply_config_unlocked(config)
 
 
@@ -200,12 +199,12 @@ async def apply_config_snapshot(snapshot: RuntimeConfigSnapshot, *, restored: bo
         incoming = {str(config.config_id or config.id): config for config in snapshot.configs}
         if len(incoming) != len(snapshot.configs):
             raise ValueError("configuration snapshot contains duplicate config IDs")
+        # Reject before the first startup or rollback can touch either gateway.
+        check_destinations((*_configs.values(), *incoming.values()))
         old_configs = dict(_configs)
         old_events = deepcopy(registry.recent_events)
         old_generation = config_sync.get_current_generation()
         try:
-            # apply_config owns the same lock for standalone updates; release it
-            # while reconciling this already serialized generation.
             for config in incoming.values():
                 await _apply_config_unlocked(config)
             removed = [config_id for config_id in list(registry.ids()) if config_id not in incoming]
@@ -257,9 +256,12 @@ def schedule_persist() -> None:
 
 
 async def restore_runtime_state() -> None:
+    await asyncio.to_thread(verify_managed_storage)
     try:
         records = await asyncio.to_thread(state_loader)
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError) as exc:
+        if os.getenv("PIPHI_RUNTIME_MODE") == "managed":
+            raise RuntimeError(STORAGE_ERROR) from exc
         records = {}
     _persisted_state.clear()
     _persisted_state.update(records)
@@ -270,12 +272,12 @@ def _register_automation_actions() -> None:
         def handler(request, *, _command_name=command_name):
             target = getattr(request, "target", None)
             target = target if isinstance(target, dict) else {}
-            device_id = str(request.device_id or target.get("device_id") or "demo-device")
-            config_id = str(request.config_id or target.get("config_id") or device_id)
-            entry = registry.get(config_id) or {
-                "device_id": device_id,
-                "config_id": config_id,
-            }
+            config_id = request.config_id
+            entry = registry.get(config_id)
+            coordinator = coordinators.get(config_id)
+            if coordinator is None or entry is None or entry["device_id"] != request.device_id:
+                return AutomationActionResult.failure("Presence coordinator unavailable")
+            device_id = entry["device_id"]
             event = append_runtime_event(
                 "runtime.command.received",
                 entry,
@@ -287,11 +289,7 @@ def _register_automation_actions() -> None:
                     "target": target,
                 },
             )
-            coordinator = coordinators.get(config_id)
-            if coordinator is not None and _command_name == "refresh":
-                refresh_queued = coordinator.request_refresh()
-            else:
-                refresh_queued = False
+            refresh_queued = coordinator.request_refresh()
             return {
                 "event": event,
                 "command": _command_name,
@@ -300,6 +298,7 @@ def _register_automation_actions() -> None:
                 "target": target,
                 "params": request.args,
                 "refresh_queued": refresh_queued,
+                "refresh_coalesced": not refresh_queued,
             }
 
         automations.action(

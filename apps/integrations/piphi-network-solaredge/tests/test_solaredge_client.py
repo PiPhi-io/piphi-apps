@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from solar_edge.clock import FrozenClock
+from solar_edge.oauth import SolarEdgeOAuthClient
 from solar_edge.schemas import DeviceConfig
 from solar_edge.solaredge_client import (
     SolarEdgeAuthenticationError,
@@ -18,7 +19,7 @@ from solar_edge.solaredge_client import (
     SolarEdgeV2Client,
 )
 
-NOW = dt.datetime(2026, 11, 28, 12, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 11, 28, 20, tzinfo=dt.timezone.utc)
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "solaredge-v2-contract.json").read_text())
 
 
@@ -29,6 +30,63 @@ def config(**updates):
     }
     values.update(updates)
     return DeviceConfig(**values)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("power", [
+    {}, {"lastUpdateTime": NOW.isoformat(), "measurements": []},
+    {"measurements": [{"type": "production", "value": 42}]},
+    {"to": NOW.isoformat(), "measurements": [{"type": "production", "value": 42}]},
+    {"timestamp": NOW.isoformat(), "measurements": [{"type": "production", "value": None}]},
+    {"timestamp": NOW.isoformat(), "measurements": [{"type": "production", "value": True}]},
+    {"timestamp": NOW.isoformat(), "measurements": [{"type": "soc", "value": 70}]},
+    {"timestamp": "2026-11-28T19:39:59Z", "values": {"pv": 42}},
+    {"timestamp": "2026-11-28T20:01:00Z", "values": {"pv": 42}},
+    {"timestamp": "2026-11-28T20:00:00", "values": {"pv": 42}},
+    {"timestamp": NOW.isoformat(), "values": {"pv": [{"date": "2026-11-26T00:00:00Z", "value": 1}]}},
+    {"timestamp": NOW.isoformat(), "values": {"pv": [{"timestamp": "invalid", "value": 1}]}},
+])
+async def test_unusable_power_cannot_borrow_overview_or_window_time(power):
+    def handler(request):
+        if request.url.path.endswith("/power"):
+            return httpx.Response(200, json={"power": power})
+        return httpx.Response(200, json={"lastUpdateTime": NOW.isoformat(), "production": {"total": 1}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = SolarEdgeV2Client(http_client=http, clock=FrozenClock(NOW))
+        await client.authenticate(config())
+        with pytest.raises(SolarEdgeContractError):
+            await client.read(include_summary=True)
+
+
+@pytest.mark.anyio
+async def test_newest_measured_zero_is_valid_even_out_of_order():
+    payload = {"power": {"values": {"pv": [
+        {"timestamp": "2026-11-28T11:40:00-08:00", "value": 0},
+        {"timestamp": "2026-11-26T19:59:00Z", "value": 10},
+    ]}}}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))) as http:
+        client = SolarEdgeV2Client(http_client=http, clock=FrozenClock(NOW))
+        await client.authenticate(config())
+        reading = await client.read(include_summary=False)
+    assert reading.production_power_w == 0
+    assert reading.last_update == "2026-11-28T19:40:00+00:00"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("override", ["environment", "api", "token", "authorize"])
+async def test_fixture_switch_cannot_redirect_production_endpoints(monkeypatch, override):
+    endpoint = "http://127.0.0.1:1234/v2"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request"))) as http:
+        if override == "environment":
+            monkeypatch.setenv("PIPHI_SOLAREDGE_V2_BASE_URL", endpoint)
+            monkeypatch.setenv("PIPHI_SOLAREDGE_ALLOW_INSECURE_TEST_ENDPOINTS", "true")
+        with pytest.raises(ValueError):
+            if override in {"environment", "api"}:
+                SolarEdgeV2Client(http_client=http, base_url=endpoint if override == "api" else None)
+            else:
+                key = "base_url" if override == "token" else "authorize_url"
+                SolarEdgeOAuthClient(http_client=http, **{key: endpoint})
 
 
 @pytest.mark.anyio

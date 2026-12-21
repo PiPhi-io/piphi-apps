@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+from copy import deepcopy
 from datetime import datetime
+
+import pytest
+import piphi_network_airthings.runtime as runtime
 
 from piphi_network_airthings.cloud.models import (
     MOLD_RISK_METRIC_KEY,
@@ -15,6 +20,66 @@ from piphi_network_airthings.runtime import (
     _filtered_telemetry_payload,
     _sample_freshness,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source, poll", [
+    ("12:01:00", "13:01:01"),  # newer but stale
+    ("11:59:59", "12:01:00"),  # recent but regressed
+    ("12:01:01", "12:01:00"),  # future
+    ("12:07:00", "12:01:00"),
+    ("12:00:00", "12:01:00"),  # conflicting replay
+])
+async def test_invalid_observation_only_sends_heartbeat(monkeypatch, source, poll):
+    deliveries, events = [], []
+
+    def capture(**kwargs):
+        deliveries.append((kwargs["timestamp"], kwargs["metrics"]))
+        task = asyncio.get_running_loop().create_future()
+        task.set_result(True)
+        return task
+
+    monkeypatch.setattr(runtime, "schedule_telemetry_delivery", capture)
+    monkeypatch.setattr(runtime, "_schedule_runtime_event_delivery", lambda **kw: events.append(kw))
+    entry = {"config_id": "mini", "device_ref": "mini", "device_model": "WAVE_MINI",
+             "poll_interval_seconds": 360}
+    runtime.registry.set("mini", entry)
+
+    def stamp(time):
+        return f"2026-11-16T{time}+00:00"
+
+    async def observe(source, poll, temp):
+        sample = AirthingsLatestSample(
+            serial_number="2950068674", recorded_at=stamp(source),
+            metrics={"temperature_c": temp, "humidity_percent": 92.0}, units={},
+        )
+        runtime._update_state_snapshot(config_id="mini", entry=entry, sample=sample, polled_at=stamp(poll))
+        await asyncio.sleep(0)
+
+    await observe("10:59:59", "12:00:00", 30)
+    cold = runtime.registry.state_snapshots["mini"]["state"]
+    assert cold["stale"] and not cold["available"]
+    assert cold.get("sampled_at") is None and cold.get("temperature_c") is None
+    assert not entry.get("mold_history")
+    assert deliveries == [(stamp("12:00:00"), {"connected": True, "read_failed": False})]
+    await observe("12:00:00", "12:00:01", 22)
+    history = deepcopy(entry["mold_history"])
+    deliveries.clear()
+    await observe(source, poll, 30)
+    assert deliveries == [(stamp(poll), {"connected": True, "read_failed": False})]
+    assert events == []
+    assert entry["mold_history"] == history
+    state = runtime.registry.state_snapshots["mini"]["state"]
+    assert state["stale"] and not state["available"]
+    assert state["temperature_c"] == 22
+    assert state["source_observed_at"] == state["sampled_at"] == stamp("12:00:00")
+    assert state["last_success_at"] == stamp("12:00:01")
+    assert state["fetched_at"] == stamp(poll)
+    assert runtime.poll_status["mini"]["last_sample_recorded_at"] == stamp("12:00:00")
+    await observe(poll, poll, 23)
+    assert runtime.registry.state_snapshots["mini"]["state"]["available"]
+    assert deliveries[1][1]["temperature_c"] == 23
+    assert [event["event_type"] for event in events] == ["device.state_changed"]
 
 
 def test_filtered_telemetry_payload_drops_none_metrics_and_unmatched_units() -> None:

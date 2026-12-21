@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from piphi_modbus_rtu_sidecar import state
 from piphi_modbus_rtu_sidecar.main import app
 
 
@@ -59,10 +60,13 @@ def test_sidecar_does_not_fabricate_device_or_service_entities() -> None:
 
 
 @pytest.mark.anyio
-async def test_config_apply_emits_the_implemented_event() -> None:
+async def test_config_apply_emits_the_implemented_event(
+    monkeypatch, scripted_session_factory, bearer_headers
+) -> None:
+    monkeypatch.setattr(state, "session_factory", scripted_session_factory)
     transport = httpx.ASGITransport(app=app)
     config_id = "capability-catalog-test"
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=bearer_headers) as client:
         try:
             response = await client.post(
                 "/config",
@@ -90,9 +94,9 @@ async def test_config_apply_emits_the_implemented_event() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["restart_worker", "send_raw_frame", "write_arbitrary_address"])
-async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
+async def test_unimplemented_and_unsafe_commands_fail_closed(command: str, bearer_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=bearer_headers) as client:
         response = await client.post("/command", json={"contract_version": "automation.runtime.command.v1", "command": command, "target": {"device_id": "modbus-rtu-service", "config_id": "modbus-rtu-service"}, "params": {}})
     assert response.status_code == 404
     assert response.json()["detail"] == "Sidecar exposes no entity commands"

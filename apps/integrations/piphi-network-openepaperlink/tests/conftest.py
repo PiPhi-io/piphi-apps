@@ -11,6 +11,11 @@ from piphi_network_openepaperlink import state
 @pytest.fixture(autouse=True)
 def isolate_runtime_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "openepaperlink-state.json"))
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "oepl-container")
+    monkeypatch.setenv("PIPHI_CONFIG_SNAPSHOT_PATH", str(tmp_path / "configs.json"))
+    monkeypatch.setattr(state.runtime.auth, "container_id", "")
+    monkeypatch.setattr(state.runtime.auth, "internal_token", "")
+    monkeypatch.setattr(state, "snapshot_persistence", "ok")
     state.registry.entries.clear()
     state.registry.state_snapshots.clear()
     state.registry.recent_events.clear()

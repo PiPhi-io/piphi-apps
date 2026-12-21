@@ -5,7 +5,7 @@
   "description": "Interactive topology, device-role, route and link-quality map for Zigbee2MQTT networks.",
   "origin": "integration",
   "owning_integration_id": "piphi.service.zigbee2mqtt-sidecar",
-  "sdk_version_range": ">=0.8.1,<0.9",
+  "sdk_version_range": "==0.6.1",
   "requires_integrations": [
     {"integration_id": "piphi.service.zigbee2mqtt-sidecar", "version_range": ">=0.1.15,<1", "optional": false}
   ],
@@ -16,9 +16,9 @@
       "name": "Zigbee network map",
       "description": "Explore a Zigbee mesh and manually request a fresh topology scan.",
       "runtime": "sandboxed_bundle",
-      "entry": "dist/widget.js",
+      "entry": "assets/zigbee2mqtt-network-map.mjs",
       "themes": [
-        {"id": "network-map", "name": "Network map", "description": "Role-aware Zigbee topology colors that follow Core's light or dark surface.", "stylesheet": "dist/widget.css", "color_scheme": "auto"}
+        {"id": "network-map", "name": "Network map", "description": "Role-aware Zigbee topology colors that follow Core's light or dark surface.", "stylesheet": "themes/network-map.css", "color_scheme": "auto"}
       ],
       "default_theme_id": "network-map",
       "presentation": {"contract_version": "1", "shell": "core", "content_surface": "transparent", "typography": "core", "appearance_controls": ["icon", "title", "surface", "opacity", "radius"]},
@@ -53,7 +53,7 @@
       {"id": "network_scan", "label": "Manual Zigbee network scan", "reason": "Requests a raw topology scan from the bound Zigbee2MQTT bridge only after the user activates Scan network.", "required": false}
     ],
     "compatibility": [
-      {"capability": "zigbee_network_topology", "host_protocol": "piphi.widget.host/1", "widget_sdk": ">=0.8.1,<0.9"}
+      {"capability": "zigbee_network_topology", "host_protocol": "piphi.widget.host/1", "widget_sdk": "==0.6.1"}
     ],
     "documentation_url": "https://github.com/PiPhi-io/piphi-widget-zigbee2mqtt-network-map",
     "support_url": "https://github.com/PiPhi-io/piphi-widget-zigbee2mqtt-network-map/issues",

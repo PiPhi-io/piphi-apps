@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from piphi_runtime_kit_python import (
     IntegrationDiscoveryRequest,
     build_discovery_response,
@@ -8,6 +8,7 @@ from piphi_runtime_kit_python import (
 )
 
 from ..contract import CONFIG_SCHEMA
+from ..settings import require_mobile_endpoint
 from ..weatherxm import WeatherXMClient, device_display_name, is_placeholder_secret
 
 router = APIRouter(tags=["discovery"])
@@ -15,6 +16,12 @@ router = APIRouter(tags=["discovery"])
 
 @router.post("/discover")
 async def discover(payload: IntegrationDiscoveryRequest | None = None):
+    if payload:
+        try:
+            for key in ("base_url", "baseUrl"):
+                require_mobile_endpoint(payload.inputs.get(key))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
     inputs = normalize_discovery_inputs(payload.inputs if payload else None)
     api_token = inputs.get("api_token")
     username = inputs.get("username")

@@ -54,8 +54,9 @@ CA through the platform trust-store mechanism for a private CA. Selecting HTTP i
 transport choice; the integration does not add an insecure TLS bypass and does not follow a
 configured URL or redirect to choose a different host.
 
-The container must receive `PIPHI_INTEGRATION_INTERNAL_TOKEN`; every route except `/health`
-fails closed without it. `PIPHI_ALLOW_UNAUTHENTICATED=true` is for isolated development only.
+Core must supply `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN` at startup.
+Only `/health` is public. Other requests require one matching `X-Container-Id` and
+`X-PiPhi-Integration-Token` header each. Only inventory scoped to this container is restored.
 It is honored only when `PIPHI_ENV=development` is also set.
 
 ## Automations
@@ -111,6 +112,7 @@ docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   --tmpfs /app/data:rw,nosuid,nodev,noexec,size=16m,uid=65532,gid=65532,mode=0700 \
   -p 4225:4225 \
   -e PIPHI_INTEGRATION_INTERNAL_TOKEN=replace-me \
+  -e PIPHI_CONTAINER_ID=replace-with-core-container-id \
   ghcr.io/piphi-io/piphi-network-reolink:0.3.1
 ```
 

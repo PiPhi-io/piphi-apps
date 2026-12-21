@@ -39,6 +39,11 @@ are mutually exclusive authoritative transports to prevent duplicate delivery.
 
 ## Environment variables
 
+The bridge requires a real receiver. Startup and CLI commands reject
+`RTL433_SIMULATION_MODE` even when blank or false. Remove it only when you
+intend to use hardware. For hardware-free checks, `tests/test_bridge.py`
+injects decoder output and captures forwarding in memory.
+
 - `RUNTIME_INGEST_URL`
   Default: `http://127.0.0.1:8090/ingest/rtl433`
 - `HTTP_FORWARD_ENABLED`
@@ -86,6 +91,19 @@ are mutually exclusive authoritative transports to prevent duplicate delivery.
 - `MAX_PACKET_BYTES` (default `65536`)
 - `RTL433_INGEST_TOKEN` (shared secret sent as `X-PiPhi-Bridge-Token`)
 - `PIPHI_SERVICE_AUTH_TOKEN` (protects `POST /radio/config`)
+- `PIPHI_RTL433_STATE_PATH` (optional saved radio settings)
+
+The service and CLI restore saved radio settings after resolving startup options.
+A missing file is normal on first boot. Unreadable, invalid, or legacy simulation
+state stops startup. Repair the file before restarting.
+
+Set `RUNTIME_INGEST_URL` alongside `RTL433_INGEST_TOKEN` or
+`BRIDGE_EXTRA_HEADERS_JSON`. With these environment credentials, `run` and
+`ping-runtime` use only that exact endpoint (the loopback default if unset).
+Use an HTTP(S) URL without embedded credentials, query, or fragment. The HTTP
+client ignores proxy environment variables and does not follow redirects.
+Environment MQTT credentials similarly bind to the configured broker host and
+port. `print-config` and `run --dry-run` show a header count instead of headers.
 
 ## Local development
 

@@ -36,5 +36,5 @@ COPY --from=widget-build --chown=10001:10001 /widget/widget.manifest.json ./widg
 USER 10001:10001
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=2)"
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_steam.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=2))"]
 CMD ["python", "-m", "piphi_network_steam.main"]

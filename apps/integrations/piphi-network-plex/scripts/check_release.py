@@ -34,7 +34,7 @@ def validate_release(root: Path = ROOT, release_ref: str | None = None) -> None:
         or manifest["runtime"]["linux"]["container"]["image"] != expected_image
     ):
         raise ValueError("Runtime image references do not match the release version")
-    for slug in ("recently-added", "continue-watching", "library-search"):
+    for slug in ("recently-added", "continue-watching", "library-search", "plex-server-overview"):
         package = json.loads((root / f"widgets/{slug}/widget.manifest.json").read_text())
         bundled = (root / f"widgets/{slug}/dist/widget.js").read_bytes()
         digest = "sha384-" + base64.b64encode(hashlib.sha384(bundled).digest()).decode()
@@ -43,8 +43,13 @@ def validate_release(root: Path = ROOT, release_ref: str | None = None) -> None:
         )
         if package["integrity"] != digest or catalog["integrity"] != digest:
             raise ValueError(f"Widget integrity mismatch: {slug}")
-        if catalog["entry"] != f"/media/providers/plex/widgets/{slug}/widget.js":
-            raise ValueError(f"Widget does not use the Core artifact route: {slug}")
+        expected_entry = (
+            "/widgets/plex-server-overview/dist/widget.js"
+            if slug == "plex-server-overview"
+            else f"/media/providers/plex/widgets/{slug}/widget.js"
+        )
+        if catalog["entry"] != expected_entry:
+            raise ValueError(f"Unexpected widget artifact route: {slug}")
 
 
 if __name__ == "__main__":

@@ -62,6 +62,17 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     "set_humidity": {"kind": "action"},
 }
 
+
+def capabilities_for_commands(
+    commands: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    return {
+        name: definition
+        for name, definition in CAPABILITIES.items()
+        if definition["kind"] != "action" or name in commands
+    }
+
+
 COMMANDS: dict[str, dict[str, Any]] = {
     "refresh": {
         "description": "Refresh the latest local Tuya device state.",
@@ -734,6 +745,15 @@ CONFIG_SCHEMA: dict[str, Any] = {
     },
 }
 
+
+def _read_only_dashboard() -> dict[str, Any]:
+    return {
+        "allowed_widgets": ["tile", "stat"],
+        "default_widget": "tile",
+        "recommended_widgets": ["tile", "stat"],
+    }
+
+
 PLUG_FALLBACK_ENTITY: dict[str, Any] = {
     "id": "tuya-plug",
     "name": "Tuya Plug",
@@ -747,11 +767,7 @@ PLUG_FALLBACK_ENTITY: dict[str, Any] = {
         {"id": "turn_on", "label": "Turn On", "kind": "action"},
         {"id": "turn_off", "label": "Turn Off", "kind": "action"},
     ],
-    "dashboard": {
-        "allowed_widgets": ["switch", "tile", "stat", "button"],
-        "default_widget": "switch",
-        "recommended_widgets": ["switch", "tile"],
-    },
+    "dashboard": _read_only_dashboard(),
 }
 
 LIGHT_FALLBACK_ENTITY: dict[str, Any] = {
@@ -791,11 +807,7 @@ LIGHT_FALLBACK_ENTITY: dict[str, Any] = {
             "args_schema": COMMANDS["set_mode"]["args_schema"],
         },
     ],
-    "dashboard": {
-        "allowed_widgets": ["light", "tile", "button", "stat"],
-        "default_widget": "light",
-        "recommended_widgets": ["light", "tile"],
-    },
+    "dashboard": _read_only_dashboard(),
 }
 
 FAN_FALLBACK_ENTITY: dict[str, Any] = {
@@ -829,11 +841,7 @@ FAN_FALLBACK_ENTITY: dict[str, Any] = {
             "args_schema": COMMANDS["set_mode"]["args_schema"],
         },
     ],
-    "dashboard": {
-        "allowed_widgets": ["fan", "tile", "button", "stat"],
-        "default_widget": "fan",
-        "recommended_widgets": ["fan", "tile"],
-    },
+    "dashboard": _read_only_dashboard(),
 }
 
 COVER_FALLBACK_ENTITY: dict[str, Any] = {
@@ -888,11 +896,7 @@ CLIMATE_FALLBACK_ENTITY: dict[str, Any] = {
             "args_schema": COMMANDS["set_mode"]["args_schema"],
         },
     ],
-    "dashboard": {
-        "allowed_widgets": ["climate", "tile", "button", "stat"],
-        "default_widget": "climate",
-        "recommended_widgets": ["climate", "tile"],
-    },
+    "dashboard": _read_only_dashboard(),
 }
 
 HUMIDIFIER_FALLBACK_ENTITY: dict[str, Any] = {
@@ -920,11 +924,7 @@ HUMIDIFIER_FALLBACK_ENTITY: dict[str, Any] = {
             "args_schema": COMMANDS["set_mode"]["args_schema"],
         },
     ],
-    "dashboard": {
-        "allowed_widgets": ["humidifier", "tile", "button", "stat"],
-        "default_widget": "humidifier",
-        "recommended_widgets": ["humidifier", "tile"],
-    },
+    "dashboard": _read_only_dashboard(),
 }
 
 AIR_PURIFIER_FALLBACK_ENTITY: dict[str, Any] = {

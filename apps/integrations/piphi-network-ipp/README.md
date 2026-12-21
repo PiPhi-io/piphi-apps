@@ -23,7 +23,7 @@ authentication smoke, released CLI gates, and reviewed registry digest. The
 
 ## Security
 
-Targets must resolve exclusively to permitted private addresses. IPPS certificate verification is mandatory; a custom CA may be mounted below `/run/secrets`. Optional Basic credentials and persisted state use private storage and are recursively redacted from runtime output. All routes except `/health` require PiPhi runtime authentication and fail closed when no token is configured.
+Targets must resolve exclusively to permitted private addresses. IPPS certificate verification is mandatory; a custom CA may be mounted below `/run/secrets`. Optional Basic credentials and persisted state use private storage and are recursively redacted from runtime output. Only `GET /health` is public. Operational requests require one `X-Container-Id` and one `X-PiPhi-Integration-Token` matching Core's `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`. Unscoped or foreign saved printers are skipped on restart; reapply their configuration through Core.
 
 ## Development
 

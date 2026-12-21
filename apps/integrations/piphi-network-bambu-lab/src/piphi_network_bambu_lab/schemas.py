@@ -13,6 +13,18 @@ PRIVATE_LAN_RANGES = (
 SUPPORTED_MODELS = ("A1", "A1 mini", "P1P", "P1S", "X1", "X1 Carbon", "X1E")
 
 
+def check_legacy_selection(data: object) -> None:
+    # RuntimeConfig permits extras. Never coerce a legacy selector to a bool.
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in ("simulation_mode", "simulationMode") and value is not False:
+                raise ValueError("simulation_mode is not supported")
+            check_legacy_selection(value)
+    elif isinstance(data, list):
+        for item in data:
+            check_legacy_selection(item)
+
+
 class DeviceConfig(RuntimeConfig):
     host: str | None = None
     alias: str | None = None
@@ -20,7 +32,14 @@ class DeviceConfig(RuntimeConfig):
     model: str | None = None
     access_code: SecretStr | None = None
     developer_mode_acknowledged: bool = False
-    simulation_mode: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_simulator(cls, data: object) -> object:
+        check_legacy_selection(data)
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k not in ("simulation_mode", "simulationMode")}
+        return data
 
     @field_validator("host")
     @classmethod
@@ -56,11 +75,7 @@ class DeviceConfig(RuntimeConfig):
         return model
 
     @model_validator(mode="after")
-    def validate_real_or_simulated(self) -> DeviceConfig:
-        if self.simulation_mode:
-            if any((self.host, self.serial, self.model, self.access_code)):
-                raise ValueError("simulated printer must not include real host or credentials")
-            return self
+    def validate_printer(self) -> DeviceConfig:
         if not self.host or not self.serial or not self.model or self.access_code is None:
             raise ValueError("real printer requires host, serial, model, and LAN access code")
         if not 8 <= len(self.access_code.get_secret_value()) <= 64:

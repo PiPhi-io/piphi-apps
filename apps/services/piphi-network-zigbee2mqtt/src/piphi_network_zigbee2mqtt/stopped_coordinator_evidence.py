@@ -113,7 +113,6 @@ def _signature(evidence: StoppedCoordinatorEvidence, secret: bytes) -> str:
 def _evidence_secret() -> bytes:
     token = str(
         os.getenv("PIPHI_COORDINATOR_EVIDENCE_KEY")
-        or os.getenv("PIPHI_ZIGBEE2MQTT_SIDECAR_TOKEN")
         or os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
         or ""
     ).strip()

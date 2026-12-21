@@ -28,7 +28,7 @@ def test_only_health_is_public_by_default(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
     client = TestClient(create_app())
 
-    assert client.get("/health").status_code == 200
+    assert client.get("/health").json()["status"] == "implementation-blocked"
     for method, path in OPERATIONAL_ROUTES:
         response = client.request(method, path)
         assert response.status_code == 503, (method, path, response.text)

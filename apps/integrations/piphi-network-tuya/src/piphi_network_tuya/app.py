@@ -38,21 +38,27 @@ def create_app() -> FastAPI:
     ) -> Response:
         """Fail closed on every operational route except container health."""
         expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
+        container_id = os.getenv("PIPHI_CONTAINER_ID", "").strip()
+        managed = os.getenv("PIPHI_RUNTIME_MODE") == "managed"
         allow_unauthenticated = (
-            os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").strip().lower() == "true"
+            not managed and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").strip().lower() == "true"
         )
         if request.url.path == "/health":
             return await call_next(request)
-        if not expected and not allow_unauthenticated:
+        if (not expected and not allow_unauthenticated) or (managed and not container_id):
             return JSONResponse(
                 status_code=503,
                 content={"detail": "runtime authentication is not configured"},
             )
         if expected:
-            provided = request.headers.get("X-PiPhi-Integration-Token", "")
-            if not hmac.compare_digest(provided, expected):
+            provided = request.headers.getlist("X-PiPhi-Integration-Token")
+            if (
+                len(provided) != 1
+                or not hmac.compare_digest(provided[0].encode(), expected.encode())
+                or (container_id and request.headers.getlist("X-Container-Id") != [container_id])
+            ):
                 return JSONResponse(
-                    status_code=401, content={"detail": "invalid runtime token"}
+                    status_code=401, content={"detail": "invalid runtime authentication"}
                 )
         return await call_next(request)
 

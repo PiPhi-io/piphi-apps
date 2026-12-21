@@ -9,6 +9,15 @@ from piphi_network_nut.main import app
 ROOT = Path(__file__).parents[1]
 
 
+def test_read_only_image_has_private_durable_state_mount() -> None:
+    container = json.loads((ROOT / "manifest.json").read_text())["runtime"]["linux"]["container"]
+    assert container["read_only"] is True
+    assert container["volumes"] == [{"host": "piphi-network-nut-data", "container": "/data", "mode": "rw"}]
+    assert container["environment"]["PIPHI_NUT_STATE_PATH"] == "/data/nut-state.json"
+    image = (ROOT / "Dockerfile").read_text().rsplit("FROM ", 1)[1]
+    assert "install -d -m 0700 -o 65532 -g 65532 /data" in image.split("USER ")[0]
+
+
 def test_runtime_implements_exact_read_only_contract() -> None:
     routes = set(app.openapi()["paths"])
     for path in ["/health", "/diagnostics", "/discover", "/config", "/config/sync", "/deconfigure", "/deconfigure/{config_id}", "/ui-config", "/entities", "/state", "/contract", "/events", "/command"]:

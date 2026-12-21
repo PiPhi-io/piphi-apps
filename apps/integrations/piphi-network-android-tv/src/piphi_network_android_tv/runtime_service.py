@@ -6,8 +6,10 @@ from typing import Any, NoReturn, Protocol
 
 from fastapi import HTTPException
 
+from .adb_cleanup import AdbCleanup, CleanupUnavailable
 from .adb_sidecar_client import (
     AdbDeviceSnapshot,
+    AdbOwnershipConflict,
     AdbSidecarError,
 )
 from .remote_v2_adapter import RemoteV2AuthenticationError, RemoteV2Snapshot
@@ -28,6 +30,10 @@ class SessionManager(Protocol):
 
 
 class AdbSessionManager(Protocol):
+    pending_removals: set[str]
+    cleanup: AdbCleanup | None
+
+    async def confirm_absence(self) -> None: ...
     async def pair(self, *, host: str, port: int, pairing_code: str, timeout_ms: int = 30_000) -> None: ...
     async def discover_pairing_candidates(self) -> list[dict[str, Any]]: ...
     async def configure(self, config: DeviceConfig) -> AdbDeviceSnapshot: ...
@@ -53,6 +59,28 @@ class AndroidTVRuntimeService:
         self.credentials = credentials
         self.adb = adb
         self._last_states: dict[str, dict[str, Any]] = {}
+        # Include compensating removals after an accepted but unverifiable config.
+        self.pending_adb_removals: set[str] = adb.pending_removals if adb is not None else set()
+        self.cleanup = adb.cleanup if adb is not None else None
+
+    def _load_cleanup(self) -> None:
+        if self.cleanup is not None:
+            try:
+                self.cleanup.load()
+            except CleanupUnavailable:
+                raise HTTPException(503, "ADB cleanup record is unavailable") from None
+
+    async def reconcile_cleanup(self, desired: set[str]) -> None:
+        self._load_cleanup()
+        pending = set(self.pending_adb_removals)
+        if self.cleanup:
+            pending.update(self.cleanup.restorable - desired)
+            if desired & self.cleanup.retired:
+                raise HTTPException(503, "Explicit configuration required after ADB removal")
+        if desired & pending:
+            raise HTTPException(503, "ADB removal is pending")
+        for config_id in sorted(pending):
+            await self.remove(config_id)
 
     async def configure(
         self,
@@ -60,6 +88,11 @@ class AndroidTVRuntimeService:
         entry: dict[str, Any],
     ) -> RemoteV2Snapshot | AdbDeviceSnapshot:
         config_id = str(entry["config_id"])
+        self._load_cleanup()
+        if config_id in self.pending_adb_removals:
+            raise HTTPException(503, "Retry pending ADB cleanup before configuring")
+        if self.cleanup and config_id in self.cleanup.restorable and config.transport is not TransportType.ADB:
+            raise HTTPException(409, "Deconfigure the Android TV before changing its transport")
         existing = self.registry.get(config_id)
         if existing is not None and existing.get("transport") != config.transport.value:
             raise HTTPException(
@@ -71,8 +104,16 @@ class AndroidTVRuntimeService:
                 raise HTTPException(status_code=503, detail="ADB sidecar is unavailable")
             try:
                 adb_snapshot = await self.adb.configure(config)
+            except CleanupUnavailable:
+                raise HTTPException(503, "ADB cleanup reservation is unavailable") from None
             except AdbSidecarError as exc:
                 self._raise_adb_http(exc)
+            finally:
+                if config_id in self.pending_adb_removals or (
+                    self.cleanup and config_id in self.cleanup.retired
+                ):
+                    self.registry.remove(config_id)
+                    self._last_states.pop(config_id, None)
             adb_entry = {
                 **entry,
                 "device_id": adb_snapshot.device_identity or entry["device_id"],
@@ -137,6 +178,8 @@ class AndroidTVRuntimeService:
                     timeout_ms=self._adb_timeout_ms(entry),
                 )
             except AdbSidecarError as exc:
+                if self.registry.get(config_id) is not entry:
+                    self._raise_adb_http(exc)
                 stale = {
                     **self._last_states.get(config_id, {}),
                         "connected": False,
@@ -147,6 +190,8 @@ class AndroidTVRuntimeService:
                 }
                 self._publish_if_changed(config_id, stale, device_id=str(entry["device_id"]))
                 self._raise_adb_http(exc)
+            if self.registry.get(config_id) is not entry:
+                raise HTTPException(409, "Android TV configuration changed")
             return self._write_adb_snapshot(config_id, adb_snapshot)
         try:
             remote_snapshot = await self.sessions.refresh(config_id)
@@ -189,21 +234,42 @@ class AndroidTVRuntimeService:
 
     async def remove(self, config_id: str) -> bool:
         entry = self.registry.get(config_id)
-        existed = entry is not None
         if entry is not None and entry.get("transport") == TransportType.ADB.value:
-            if self.adb is not None:
+            self.pending_adb_removals.add(config_id)
+        if entry is None and self.cleanup:
+            self._load_cleanup()
+            if config_id in self.cleanup.restorable:
+                self.pending_adb_removals.add(config_id)
+            if config_id not in self.pending_adb_removals:
+                if self.adb is None:
+                    raise HTTPException(503, "ADB sidecar is unavailable")
                 try:
-                    await self.adb.remove(config_id)
-                except AdbSidecarError:
-                    # Local deconfiguration must remain possible while the
-                    # dependency is unavailable. A later sidecar lifecycle or
-                    # configuration pass reconciles stale dependency state.
-                    pass
-        else:
-            await self.sessions.remove(config_id)
+                    await self.adb.confirm_absence()
+                except AdbOwnershipConflict as exc:
+                    raise HTTPException(409, str(exc)) from None
+                except Exception:  # noqa: BLE001 - never expose dependency inventory
+                    raise HTTPException(503, "ADB absence could not be verified") from None
+                return False
+        if config_id in self.pending_adb_removals:
+            # Revoke before yielding. Keep only a retry key, never a usable entry.
+            self.registry.remove(config_id)
+            self._last_states.pop(config_id, None)
+            if self.adb is None:
+                raise HTTPException(503, "ADB sidecar is unavailable")
+            try:
+                removed = await self.adb.remove(config_id)
+            except AdbOwnershipConflict as exc:
+                raise HTTPException(409, str(exc)) from None
+            except Exception:  # noqa: BLE001 - never expose dependency errors to Core
+                raise HTTPException(503, "ADB cleanup was not confirmed; retry removal") from None
+            self.pending_adb_removals.discard(config_id)
+            return entry is not None or removed
+        if entry is None:
+            return False
+        await self.sessions.remove(config_id)
         self.registry.remove(config_id)
         self._last_states.pop(config_id, None)
-        return existed
+        return True
 
     async def close(self) -> None:
         await self.sessions.close_all()

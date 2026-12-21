@@ -13,11 +13,12 @@ API_ORIGIN = "https://api.onecta.daikineurope.com"
 
 class OnectaError(RuntimeError):
     def __init__(
-        self, category: str, *, retry_after_seconds: int | None = None
+        self, category: str, *, retry_after_seconds: int | None = None, quota: Quota | None = None
     ) -> None:
         super().__init__(category)
         self.category = category
-        self.retry_after_seconds = retry_after_seconds
+        self.quota = quota or Quota(retry_after_seconds=retry_after_seconds)
+        self.retry_after_seconds = self.quota.retry_after_seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,7 @@ def quota_from_headers(headers: httpx.Headers) -> Quota:
 
 def _raise_for_status(response: httpx.Response) -> None:
     status = response.status_code
-    if status < 400:
+    if 200 <= status < 300:
         return
     category = (
         "invalid_auth"
@@ -85,7 +86,7 @@ def _raise_for_status(response: httpx.Response) -> None:
         if status >= 500
         else "provider_request_rejected"
     )
-    raise OnectaError(category, retry_after_seconds=_retry_after(response.headers))
+    raise OnectaError(category, quota=quota_from_headers(response.headers))
 
 
 class OnectaClient:

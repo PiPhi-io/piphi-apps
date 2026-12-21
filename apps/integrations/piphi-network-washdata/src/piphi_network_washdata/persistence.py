@@ -4,9 +4,10 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterable
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 SCHEMA_VERSION = 2
 
@@ -34,6 +35,27 @@ class CycleState:
     stale: bool = False
     detector_status: str = "healthy"
     source_error: str | None = None
+    backlog: list[dict[str, Any]] = field(default_factory=list)
+    backlog_size: int = 0
+    discard_until_end: bool = False
+    detector_config: str | None = None
+    blocked_metrics: list[str] = field(default_factory=list)
+    fault_at: dict[str, str] = field(default_factory=dict)
+    positive_at: dict[str, str] = field(default_factory=dict)
+    status_at: str | None = None
+    owner_container: str | None = None
+    installation: str | None = None
+    replay_scope: str = field(default_factory=lambda: uuid4().hex)
+
+    def break_continuity(self) -> None:
+        """Keep cycle history but never debounce or integrate through missing data."""
+        self.start_candidate_at = None
+        self.start_candidate_count = self.stop_candidate_count = 0
+        self.last_sample_power_w = None
+        if self.backlog_size:
+            self.backlog.clear()
+            self.backlog_size = 0
+            self.discard_until_end = True
 
     @property
     def cycle_active(self) -> bool:
@@ -120,6 +142,9 @@ class CycleStore:
         if row is None:
             return None
         payload = json.loads(str(row["payload"]))
+        # A legacy single pending point cannot establish a complete feed batch.
+        if payload.pop("pending_power", None) is not None:
+            payload["discard_until_end"] = True
         payload.update(
             config_id=config_id,
             binding_id=str(row["binding_id"]),

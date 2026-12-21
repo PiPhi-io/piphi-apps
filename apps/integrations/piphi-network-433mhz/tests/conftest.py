@@ -4,7 +4,16 @@ import os
 import sys
 from pathlib import Path
 
-os.environ.setdefault("PIPHI_ALLOW_UNAUTHENTICATED", "true")
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def provision_runtime(monkeypatch):
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "runtime-123")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "secret-token")
+    monkeypatch.setenv("RTL433_INGEST_TOKEN", "bridge-secret")
+
+
 os.environ.setdefault(
     "PIPHI_AUTOMATION_LEDGER_PATH",
     f"/tmp/opencode/rtl433-actions-{os.getpid()}.sqlite3",

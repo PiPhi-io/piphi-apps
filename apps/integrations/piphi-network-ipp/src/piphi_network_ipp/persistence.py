@@ -7,6 +7,13 @@ from pathlib import Path
 from typing import Any
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    values = dict(pairs)
+    if len(values) != len(pairs):
+        raise ValueError("Duplicate persisted field")
+    return values
+
+
 class RuntimeStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -17,7 +24,7 @@ class RuntimeStore:
         if self.path.stat().st_mode & 0o077:
             raise PermissionError("IPP runtime state must not be group/world accessible")
         try:
-            payload = json.loads(self.path.read_text())
+            payload = json.loads(self.path.read_text(), object_pairs_hook=_unique_fields)
             if not isinstance(payload, dict) or payload.get("schema_version") != 1 or not isinstance(payload.get("entries"), dict):
                 raise ValueError("Invalid persisted IPP runtime state")
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError):

@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-import hmac
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .lifecycle import lifespan
 from .routes import routers
+from .runtime_auth import authorize_runtime_request
 from .settings import INTEGRATION_NAME
 
 
@@ -23,16 +24,15 @@ def create_app() -> FastAPI:
     ) -> Response:
         if request.url.path == "/health":
             return await call_next(request)
-        expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-        if not expected and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() != "true":
-            return JSONResponse(
-                status_code=503,
-                content={"detail": "runtime authentication is not configured"},
-            )
-        supplied = request.headers.get("X-PiPhi-Integration-Token", "")
-        if expected and not hmac.compare_digest(supplied, expected):
-            return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+        try:
+            await authorize_runtime_request(request)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError):
+        return JSONResponse(status_code=422, content={"detail": "Invalid request"})
 
     for router in routers:
         app.include_router(router)

@@ -16,7 +16,7 @@ from piphi_network_zigbee2mqtt.zigbee2mqtt_mqtt import Zigbee2MqttMqttClient
 
 
 @pytest.mark.anyio
-async def test_command_replays_key_without_repeating_runtime_effect() -> None:
+async def test_command_replays_key_without_repeating_runtime_effect(provider_headers) -> None:
     state.registry.recent_events.clear()
     headers = {"X-PiPhi-Idempotency-Key": "zigbee2mqtt-action-idempotency-1"}
     payload = {
@@ -27,6 +27,7 @@ async def test_command_replays_key_without_repeating_runtime_effect() -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport,
+        headers=provider_headers,
         base_url="http://testserver",
     ) as client:
         first = await client.post("/command", json=payload, headers=headers)
@@ -45,7 +46,9 @@ async def test_command_replays_key_without_repeating_runtime_effect() -> None:
 
 
 @pytest.mark.anyio
-async def test_refresh_network_map_command_updates_bound_runtime_state(monkeypatch) -> None:
+async def test_refresh_network_map_command_updates_bound_runtime_state(
+    monkeypatch, provider_headers
+) -> None:
     async def fake_network_map(self, *, routes=False, dry_run=False):
         return NetworkMapResponse(
             ok=True,
@@ -76,7 +79,9 @@ async def test_refresh_network_map_command_updates_bound_runtime_state(monkeypat
     }
     headers = {"X-PiPhi-Idempotency-Key": "zigbee2mqtt-network-map-command-1"}
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=provider_headers
+    ) as client:
         response = await client.post("/command", json=payload, headers=headers)
 
     assert response.status_code == 200

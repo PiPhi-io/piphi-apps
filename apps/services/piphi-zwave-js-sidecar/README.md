@@ -16,10 +16,14 @@ capability normalization.
 - Recursively redacts keys, DSKs, credentials, raw frames, binary data, and NVM.
 - Does not expose arbitrary Z-Wave JS calls, factory reset, raw serial, or raw NVM bytes.
 - Leaves only `GET /health` public; every operational read and mutation requires
-  bearer authentication; a missing token fails closed outside an explicit test-only mode.
-- Secure inclusion/exclusion, failed-node reconciliation, and NVM backup/restore
-  require exact confirmation strings, serialize administration, enforce timeouts,
-  and verify controller identity and backup digest. Hardware behavior remains unverified.
+  bearer authentication. Provision the same random `PIPHI_ZWAVE_SIDECAR_TOKEN`
+  on the parent and sidecar, distinct from the Core token. Without it,
+  readiness is false and saved controller configuration stays dormant.
+- Secure inclusion/exclusion, failed-node reconciliation, and NVM backup
+  require explicit confirmation and exclusive controller access. NVM restore
+  is disabled. Hardware behavior remains unverified.
+- Internal writes require a unique `X-PiPhi-Idempotency-Key` per intent and
+  durable private state. Unknown delivery is nonretryable.
 
 ## Development
 
@@ -39,7 +43,9 @@ and battery events. `MockCoreServer` verifies actual Core event delivery.
 
 ## Runtime
 
-The API listens on `PORT` (default `4211`). Important routes:
+Set `PIPHI_ZWAVE_STATE_DIR` to an absolute private directory on durable storage
+for controller configuration, backups and receipts. The API listens on `PORT`
+(default `4211`). Important routes:
 
 - `GET /health` and `GET /diagnostics`
 - `POST /config`, `POST /config/sync`, and `POST /deconfigure`
@@ -49,7 +55,7 @@ The API listens on `PORT` (default `4211`). Important routes:
 - `POST /command`
 - `POST /v1/admin/inclusion/{start,stop}` and `/v1/admin/exclusion/{start,stop}`
 - `POST /v1/admin/nodes/:nodeId/{remove-failed,replace-failed}`
-- `POST /v1/admin/nvm/backups` and `/v1/admin/nvm/backups/:backupId/restore`
+- `POST /v1/admin/nvm/backups` (backup only)
 
 See [`docs/contract.md`](docs/contract.md) for the command and event boundary and
 [`docs/privacy.md`](docs/privacy.md) for data handling and disclosure limits.

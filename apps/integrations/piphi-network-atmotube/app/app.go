@@ -2,15 +2,19 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	runtimekit "github.com/PiPhi-io/piphi-runtime-kit-go"
@@ -49,6 +53,10 @@ type App struct {
 	expectedToken string
 	restoreError  string
 
+	nextRegistration atomic.Uint64
+	nextRead         atomic.Uint64
+	lastRead         map[string]uint64 // last committed logical read per config, under configMu
+
 	mu       sync.Mutex
 	configMu sync.Mutex
 	pollers  map[string]context.CancelFunc
@@ -60,16 +68,18 @@ type BLEClient interface {
 	ReadSnapshot(address string) (atmotube.Reading, error)
 }
 
-func New() *App {
-	var ble BLEClient = atmotube.NewClient()
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PIPHI_ATMOTUBE_SIMULATION")), "true") || os.Getenv("PIPHI_ATMOTUBE_SIMULATION") == "1" {
-		ble = atmotube.NewFakeClient(nil)
+func New() (*App, error) {
+	// Restoring state can immediately start BLE polling. Reject legacy requests first.
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("PIPHI_ATMOTUBE_SIMULATION"))) {
+	case "", "0", "false":
+	default:
+		return nil, fmt.Errorf("PIPHI_ATMOTUBE_SIMULATION is unsupported; refusing to start BLE")
 	}
 	statePath := strings.TrimSpace(os.Getenv("PIPHI_ATMOTUBE_STATE_PATH"))
 	if statePath == "" {
 		statePath = "/var/lib/piphi-atmotube/state.json"
 	}
-	application, err := NewWithSettings(ble, Options{
+	application, err := NewWithSettings(atmotube.NewClient(), Options{
 		EnablePolling: true,
 		StatePath:     statePath,
 		ExpectedToken: strings.TrimSpace(os.Getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")),
@@ -77,7 +87,7 @@ func New() *App {
 	if err != nil {
 		log.Printf("runtime_restore_failed error=%s", publicError(err))
 	}
-	return application
+	return application, nil
 }
 
 func NewWithOptions(ble BLEClient, enablePolling bool) *App {
@@ -117,6 +127,7 @@ func NewWithSettings(ble BLEClient, options Options) (*App, error) {
 		expectedToken: strings.TrimSpace(options.ExpectedToken),
 		pollers:       map[string]context.CancelFunc{},
 		status:        map[string]runtimeStatus{},
+		lastRead:      map[string]uint64{},
 	}
 	if restoreErr != nil {
 		application.restoreError = publicError(restoreErr)
@@ -138,9 +149,12 @@ func NewWithSettings(ble BLEClient, options Options) (*App, error) {
 			application.runtime.Auth.Update(config.ContainerID, application.expectedToken)
 			application.registry.Set(config.ID, entry)
 			application.status[config.ID] = runtimeStatus{Stale: true, LastError: "awaiting first post-restart sample"}
-			if application.enablePolling {
-				application.startPoller(entry)
-			}
+		}
+	}
+	if restoreErr == nil && application.enablePolling {
+		for _, id := range application.registry.IDs() {
+			entry, _ := application.registry.Get(id)
+			application.startPoller(entry)
 		}
 	}
 	return application, restoreErr
@@ -170,7 +184,11 @@ func (a *App) Router() *gin.Engine {
 }
 
 func (a *App) handleHealth(c *gin.Context) {
-	c.JSON(http.StatusOK, runtimekit.BuildRuntimeHealthResponse(
+	status := http.StatusOK
+	if a.restoreError != "" {
+		status = http.StatusServiceUnavailable
+	}
+	c.JSON(status, runtimekit.BuildRuntimeHealthResponse(
 		a.runtime,
 		map[string]any{
 			"id":      integrationID,
@@ -292,17 +310,75 @@ func isAtmotubeDiscoveryMatch(device atmotube.DiscoveredDevice) bool {
 	return strings.Contains(name, "ATMOTUBE") || device.HasAtmotubeService
 }
 
+// Core sends both flat configs and an envelope with a second copy of the ID.
+// Validate every supplied ID before normalization can invent a device-based ID.
+type configInput struct{ atmotube.DeviceConfig }
+
+type configIDField string
+
+func (id *configIDField) UnmarshalJSON(data []byte) error {
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	value = strings.TrimSpace(value)
+	if value == "" || (*id != "" && string(*id) != value) {
+		return fmt.Errorf("empty or conflicting config ID")
+	}
+	*id = configIDField(value)
+	return nil
+}
+
+func (input *configInput) UnmarshalJSON(data []byte) error {
+	type fields struct {
+		atmotube.DeviceConfig
+		ID       configIDField `json:"id"`
+		ConfigID configIDField `json:"config_id"`
+	}
+	var wire struct {
+		fields
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	config := wire.fields
+	if wire.Config != nil {
+		config = fields{}
+		if err := json.Unmarshal(wire.Config, &config); err != nil || string(wire.Config) == "null" {
+			return fmt.Errorf("invalid nested config")
+		}
+		if (wire.ContainerID != "" && config.ContainerID != "" && wire.ContainerID != config.ContainerID) ||
+			(wire.IntegrationID != "" && config.IntegrationID != "" && wire.IntegrationID != config.IntegrationID) {
+			return fmt.Errorf("conflicting runtime IDs")
+		}
+		config.ContainerID = firstNonEmpty(config.ContainerID, wire.ContainerID)
+		config.IntegrationID = firstNonEmpty(config.IntegrationID, wire.IntegrationID)
+	}
+	id := firstNonEmpty(string(wire.ConfigID), string(wire.ID), string(config.ConfigID), string(config.ID))
+	if id == "" {
+		return fmt.Errorf("missing config ID")
+	}
+	for _, other := range []configIDField{wire.ID, wire.ConfigID, config.ID, config.ConfigID} {
+		if other != "" && string(other) != id {
+			return fmt.Errorf("conflicting config IDs")
+		}
+	}
+	input.DeviceConfig = config.DeviceConfig
+	input.ID, input.ConfigID = id, id
+	return nil
+}
+
 func (a *App) handleConfig(c *gin.Context) {
-	var payload atmotube.DeviceConfig
-	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	var input configInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid configuration or config ID"})
 		return
 	}
 
-	payload = payload.Normalize()
+	payload := input.Normalize()
 	payload.ContainerID = firstNonEmpty(payload.ContainerID, runtimekit.ExtractRuntimeAuthHeaders(c.Request.Header).ContainerID)
 	payload.IntegrationID = firstNonEmpty(payload.IntegrationID, integrationID)
-	payload.ContainerID = firstNonEmpty(payload.ContainerID, runtimekit.ExtractRuntimeAuthHeaders(c.Request.Header).ContainerID)
 	a.syncRuntimeAuth(c, payload.ContainerID)
 	log.Println(runtimekit.FormatConfigApplyLog(map[string]any{
 		"id":             payload.ID,
@@ -334,9 +410,9 @@ func (a *App) handleConfig(c *gin.Context) {
 }
 
 func (a *App) handleConfigSync(c *gin.Context) {
-	var payload runtimekit.RuntimeConfigSnapshot[atmotube.DeviceConfig]
-	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	var payload runtimekit.RuntimeConfigSnapshot[configInput]
+	if err := c.ShouldBindJSON(&payload); err != nil || payload.Configs == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid config snapshot"})
 		return
 	}
 
@@ -358,21 +434,17 @@ func (a *App) handleConfigSync(c *gin.Context) {
 }
 
 func (a *App) handleDeconfigure(c *gin.Context) {
-	var payload struct {
-		ConfigID string `json:"config_id"`
-	}
+	var payload configInput
 	if err := c.ShouldBindJSON(&payload); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or conflicting config ID"})
 		return
 	}
-	removed := a.removeConfig(payload.ConfigID)
-	c.JSON(http.StatusOK, runtimekit.BuildConfigRemoveResponse(
-		payload.ConfigID,
-		removed,
-		map[string]any{
-			"remaining_configs": len(a.registry.IDs()),
-		},
-	))
+	result, err := a.removeConfig(payload.ConfigID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"ok": false, "error": publicError(err)})
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 func (a *App) handleState(c *gin.Context) {
@@ -395,27 +467,25 @@ func (a *App) handleState(c *gin.Context) {
 	c.JSON(http.StatusOK, payload)
 }
 
+// The same config and device IDs can be re-registered while BLE is in flight.
+// Callers committing results hold configMu across this check and the write.
+func (a *App) currentRegistration(entry atmotube.DeviceEntry) (atmotube.DeviceEntry, bool) {
+	current, ok := a.registry.Get(entry.ConfigID)
+	return current, ok && current.Registration == entry.Registration && current.DeviceID == entry.DeviceID
+}
+
 func (a *App) refreshAllState(_ context.Context) error {
+	var firstErr error
 	for _, configID := range a.registry.IDs() {
 		entry, ok := a.registry.Get(configID)
 		if !ok {
 			continue
 		}
-		reading, err := a.readWithRetry(entry.Address.Reveal())
-		if err != nil {
-			return err
+		if _, _, err := a.refreshEntry(entry, false); err != nil && firstErr == nil {
+			firstErr = err
 		}
-		current, stillConfigured := a.registry.Get(configID)
-		if !stillConfigured || current.DeviceID != entry.DeviceID {
-			continue
-		}
-		entry = current
-		entry.LatestState = reading
-		a.registry.Set(entry.ConfigID, entry)
-		a.state.Publish(entry.ConfigID, reading, entry.DeviceID)
-		a.queueTelemetry(entry, reading)
 	}
-	return nil
+	return firstErr
 }
 
 func (a *App) handleEvents(c *gin.Context) {
@@ -504,24 +574,15 @@ func (a *App) handleCommand(c *gin.Context) {
 	}
 
 	a.syncRuntimeAuth(c, entry.ContainerID)
-	reading, err := a.readWithRetry(entry.Address.Reveal())
+	reading, valid, err := a.refreshEntry(entry, true)
+	if !valid {
+		c.JSON(http.StatusConflict, gin.H{"error": "Atmotube refresh superseded"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": publicError(err)})
 		return
 	}
-	current, stillConfigured := a.registry.Get(entry.ConfigID)
-	if !stillConfigured || current.DeviceID != entry.DeviceID {
-		c.JSON(http.StatusConflict, gin.H{"error": "configured Atmotube changed during refresh"})
-		return
-	}
-	entry = current
-	entry.LatestState = reading
-	a.registry.Set(entry.ConfigID, entry)
-	a.registry.UpdateState(entry.ConfigID, reading)
-	a.queueTelemetry(entry, reading)
-	a.appendLocalEvent("atmotube.command.refresh", entry, map[string]any{
-		"sampled_at": reading.SampledAt,
-	})
 	c.JSON(http.StatusOK, gin.H{
 		"status":     "ok",
 		"config_id":  entry.ConfigID,
@@ -561,26 +622,28 @@ func (a *App) applyConfig(config atmotube.DeviceConfig) (atmotube.DeviceEntry, e
 	a.appendLocalEvent("atmotube.config.applied", entry, map[string]any{
 		"alias": config.Alias,
 	})
-	a.recordSuccess(entry, reading)
+	a.recordSuccess(entry, reading, time.Now().UTC())
 	if a.enablePolling {
 		a.startPoller(entry)
 	}
 	return entry, nil
 }
 
-func (a *App) removeConfig(configID string) bool {
+func (a *App) removeConfig(configID string) (runtimekit.RuntimeConfigRemoveResponse, error) {
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
-	if _, exists := a.registry.Get(configID); !exists {
-		return false
+	removed := false
+	if _, exists := a.registry.Get(configID); exists {
+		configs := a.currentConfigs()
+		delete(configs, configID)
+		if err := a.persistConfigs(configs); err != nil {
+			return runtimekit.RuntimeConfigRemoveResponse{}, err
+		}
+		removed = a.removeConfigCommitted(configID)
 	}
-	configs := a.currentConfigs()
-	delete(configs, configID)
-	if err := a.persistConfigs(configs); err != nil {
-		log.Printf("config_remove_persist_failed config_id=%s error=%s", configID, publicError(err))
-		return false
-	}
-	return a.removeConfigCommitted(configID)
+	return runtimekit.BuildConfigRemoveResponse(configID, removed, map[string]any{
+		"remaining_configs": len(a.registry.IDs()),
+	}), nil
 }
 
 func (a *App) removeConfigCommitted(configID string) bool {
@@ -596,6 +659,7 @@ func (a *App) removeConfigCommitted(configID string) bool {
 
 	entry, removed := a.registry.Remove(configID)
 	if removed {
+		delete(a.lastRead, configID)
 		a.mu.Lock()
 		delete(a.status, configID)
 		a.mu.Unlock()
@@ -630,27 +694,52 @@ func (a *App) startPoller(entry atmotube.DeviceEntry) {
 }
 
 func (a *App) pollOnce(entry atmotube.DeviceEntry) {
+	a.refreshEntry(entry, false)
+}
+
+// Order logical reads before retries: failures have no sample time and two
+// samples can share a second. Only a newer committed result supersedes a read.
+func (a *App) refreshEntry(entry atmotube.DeviceEntry, command bool) (atmotube.Reading, bool, error) {
+	seq := a.nextRead.Add(1)
 	reading, err := a.readWithRetry(entry.Address.Reveal())
-	if err != nil {
-		current, stillConfigured := a.registry.Get(entry.ConfigID)
-		if !stillConfigured || current.DeviceID != entry.DeviceID {
-			return
-		}
-		entry = current
-		a.recordFailure(entry, err)
-		return
+	acquired := time.Now().UTC()
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	current, valid := a.currentRegistration(entry)
+	if !valid {
+		return atmotube.Reading{}, false, nil
 	}
-	current, stillConfigured := a.registry.Get(entry.ConfigID)
-	if !stillConfigured || current.DeviceID != entry.DeviceID {
-		return
+	if seq <= a.lastRead[entry.ConfigID] {
+		return atmotube.Reading{}, false, fmt.Errorf("Atmotube refresh superseded")
 	}
+	a.lastRead[entry.ConfigID] = seq
 	entry = current
+	if err != nil {
+		stale := a.recordFailure(entry, err)
+		a.storeReadingEntry(entry, stale)
+		return atmotube.Reading{}, true, err
+	}
 
 	entry.LatestState = reading
-	a.registry.Set(entry.ConfigID, entry)
-	a.registry.UpdateState(entry.ConfigID, reading)
-	a.recordSuccess(entry, reading)
+	a.storeReadingEntry(entry, false)
+	a.state.Publish(entry.ConfigID, reading, entry.DeviceID)
+	a.recordSuccess(entry, reading, acquired)
 	a.queueTelemetry(entry, reading)
+	if command {
+		a.appendLocalEvent("atmotube.command.refresh", entry, map[string]any{"sampled_at": reading.SampledAt})
+	}
+	return reading, true, nil
+}
+
+// Registry readers may still hold the previous entry's metadata map.
+func (a *App) storeReadingEntry(entry atmotube.DeviceEntry, stale bool) {
+	if entry.Metadata["stale"] != stale {
+		metadata := map[string]any{}
+		maps.Copy(metadata, entry.Metadata)
+		metadata["stale"] = stale
+		entry.Metadata = metadata
+	}
+	a.registry.Set(entry.ConfigID, entry)
 }
 
 func (a *App) queueTelemetry(entry atmotube.DeviceEntry, reading atmotube.Reading) {
@@ -697,7 +786,23 @@ func (a *App) queueTelemetry(entry atmotube.DeviceEntry, reading atmotube.Readin
 	)
 
 	runtimekit.CreateTrackedTask(a.runtime.ProcessState, func() {
-		if err := a.telemetry.SendMetrics(a.runtime.Auth, payload); err != nil {
+		// Dispatch starts at this check, serialized with registration changes.
+		// SendMetrics has no cancellation context: an admitted send can finish
+		// after replacement, so fence its result too, without locking over I/O.
+		a.configMu.Lock()
+		_, active := a.currentRegistration(entry)
+		a.configMu.Unlock()
+		if !active {
+			return
+		}
+		err := a.telemetry.SendMetrics(a.runtime.Auth, payload)
+
+		a.configMu.Lock()
+		defer a.configMu.Unlock()
+		if _, valid := a.currentRegistration(entry); !valid {
+			return
+		}
+		if err != nil {
 			log.Printf(
 				"telemetry_delivery_failed config_id=%s device_id=%s container_id=%s integration_id=%s metric_count=%d error=%v",
 				entry.ConfigID,
@@ -761,10 +866,11 @@ func (a *App) normalizeConfig(config atmotube.DeviceConfig) (atmotube.DeviceConf
 
 func (a *App) entryFor(config atmotube.DeviceConfig, reading atmotube.Reading) atmotube.DeviceEntry {
 	return atmotube.DeviceEntry{
-		ConfigID: config.ID, DeviceID: config.DeviceID, ContainerID: config.ContainerID,
+		Registration: a.nextRegistration.Add(1),
+		ConfigID:     config.ID, DeviceID: config.DeviceID, ContainerID: config.ContainerID,
 		IntegrationID: config.IntegrationID, Address: config.Address, Alias: config.Alias,
 		Config: config, LatestState: reading,
-		Metadata: map[string]any{"poll_interval_seconds": config.PollIntervalSeconds},
+		Metadata: map[string]any{"poll_interval_seconds": config.PollIntervalSeconds, "stale": false},
 	}
 }
 
@@ -793,10 +899,7 @@ func (a *App) currentConfigs() map[string]atmotube.DeviceConfig {
 	return configs
 }
 
-func (a *App) persistConfigs(configs map[string]atmotube.DeviceConfig) error {
-	if a.store == nil {
-		return nil
-	}
+func (a *App) persistedSnapshot(configs map[string]atmotube.DeviceConfig) persistedState {
 	ids := make([]string, 0, len(configs))
 	for id := range configs {
 		ids = append(ids, id)
@@ -806,10 +909,33 @@ func (a *App) persistConfigs(configs map[string]atmotube.DeviceConfig) error {
 	for _, id := range ids {
 		state.Configs = append(state.Configs, persistedFromConfig(configs[id]))
 	}
-	return a.store.Save(state)
+	return state
 }
 
-func (a *App) applyConfigSnapshot(payload runtimekit.RuntimeConfigSnapshot[atmotube.DeviceConfig]) (runtimekit.RuntimeConfigSyncResponse, error) {
+// Called under configMu before publishing any change to the registry. Save can
+// fail during directory sync after rename has already replaced the snapshot.
+func (a *App) persistConfigs(configs map[string]atmotube.DeviceConfig) error {
+	if a.store == nil {
+		return nil
+	}
+	next := a.persistedSnapshot(configs)
+	if err := a.store.Save(next); err != nil {
+		visible, loadErr := a.store.Load()
+		if loadErr != nil {
+			return fmt.Errorf("could not verify persisted configuration after save failure")
+		}
+		if visible.IdentityKey == next.IdentityKey && slices.Equal(visible.Configs, next.Configs) {
+			previous := a.persistedSnapshot(a.currentConfigs())
+			if rollbackErr := a.store.Save(previous); rollbackErr != nil {
+				return fmt.Errorf("could not confirm configuration rollback")
+			}
+		}
+		return fmt.Errorf("could not persist configuration")
+	}
+	return nil
+}
+
+func (a *App) applyConfigSnapshot(payload runtimekit.RuntimeConfigSnapshot[configInput]) (runtimekit.RuntimeConfigSyncResponse, error) {
 	prepared := make(map[string]atmotube.DeviceEntry, len(payload.Configs))
 	configs := make(map[string]atmotube.DeviceConfig, len(payload.Configs))
 	for _, candidate := range payload.Configs {
@@ -819,7 +945,7 @@ func (a *App) applyConfigSnapshot(payload runtimekit.RuntimeConfigSnapshot[atmot
 		if candidate.IntegrationID == "" {
 			candidate.IntegrationID = payload.IntegrationID
 		}
-		config, err := a.normalizeConfig(candidate)
+		config, err := a.normalizeConfig(candidate.DeviceConfig)
 		if err != nil {
 			return runtimekit.RuntimeConfigSyncResponse{}, err
 		}
@@ -860,7 +986,7 @@ func (a *App) applyConfigSnapshot(payload runtimekit.RuntimeConfigSnapshot[atmot
 		entry := prepared[id]
 		a.registry.Set(id, entry)
 		a.registry.UpdateState(id, entry.LatestState)
-		a.recordSuccess(entry, entry.LatestState)
+		a.recordSuccess(entry, entry.LatestState, time.Now().UTC())
 		if a.enablePolling {
 			a.startPoller(entry)
 		}
@@ -873,7 +999,7 @@ func (a *App) applyConfigSnapshot(payload runtimekit.RuntimeConfigSnapshot[atmot
 	return response, nil
 }
 
-func (a *App) recordFailure(entry atmotube.DeviceEntry, err error) {
+func (a *App) recordFailure(entry atmotube.DeviceEntry, err error) bool {
 	a.mu.Lock()
 	status := a.status[entry.ConfigID]
 	wasStale := status.Stale
@@ -887,13 +1013,14 @@ func (a *App) recordFailure(entry atmotube.DeviceEntry, err error) {
 	if status.Stale && !wasStale {
 		a.appendLocalEvent("atmotube.connection.stale", entry, map[string]any{"failures": status.ConsecutiveFailures, "error": status.LastError})
 	}
+	return status.Stale
 }
 
-func (a *App) recordSuccess(entry atmotube.DeviceEntry, reading atmotube.Reading) {
+func (a *App) recordSuccess(entry atmotube.DeviceEntry, reading atmotube.Reading, acquired time.Time) {
 	a.mu.Lock()
 	status := a.status[entry.ConfigID]
 	wasStale := status.Stale
-	status.LastSuccess = time.Now().UTC()
+	status.LastSuccess = acquired
 	status.ConsecutiveFailures = 0
 	status.Stale = false
 	status.LastError = ""

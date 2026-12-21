@@ -15,9 +15,11 @@ from piphi_runtime_kit_python import (
     build_runtime_identity,
     create_runtime_starter,
     schedule_telemetry_delivery,
+    shutdown_background_tasks,
 )
 
 from .contract import CAPABILITIES, COMMANDS
+from .runtime_auth import ScopedTelemetry, managed_auth, scope
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 from .sun2000 import read_sun2000
@@ -42,6 +44,17 @@ automations = AutomationRegistry(
 capabilities = CAPABILITIES
 commands = COMMANDS
 refresh_locks: dict[str, asyncio.Lock] = {}
+
+
+async def reset_runtime_state() -> None:
+    await shutdown_background_tasks(runtime.process_state, grace_period_seconds=0)
+    refresh_locks.clear()
+    registry.entries.clear()
+    registry.state_snapshots.clear()
+    registry.recent_events.clear()
+    runtime.set_current_generation(None)
+    runtime.auth.container_id = runtime.auth.internal_token = ""
+    scope.reset()
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
@@ -75,6 +88,8 @@ def append_runtime_event(
 
 
 def get_entry_or_404(config_id: str) -> dict[str, Any]:
+    if not scope.owns(registry):
+        raise HTTPException(503, "Runtime scope unavailable")
     entry = registry.get(config_id)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"unknown config_id={config_id}")
@@ -82,6 +97,9 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    auth = managed_auth()
+    if auth is None or config.container_id != auth.container_id or not scope.owns(registry):
+        raise HTTPException(503, "Inverter runtime scope unavailable")
     entry = make_entry(config)
     registry.set(entry["config_id"], entry)
     registry.update_state(
@@ -96,6 +114,8 @@ async def apply_config(config: DeviceConfig) -> None:
         device_id=entry["device_id"],
     )
     await refresh_entry(entry)
+    if managed_auth() is not auth or registry.get(entry["config_id"]) is not entry:
+        raise HTTPException(503, "Inverter runtime scope changed")
     append_runtime_event(
         "runtime.config.applied",
         entry,
@@ -104,13 +124,29 @@ async def apply_config(config: DeviceConfig) -> None:
 
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    auth = managed_auth()
     config_id = str(entry["config_id"])
+
+    def current() -> bool:
+        return (
+            auth is not None and managed_auth() is auth
+            and entry.get("container_id") == auth.container_id
+            and registry.get(config_id) is entry
+        )
+
+    unavailable = {"connected": False, "available": False, "stale": True}
+    if auth is None or not current():
+        return unavailable
     async with refresh_locks.setdefault(config_id, asyncio.Lock()):
         config = DeviceConfig.model_validate(entry["config"])
+        if config.container_id != auth.container_id or not current():
+            return unavailable
         previous_status = str(entry.get("status") or "initializing")
         try:
             reading = await read_sun2000(config.host, config.unit_id)
         except (OSError, ValueError, EOFError, TimeoutError) as exc:
+            if not current():
+                return unavailable
             logger.warning(
                 "sun2000_read_failed config_id=%s error=%s",
                 config_id,
@@ -132,6 +168,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             if previous_status not in {"initializing", "unavailable"}:
                 append_runtime_event("inverter.unavailable", entry, {"reason": state["reason"]})
             return state
+        if not current():
+            return unavailable
         now = datetime.now(UTC).isoformat()
         metrics = {
             "connected": True,
@@ -151,8 +189,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             append_runtime_event("inverter.recovered", entry)
     task = schedule_telemetry_delivery(
         process_state=runtime.process_state,
-        telemetry_client=telemetry,
-        auth_context=runtime.auth,
+        telemetry_client=ScopedTelemetry(telemetry, registry, entry),
+        auth_context=auth,
         config_id=str(entry["config_id"]),
         device_id=str(entry["device_id"]),
         container_id=entry.get("container_id"),
@@ -169,8 +207,13 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
 async def poll_inverters() -> None:
     while True:
         await asyncio.sleep(5)
+        auth = managed_auth()
+        if auth is None:
+            continue
         now = time.monotonic()
         for entry in list(registry.entries.values()):
+            if entry.get("container_id") != auth.container_id:
+                continue
             if entry.get("next_poll_at", 0) > now:
                 continue
             entry["next_poll_at"] = now + 300
@@ -178,6 +221,10 @@ async def poll_inverters() -> None:
 
 
 async def remove_config(config_id: str) -> bool:
+    auth = managed_auth()
+    original = registry.get(config_id)
+    if auth is None or original is None or original.get("container_id") != auth.container_id:
+        return False
     entry = registry.remove(config_id)
     if entry is None:
         return False

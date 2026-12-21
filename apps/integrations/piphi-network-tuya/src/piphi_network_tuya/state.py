@@ -339,7 +339,10 @@ def make_entry(config: TuyaDeviceConfig) -> dict[str, Any]:
         "protocol_version": config.version,
         "switch": config.switch,
         "poll_interval_seconds": config.poll_interval_seconds,
-        "config": config.model_dump(),
+        # Preserve implicit family defaults across subsequent reads.
+        "config": config.model_dump(
+            exclude=None if "switch" in config.model_fields_set else {"switch"}
+        ),
         "runtime_status": {
             "consecutive_failures": 0,
             "last_refresh_at": None,
@@ -453,19 +456,28 @@ def close_device_session(config_id: str) -> bool:
 
 async def _with_persistent_session(entry: dict[str, Any], operation):
     config_id = str(entry["config_id"])
-    last_error: Exception | None = None
     for attempt in range(2):
+        if registry.get(config_id) is not entry:
+            raise TuyaClientError("Tuya configuration changed during operation.")
         session = get_device_session(entry)
         async with session.lock, _io_semaphore:
+            # A previous lock holder may have retired this session while we waited.
+            if registry.get(config_id) is not entry:
+                raise TuyaClientError("Tuya configuration changed during operation.")
+            if device_sessions.get(config_id) is not session:
+                continue
             try:
-                return await operation(session, attempt)
-            except Exception as exc:
-                last_error = exc
-                close_device_session(config_id)
+                result = await operation(session, attempt)
+            except Exception:
+                if registry.get(config_id) is entry and device_sessions.get(config_id) is session:
+                    close_device_session(config_id)
                 if attempt == 1:
                     raise
-    assert last_error is not None
-    raise last_error
+                continue
+            if device_sessions.get(config_id) is not session or registry.get(config_id) is not entry:
+                raise TuyaClientError("Tuya session changed during operation.")
+            return result
+    raise TuyaClientError("Tuya session unavailable after replacement.")
 
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
@@ -516,6 +528,9 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         )
         return state
     except Exception as exc:
+        if registry.get(entry["config_id"]) is not entry:
+            # Never overwrite a replacement configuration's snapshot with our failure.
+            raise TuyaClientError("Tuya configuration changed during refresh.") from exc
         reason = str(
             _sanitize_event_payload(
                 str(exc), private_values=_event_private_values(entry)
@@ -530,14 +545,15 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         status["last_refresh_at"] = now
         status["last_failure_at"] = now
         status["last_error"] = reason
-        last_good = dict(entry.get("latest_metrics") or {})
         last_success = status.get("last_success_at")
         stale = bool(last_success)
         if stale and last_success:
             age = _now().timestamp() - datetime.fromisoformat(
                 str(last_success)
             ).timestamp()
-            stale = age <= stale_after_seconds()
+            stale = 0 <= age <= stale_after_seconds()
+        last_good = (entry.get("latest_metrics") or {}) if stale else {}
+        last_units = (entry.get("latest_units") or {}) if stale else {}
         config = TuyaDeviceConfig.model_validate(entry["config"])
         availability = "sleeping" if config.sleepy_device else ("stale" if stale else "unavailable")
         status["availability"] = availability
@@ -555,7 +571,7 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         }
         registry.update_state(entry["config_id"], state, device_id=entry["device_id"])
         entry["latest_metrics"] = {**last_good, "connected": False, "stale": stale}
-        entry["latest_units"] = {**(entry.get("latest_units") or {}), "connected": "bool", "stale": "bool"}
+        entry["latest_units"] = {**last_units, "connected": "bool", "stale": "bool"}
         logger.warning(
             "Tuya refresh failed for config_id=%s device_type=%s failures=%s error=%s",
             entry["config_id"],
@@ -637,8 +653,8 @@ async def _poll_entry_loop(config_id: str) -> None:
             entry = registry.get(config_id)
             if entry is None:
                 return
-            await refresh_entry(entry)
-            _schedule_latest_telemetry(entry)
+            if _is_live(await refresh_entry(entry)):
+                _schedule_latest_telemetry(entry)
     except asyncio.CancelledError:
         raise
 
@@ -746,6 +762,14 @@ async def remove_config(config_id: str) -> bool:
     return True
 
 
+def _is_live(state: dict[str, Any]) -> bool:
+    return (
+        state.get("connected") is True
+        and not state.get("stale")
+        and state.get("availability", "available") == "available"
+    )
+
+
 async def execute_command_for_entry(
     entry: dict[str, Any],
     command_name: str,
@@ -753,6 +777,8 @@ async def execute_command_for_entry(
 ) -> dict[str, Any]:
     if command_name == "refresh":
         state = await refresh_entry(entry)
+        if not _is_live(state):
+            raise TuyaClientError("Tuya refresh failed: live state unavailable.")
         emit_runtime_event(
             "tuya.command.executed",
             entry,
@@ -773,13 +799,11 @@ async def execute_command_for_entry(
             config, command_name, args or {}, device=session.device
         )
 
-    result = await _with_persistent_session(entry, _execute)
-    logger.info(
-        "Executed Tuya command config_id=%s command=%s",
-        entry["config_id"],
-        command_name,
-    )
+    await _with_persistent_session(entry, _execute)
     state = await refresh_entry(entry)
+    if not _is_live(state):
+        # A cached value proves neither success nor a mismatch warranting rollback.
+        raise TuyaClientError("Post-write verification failed: live state unavailable.")
     verification = (
         mapping.get("verification", {}).get(command_name, {})
         if isinstance(mapping, dict)
@@ -817,6 +841,11 @@ async def execute_command_for_entry(
             raise TuyaClientError(
                 f"Post-write verification failed for certified command '{command_name}'"
             )
+    logger.info(
+        "Executed Tuya command config_id=%s command=%s",
+        entry["config_id"],
+        command_name,
+    )
     emit_runtime_event(
         "tuya.command.executed",
         entry,
@@ -830,8 +859,13 @@ async def execute_command_for_entry(
 async def refresh_all_entries() -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for entry in registry.entries.values():
-        results.append(await refresh_entry(entry))
-        _schedule_latest_telemetry(entry)
+        state = await refresh_entry(entry)
+        results.append(state)
+        if _is_live(state):
+            _schedule_latest_telemetry(entry)
+    # The runtime kit treats any normal return as a successful receipt.
+    if not results or not all(_is_live(state) for state in results):
+        raise TuyaClientError("Tuya refresh failed: live state unavailable.")
     return results
 
 

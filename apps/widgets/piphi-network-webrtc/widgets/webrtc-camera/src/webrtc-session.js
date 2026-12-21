@@ -1,4 +1,5 @@
 const ICE_GATHERING_TIMEOUT_MS = 8_000;
+const RELEASE_TIMEOUT_MS = 2_000;
 
 export class BrokeredWebRtcSession {
   constructor({ PeerConnection, exchangeOffer, closeSession, onTrack, includeAudio = false }) {
@@ -11,6 +12,7 @@ export class BrokeredWebRtcSession {
     this.includeAudio = includeAudio;
     this.sessionId = undefined;
     this.closed = false;
+    this.abort = new AbortController();
   }
 
   async start() {
@@ -19,43 +21,74 @@ export class BrokeredWebRtcSession {
     if (this.includeAudio) this.peer.addTransceiver("audio", { direction: "recvonly" });
     this.peer.addEventListener("track", (event) => {
       const stream = event.streams?.[0];
-      if (stream) this.onTrack?.(stream);
+      if (!this.closed && stream) this.onTrack?.(stream);
     });
     const offer = await this.peer.createOffer();
+    if (this.closed) return;
     await this.peer.setLocalDescription(offer);
-    await waitForIceGathering(this.peer);
+    await waitForIceGathering(this.peer, ICE_GATHERING_TIMEOUT_MS, this.abort.signal);
+    if (this.closed) return;
     const localSdp = String(this.peer.localDescription?.sdp || "");
     if (!localSdp) throw new Error("Browser did not create a WebRTC offer.");
     const answer = await this.exchangeOffer({ sdp: localSdp, type: "offer", includeAudio: this.includeAudio });
-    if (!answer || typeof answer !== "object" || typeof answer.sdp !== "string" || !answer.sdp.trim()) {
+    this.sessionId = typeof answer?.sessionId === "string" ? answer.sessionId.trim() : undefined;
+    if (this.closed) return this.release();
+    if (!this.sessionId || typeof answer.sdp !== "string" || !answer.sdp.trim()) {
       throw new Error("Camera broker returned an invalid WebRTC answer.");
     }
-    this.sessionId = typeof answer.sessionId === "string" ? answer.sessionId : undefined;
     await this.peer.setRemoteDescription({ type: "answer", sdp: answer.sdp });
     return { sessionId: this.sessionId, expiresAt: answer.expiresAt };
   }
 
-  async close() {
-    if (this.closed) return;
-    this.closed = true;
-    this.peer.close();
-    if (this.sessionId && this.closeSession) {
-      try { await this.closeSession({ sessionId: this.sessionId }); } catch { /* Expired sessions are already safe. */ }
+  close() {
+    if (!this.closed) {
+      this.closed = true;
+      this.abort.abort();
+      this.peer.close();
+    }
+    return this.release();
+  }
+
+  release() {
+    if (this.releasePromise) return this.releasePromise;
+    // An outstanding offer can still supply an ID after local teardown.
+    if (!this.sessionId) return Promise.resolve("no-session");
+    // Core consumes ownership before the backend responds. Never retry this ID.
+    this.releasePromise = this.releaseOnce();
+    return this.releasePromise;
+  }
+
+  async releaseOnce() {
+    let timer;
+    try {
+      const timeout = new Promise(resolve => {
+        timer = setTimeout(resolve, RELEASE_TIMEOUT_MS);
+      });
+      const result = await Promise.race([this.closeSession({ sessionId: this.sessionId }), timeout]);
+      if (result?.ok !== true) return "unresolved";
+      this.sessionId = undefined;
+      return "released";
+    } catch {
+      return "unresolved";
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
 
-export async function waitForIceGathering(peer, timeoutMs = ICE_GATHERING_TIMEOUT_MS) {
-  if (peer.iceGatheringState === "complete") return;
+export async function waitForIceGathering(peer, timeoutMs = ICE_GATHERING_TIMEOUT_MS, signal) {
+  if (signal?.aborted || peer.iceGatheringState === "complete") return;
   await new Promise((resolve) => {
     let timer;
     const done = () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
       peer.removeEventListener("icegatheringstatechange", changed);
       resolve();
     };
     const changed = () => { if (peer.iceGatheringState === "complete") done(); };
     peer.addEventListener("icegatheringstatechange", changed);
+    signal?.addEventListener("abort", done, { once: true });
     timer = setTimeout(done, timeoutMs);
   });
 }

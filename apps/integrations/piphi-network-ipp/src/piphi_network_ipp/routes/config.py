@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python import (
     RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
     validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
+from pydantic import AliasChoices, Field
 
 from ..schemas import DeviceConfig
 from ..state import (
@@ -17,15 +17,18 @@ from ..state import (
     config_sync,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
 
 
+class ScopedSnapshot(RuntimeConfigSnapshot):
+    container_id: str = Field(validation_alias=AliasChoices("container_id", "containerId"))
+
+
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    payload = payload.model_copy(update=request.state.runtime_scope)
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
@@ -35,11 +38,16 @@ async def configure(payload: DeviceConfig, request: Request):
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
+async def sync_config(snapshot: ScopedSnapshot, request: Request):
+    try:
+        typed_configs = [
+            config.model_copy(update=request.state.runtime_scope)
+            for config in validate_typed_configs(snapshot.configs, DeviceConfig)
+        ]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid printer configuration") from None
     return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
+        snapshot=snapshot.model_copy(update={**request.state.runtime_scope, "configs": typed_configs}),
         active_config_ids=registry.ids(),
         apply_config=apply_config,
         remove_config=remove_config,

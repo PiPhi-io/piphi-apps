@@ -29,5 +29,5 @@ VOLUME ["/var/lib/piphi"]
 EXPOSE 8090
 USER 10001:10001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import json, urllib.request; json.load(urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3))"
-CMD ["sh", "-c", "python -m uvicorn piphi_network_433mhz.app:app --host 0.0.0.0 --port ${PORT:-8090}"]
+  CMD ["python", "-c", "import json, os, urllib.request; port = int(os.getenv('PORT') or 8090); json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=3))"]
+CMD ["python", "-m", "piphi_network_433mhz"]

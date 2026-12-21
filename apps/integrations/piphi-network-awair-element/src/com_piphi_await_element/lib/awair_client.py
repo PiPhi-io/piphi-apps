@@ -102,7 +102,7 @@ def normalize_payload(payload: Any) -> dict[str, Any]:
         if not minimum <= number <= maximum:
             raise AwairTransportError("invalid_response")
         result[METRIC_NAMES.get(key, key)] = value
-    if not any(key in result for key in ("score", "temperature", "co2", "pm25", "voc")):
+    if not any(key in result for key in ("score", "temperature", "humidity", "co2", "pm25", "voc")):
         raise AwairTransportError("invalid_response")
     return result
 

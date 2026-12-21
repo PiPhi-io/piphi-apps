@@ -16,10 +16,10 @@ FIXTURES = json.loads(
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(core_headers) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver", headers=core_headers
     ) as client:
         try:
             for fixture in FIXTURES["cases"]:
@@ -57,13 +57,9 @@ def _assert_required_any_keys(
 
 
 @pytest.mark.anyio
-async def test_operational_routes_require_runtime_identity() -> None:
+async def test_operational_routes_require_runtime_identity(core_headers) -> None:
     runtime.auth.container_id = "secured-container"
     runtime.auth.internal_token = "secured-token"
-    headers = {
-        "X-Container-Id": "secured-container",
-        "X-PiPhi-Integration-Token": "secured-token",
-    }
     routes = [
         ("GET", "/state"),
         ("GET", "/entities"),
@@ -82,10 +78,17 @@ async def test_operational_routes_require_runtime_identity() -> None:
         ) as client:
             assert (await client.get("/health")).status_code == 200
             for method, path in routes:
+                if path == "/events/example":
+                    before = (await client.get("/events", headers=core_headers)).json()["events"]
                 denied = await client.request(method, path, json={})
-                accepted = await client.request(method, path, json={}, headers=headers)
+                accepted = await client.request(method, path, json={}, headers=core_headers)
                 assert denied.status_code == 401, path
-                assert accepted.status_code != 401, path
+                if path == "/events/example":
+                    assert accepted.status_code == 410, path
+                    assert accepted.json()["ok"] is False
+                    assert (await client.get("/events", headers=core_headers)).json()["events"] == before
+                else:
+                    assert accepted.status_code == 200, path
     finally:
         runtime.auth.container_id = ""
         runtime.auth.internal_token = ""

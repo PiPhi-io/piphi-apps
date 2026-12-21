@@ -21,22 +21,38 @@ def normalize_snapshot(
     snapshot: dict[str, Any], *, config_id: str, controller_alias: str | None
 ) -> list[dict[str, Any]]:
     controller = snapshot.get("controller") if isinstance(snapshot.get("controller"), dict) else {}
-    controller_hash = str(controller.get("controllerIdentityHash") or "")
-    network_hash = str(controller.get("networkIdentityHash") or "")
-    if not re.fullmatch(r"[0-9a-f]{64}", controller_hash) or not re.fullmatch(r"[0-9a-f]{64}", network_hash):
+    controller_hash = controller.get("controllerIdentityHash")
+    network_hash = controller.get("networkIdentityHash")
+    if (not all(is_identity(value) for value in (controller_hash, network_hash))
+            or network_hash == controller_hash or not isinstance(snapshot.get("nodes"), list)):
         raise ValueError("sidecar snapshot omitted stable controller identity")
     entities: list[dict[str, Any]] = []
-    for raw_node in snapshot.get("nodes", []):
-        if not isinstance(raw_node, dict):
-            continue
-        node_id = _integer(raw_node.get("node_id"))
-        if node_id is None:
-            continue
+    hashes = {controller_hash, network_hash}
+    node_ids = set()
+    for raw_node in snapshot["nodes"]:
+        if not isinstance(raw_node, dict) or not isinstance(raw_node.get("values"), list):
+            raise ValueError("invalid node")
+        node_id = raw_node.get("node_id")
+        product = ("manufacturer_id", "product_type", "product_id")
+        if (type(node_id) is not int or not 1 <= node_id <= 4000 or node_id in node_ids
+                or any(k in raw_node and type(raw_node[k]) is not int for k in product)):
+            raise ValueError("invalid or duplicate node ID")
+        node_ids.add(node_id)
+        # Match the peer's String(undefined) for absent optional product fields.
+        _verify_hash(hashes, raw_node, controller_hash, node_id, *(raw_node.get(k, "undefined") for k in product))
         values_by_endpoint: dict[int, list[dict[str, Any]]] = defaultdict(list)
-        for raw_value in raw_node.get("values", []):
-            if isinstance(raw_value, dict) and isinstance(raw_value.get("id"), dict):
-                endpoint = _integer(raw_value["id"].get("endpoint")) or 0
-                values_by_endpoint[endpoint].append(raw_value)
+        for raw_value in raw_node["values"]:
+            value_id = raw_value.get("id") if isinstance(raw_value, dict) else None
+            if not isinstance(value_id, dict) or set(value_id) - {"command_class", "endpoint", "property", "property_key"}:
+                raise ValueError("invalid value ID")
+            cc, endpoint = value_id.get("command_class"), value_id.get("endpoint")
+            prop, key = value_id.get("property"), value_id.get("property_key", "")
+            if (type(cc) is not int or not 0 <= cc <= 65535
+                    or type(endpoint) is not int or not 0 <= endpoint <= 127
+                    or any(type(v) not in (str, int) or "\0" in str(v) for v in (prop, key)) or prop == ""):
+                raise ValueError("invalid value coordinates")
+            _verify_hash(hashes, raw_value, raw_node["identity_hash"], cc, endpoint, prop, key)
+            values_by_endpoint[endpoint].append(raw_value)
         if not values_by_endpoint:
             values_by_endpoint[0] = []
         for endpoint, values in sorted(values_by_endpoint.items()):
@@ -72,6 +88,10 @@ def entity_response(model: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def is_identity(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-f]{64}", value))
+
+
 def resolve_command_value(
     model: dict[str, Any], *, command: str, value: Any
 ) -> tuple[dict[str, Any], Any]:
@@ -99,7 +119,7 @@ def _normalize_endpoint(
     network_hash: str,
 ) -> dict[str, Any]:
     state: dict[str, Any] = {
-        "connected": bool(node.get("ready")),
+        "connected": node.get("ready") is True,
         "availability": str(node.get("status") or "unknown").lower() not in {"dead", "unknown"},
         "node_id": node_id,
         "endpoint": endpoint,
@@ -107,18 +127,28 @@ def _normalize_endpoint(
     }
     descriptors: list[dict[str, Any]] = []
     writable_values: dict[str, dict[str, Any]] = {}
+    # The generic setpoint action cannot select a heating/cooling channel.
+    setpoints = [v for v in values if _integer(v["id"].get("command_class")) == 67
+                 and "setpoint" in _token(v["id"].get("property"))]
     for raw_value in values:
         descriptor = _value_descriptor(raw_value)
         if descriptor is None:
             continue
         descriptors.append(descriptor)
         capability = descriptor.get("capability")
-        if capability and descriptor["metadata"].get("readable"):
-            if capability not in state or not _is_target_value(descriptor["id"]):
-                state[capability] = _normalized_value(
-                    capability, descriptor["value"], descriptor["metadata"]
-                )
-        if capability and descriptor["metadata"].get("writeable"):
+        if capability == "thermostat_setpoint_c" and (
+            len(setpoints) != 1
+            or str(descriptor["metadata"].get("unit")).strip().lower() not in {"°c", "c", "celsius"}
+        ):
+            descriptor["capability"] = None
+            continue
+        if capability and descriptor["metadata"].get("readable") and not _is_target_value(descriptor["id"]):
+            state[capability] = _normalized_value(
+                capability, descriptor["value"], descriptor["metadata"]
+            )
+        if capability and descriptor["metadata"].get("writeable") is True:
+            if capability in CAPABILITY_COMMANDS and capability in writable_values:
+                raise ValueError("ambiguous writable descriptor")
             writable_values[capability] = descriptor
 
     capabilities = sorted({"connected", "availability", "node_status", *state.keys()})
@@ -134,8 +164,7 @@ def _normalize_endpoint(
                 {"id": command, "label": command.replace("_", " ").title(), "kind": "action"}
             )
 
-    upstream_node_hash = str(node.get("identity_hash") or "")
-    node_hash = upstream_node_hash if re.fullmatch(r"[0-9a-f]{64}", upstream_node_hash) else _hash_identity(controller_hash, node_id, node.get("manufacturer_id"), node.get("product_type"), node.get("product_id"))
+    node_hash = node["identity_hash"]
     device_id = f"zwave-{controller_hash}-node-{node_hash}-endpoint-{endpoint}"
     node_name = str(node.get("name") or f"Z-Wave node {node_id}").strip()
     name = node_name if endpoint == 0 else f"{node_name} endpoint {endpoint}"
@@ -175,15 +204,9 @@ def _value_descriptor(raw_value: dict[str, Any]) -> dict[str, Any] | None:
     if not metadata.get("readable") and not metadata.get("writeable"):
         return None
     capability = _capability_for(value_id, raw_value, metadata)
-    upstream_identity = str(raw_value.get("identity_hash") or "")
-    identity_hash = (
-        upstream_identity
-        if re.fullmatch(r"[0-9a-f]{64}", upstream_identity)
-        else _hash_identity(json.dumps(value_id, sort_keys=True, separators=(",", ":")))
-    )
     return {
         "key": _value_key(value_id),
-        "identity_hash": identity_hash,
+        "identity_hash": raw_value["identity_hash"],
         "id": value_id,
         "label": str(raw_value.get("label") or value_id.get("property") or "Z-Wave value"),
         "capability": capability,
@@ -311,5 +334,9 @@ def _integer(value: Any) -> int | None:
     return parsed
 
 
-def _hash_identity(*parts: Any) -> str:
-    return hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()
+def _verify_hash(seen: set[str], record: dict, *parts: Any) -> None:
+    supplied = record.get("identity_hash")
+    expected = hashlib.sha256("\0".join(map(str, parts)).encode()).hexdigest()
+    if supplied != expected or supplied in seen:
+        raise ValueError("missing, inconsistent or duplicate sidecar identity")
+    seen.add(supplied)

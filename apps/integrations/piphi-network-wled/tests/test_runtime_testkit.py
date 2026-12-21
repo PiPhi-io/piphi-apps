@@ -37,6 +37,7 @@ async def test_testkit_config_entities_telemetry_event_and_command(monkeypatch, 
     monkeypatch.setattr(state, "schedule_telemetry_delivery", schedule_telemetry_delivery)
     monkeypatch.setattr(state, "schedule_event_delivery", schedule_event_delivery)
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-token")
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "wled-container")
     monkeypatch.setenv("PIPHI_STATE_SNAPSHOT_PATH", str(tmp_path / "state.json"))
     state.telemetry.core_base_url = core.base_url
     state.events.core_base_url = core.base_url
@@ -45,7 +46,7 @@ async def test_testkit_config_entities_telemetry_event_and_command(monkeypatch, 
         config_id="testkit-wled",
         device_id="core-proposed",
         container_id="wled-container",
-        integration_id="piphi-network-wled",
+        integration_id="00000000-0000-4000-8000-000000000001",
         extra={"host": "192.168.1.30", "poll_interval_seconds": 900},
     )
     try:
@@ -61,12 +62,14 @@ async def test_testkit_config_entities_telemetry_event_and_command(monkeypatch, 
             segment = next(item for item in entities if item["id"].endswith("segment-0"))
             core.assert_telemetry_sent(config_id="testkit-wled", device_id="wled-aabbccddeeff")
             core.assert_event_sent(config_id="testkit-wled", event_type="runtime.config.applied")
-            assert (await client.get("/diagnostics", headers=headers)).status_code == 200
+            diagnostics = await client.get("/diagnostics", headers=headers)
+            assert diagnostics.status_code == 200
+            assert diagnostics.json()["diagnostics"]["storage_ready"] is True
             assert (await client.get("/state", headers=headers)).status_code == 200
             assert (await client.get("/events", headers=headers)).status_code == 200
-            assert (
-                await client.post("/telemetry/device/testkit-wled/example", headers=headers, json={})
-            ).status_code == 200
+            example = await client.post("/telemetry/device/testkit-wled/example", headers=headers, json={})
+            assert example.status_code == 410
+            assert example.json()["ok"] is False
             command = await client.post(
                 "/command",
                 headers=headers,

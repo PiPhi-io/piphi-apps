@@ -27,7 +27,7 @@
       "id": "io.piphi.widget.calendar-agenda",
       "type": "widget",
       "version": "0.1.0",
-      "manifest": "widget.manifest.json",
+      "manifest": "package.source.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",
         "commands": []

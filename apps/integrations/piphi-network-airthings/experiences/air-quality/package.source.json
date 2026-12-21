@@ -123,7 +123,6 @@
           "schema_version": "1",
           "id": "airthings-air-quality-v1",
           "source_card_types": [
-            "sensor-card",
             "stat"
           ],
           "source_capability_ids": [

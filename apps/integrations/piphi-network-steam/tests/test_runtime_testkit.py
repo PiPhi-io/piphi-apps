@@ -70,7 +70,12 @@ class SequencedSteamClient:
 
 
 @pytest.mark.anyio
-async def test_testkit_captures_telemetry_entities_command_and_event() -> None:
+async def test_testkit_captures_telemetry_entities_command_and_event(monkeypatch) -> None:
+    from piphi_network_steam.runtime import runtime
+
+    # ASGITransport does not run the production lifespan's environment bootstrap.
+    monkeypatch.setattr(runtime.auth, "container_id", "steam-container")
+    monkeypatch.setattr(runtime.auth, "internal_token", "test-runtime-token")
     mock_core = MockCoreServer()
     original_client = steam_client
     original_telemetry_url = telemetry_client.core_base_url
@@ -104,7 +109,7 @@ async def test_testkit_captures_telemetry_entities_command_and_event() -> None:
             request = mock_core.assert_telemetry_sent(device_id="76561198000000000")
             assert request.json_body["metrics"]["is_online"] is True
 
-            response = await client.get("/entities")
+            response = await client.get("/entities", headers=headers)
             entities = assert_entities_response(response.json())["entities"]
             assert entities[0]["device_class"] == "gaming_account"
 

@@ -65,6 +65,8 @@ type NodeLike = {
 
 type DriverLike = {
   controller: {
+    on(event: string, callback: () => void): void;
+    off(event: string, callback: () => void): void;
     homeId?: number;
     ownNodeId?: number;
     nodes: Iterable<[number, NodeLike]>;
@@ -75,7 +77,6 @@ type DriverLike = {
     removeFailedNode(nodeId: number): Promise<void>;
     replaceFailedNode(nodeId: number, options: Record<string, unknown>): Promise<boolean>;
     backupNVMRaw(): Promise<Uint8Array>;
-    restoreNVM(data: Uint8Array): Promise<void>;
   };
   on(event: string, callback: (...args: unknown[]) => void): DriverLike;
   start(): Promise<void>;
@@ -93,20 +94,16 @@ export class ZWaveJsDriverSession implements DriverSession {
   private recoveryTimer?: NodeJS.Timeout;
   private recoveryBackoffMs = 1_000;
   private stopRequested = false;
+  private startup?: Promise<void>;
+  private abortStartup?: (error: Error) => void;
 
   constructor(
     private readonly config: DeviceConfig,
     private readonly onEvent: (event: Omit<ZWaveTransportEvent, "sequence">) => void,
   ) {}
 
-  async start(): Promise<void> {
-    if (this.driver) return;
-    this.stopRequested = false;
-    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
-    this.recoveryTimer = undefined;
-    this.lifecycle = "starting";
-    this.lastErrorCode = undefined;
-    const driver = new Driver(this.config.controller_path, {
+  protected createDriver(): DriverLike {
+    return new Driver(this.config.controller_path, {
       storage: {
         cacheDir: process.env.PIPHI_ZWAVE_CACHE_DIR ?? "/var/lib/piphi/zwave-js/cache",
         lockDir: process.env.PIPHI_ZWAVE_LOCK_DIR ?? "/var/lib/piphi/zwave-js/locks",
@@ -120,23 +117,57 @@ export class ZWaveJsDriverSession implements DriverSession {
         logToFile: false,
       },
     }) as unknown as DriverLike;
+  }
+
+  async start(): Promise<void> {
+    if (this.startup) return this.startup;
+    if (this.driver) return;
+    this.startup = this.startDriver();
+    try { await this.startup; } finally { this.startup = undefined; }
+  }
+
+  private async startDriver(): Promise<void> {
+    this.stopRequested = false;
+    if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+    this.recoveryTimer = undefined;
+    this.lifecycle = "starting";
+    this.lastErrorCode = undefined;
+    const driver = this.createDriver();
     this.driver = driver;
     this.bindEvents(driver);
+    const ready = new Promise<void>((resolve) => {
+      driver.on("driver ready", () => { if (this.driver === driver) resolve(); });
+    });
+    const aborted = new Promise<never>((_, reject) => { this.abortStartup = reject; });
+    const deadline = setTimeout(() => this.abortStartup?.(new Error("driver_ready_timeout")), 30_000);
     try {
-      await driver.start();
+      await Promise.race([Promise.all([ready, driver.start()]), aborted]);
+      if (this.driver !== driver || this.stopRequested) throw new Error("driver_start_cancelled");
+      this.abortStartup = undefined;
+      this.driverReady = true;
+      this.controllerReady = true;
+      this.lifecycle = "ready";
+      this.recoveryBackoffMs = 1_000;
+      this.emit("driver.ready", this.controllerSummary(driver));
     } catch (error) {
+      if (this.driver !== driver) throw error;
       this.driver = undefined;
+      this.driverReady = false;
+      this.controllerReady = false;
       this.lifecycle = "degraded";
       this.lastErrorCode = errorCode(error);
       this.emit("driver.failed", { error_code: this.lastErrorCode });
       await safeDestroy(driver);
-      this.scheduleRecovery();
       throw error;
+    } finally {
+      clearTimeout(deadline);
+      this.abortStartup = undefined;
     }
   }
 
   async stop(): Promise<void> {
     this.stopRequested = true;
+    this.abortStartup?.(new Error("driver_start_cancelled"));
     if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
     this.recoveryTimer = undefined;
     const driver = this.driver;
@@ -178,7 +209,12 @@ export class ZWaveJsDriverSession implements DriverSession {
     }
     if (command.name === "set_value") {
       const resolved = resolveWritableValue(node, command.valueId, command.value);
-      const result = await node.setValue(resolved.valueId, resolved.value);
+      let result: unknown;
+      try {
+        result = await node.setValue(resolved.valueId, resolved.value);
+      } catch {
+        throw new Error("set_value_delivery_unknown");
+      }
       assertSetValueSucceeded(result);
       return {
         node_id: command.nodeId,
@@ -191,8 +227,9 @@ export class ZWaveJsDriverSession implements DriverSession {
   }
 
   snapshot(): DriverSnapshot {
-    const nodes = this.driver ? [...this.driver.controller.nodes].map(([, node]) => node) : [];
-    const identities = this.driver ? controllerIdentities(this.driver, this.config.controller_path) : {};
+    const driver = this.driverReady ? this.driver : undefined;
+    const nodes = driver ? [...driver.controller.nodes].map(([, node]) => node) : [];
+    const identities = driver ? controllerIdentities(driver, this.config.controller_path) : {};
     return {
       lifecycle: this.lifecycle,
       driverReady: this.driverReady,
@@ -200,11 +237,11 @@ export class ZWaveJsDriverSession implements DriverSession {
       controllerPathSuffix: redactControllerPath(this.config.controller_path),
       driverVersion: libVersion,
       ...identities,
-      ...(this.driver?.controller.homeId != null
-        ? { homeIdSuffix: this.driver.controller.homeId.toString(16).padStart(8, "0").slice(-4) }
+      ...(driver?.controller.homeId != null
+        ? { homeIdSuffix: driver.controller.homeId.toString(16).padStart(8, "0").slice(-4) }
         : {}),
-      ...(this.driver?.controller.ownNodeId != null
-        ? { controllerNodeId: this.driver.controller.ownNodeId }
+      ...(driver?.controller.ownNodeId != null
+        ? { controllerNodeId: driver.controller.ownNodeId }
         : {}),
       nodeCount: nodes.length,
       readyNodeCount: nodes.filter((node) => node.ready === true || node.isReady === true).length,
@@ -217,7 +254,7 @@ export class ZWaveJsDriverSession implements DriverSession {
   }
 
   nodesSnapshot(): ZWaveNodeSnapshot[] {
-    if (!this.driver) return [];
+    if (!this.driver || !this.driverReady) return [];
     const controllerHash = controllerIdentities(this.driver, this.config.controller_path).controllerIdentityHash ?? "unavailable";
     return [...this.driver.controller.nodes]
       .map(([, node]) => nodeSnapshot(node, controllerHash))
@@ -262,18 +299,25 @@ export class ZWaveJsDriverSession implements DriverSession {
     });
   }
   async backupNVM(): Promise<Uint8Array> { return this.requireDriver().controller.backupNVMRaw(); }
-  async restoreNVM(data: Uint8Array): Promise<void> { await this.requireDriver().controller.restoreNVM(data); }
+
+  watchAdministration(kind: "inclusion" | "exclusion", ended: () => void): () => void {
+    const driver = this.requireDriver();
+    const controller = driver.controller;
+    const stopped = () => { if (this.driver === driver && this.driverReady) ended(); };
+    controller.on(`${kind} stopped`, stopped);
+    return () => controller.off(`${kind} stopped`, stopped);
+  }
 
   private bindEvents(driver: DriverLike): void {
-    driver.on("driver ready", () => {
-      this.driverReady = true;
-      this.controllerReady = true;
-      this.lifecycle = "ready";
-      this.recoveryBackoffMs = 1_000;
-      this.emit("driver.ready", this.controllerSummary(driver));
+    driver.on("all nodes ready", () => {
+      if (driver === this.driver) this.emit("nodes.all_ready", this.controllerSummary(driver));
     });
-    driver.on("all nodes ready", () => this.emit("nodes.all_ready", this.controllerSummary(driver)));
     driver.on("error", (error: unknown) => {
+      if (driver !== this.driver) return;
+      if (this.abortStartup) {
+        this.abortStartup(error instanceof Error ? error : new Error("driver_start_failed"));
+        return;
+      }
       this.lifecycle = "degraded";
       this.lastErrorCode = errorCode(error);
       this.emit("driver.failed", { error_code: this.lastErrorCode });
@@ -281,6 +325,7 @@ export class ZWaveJsDriverSession implements DriverSession {
     });
     for (const eventName of NODE_EVENTS) {
       driver.on(`node ${eventName}`, (...args: unknown[]) => {
+        if (driver !== this.driver) return;
         const node = args[0] as Record<string, unknown>;
         this.publish(normalizeNodeEvent(eventName, node, args.slice(1)));
       });
@@ -333,6 +378,7 @@ export class ZWaveJsDriverSession implements DriverSession {
     this.driverReady = false;
     this.controllerReady = false;
     if (failedDriver) await safeDestroy(failedDriver);
+    if (this.stopRequested || this.driver) return;
     this.reconnectCount += 1;
     await this.start();
     this.emit("driver.recovered", { reconnect_count: this.reconnectCount });
@@ -343,7 +389,8 @@ export function assertSetValueSucceeded(result: unknown): void {
   if (!result || typeof result !== "object" || !("status" in result)) {
     throw new Error("set_value_result_invalid");
   }
-  const status = Number((result as { status?: unknown }).status);
+  const status = result.status;
+  if (typeof status !== "number") throw new Error("set_value_result_invalid");
   if (status === SetValueStatus.Success) return;
   const name = SetValueStatus[status];
   const reason = typeof name === "string"
@@ -454,9 +501,13 @@ function hashIdentity(...parts: unknown[]): string {
   return createHash("sha256").update(parts.map(String).join("\0")).digest("hex");
 }
 
+export class CommissioningInputError extends Error {
+  readonly statusCode = 400;
+}
+
 function validateDSK(value: string): string {
   const normalized = String(value ?? "").trim();
-  if (!/^\d{5}(?:-\d{5}){7}$/.test(normalized)) throw new Error("dsk_format_invalid");
+  if (typeof value !== "string" || !/^\d{5}(?:-\d{5}){7}$/.test(normalized)) throw new CommissioningInputError("dsk_format_invalid");
   return normalized;
 }
 
@@ -465,13 +516,16 @@ function dskMatches(partial: string, full: string): boolean {
 }
 
 function parseSecurityClasses(values: string[]): SecurityClass[] {
+  if (!Array.isArray(values) || values.some((value) => typeof value !== "string")) {
+    throw new CommissioningInputError("security_classes_invalid");
+  }
   const allowed = new Map<string, SecurityClass>([
     ["s2_access_control", SecurityClass.S2_AccessControl],
     ["s2_authenticated", SecurityClass.S2_Authenticated],
     ["s2_unauthenticated", SecurityClass.S2_Unauthenticated],
   ]);
   const parsed = [...new Set(values.map((value) => allowed.get(String(value).toLowerCase())))].filter((value): value is SecurityClass => value != null);
-  if (!parsed.length || parsed.length !== values.length) throw new Error("security_classes_invalid");
+  if (!parsed.length || parsed.length !== values.length) throw new CommissioningInputError("security_classes_invalid");
   return parsed;
 }
 

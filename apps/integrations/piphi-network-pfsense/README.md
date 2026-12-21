@@ -118,11 +118,13 @@ Configure the runtime through `POST /config`:
 }
 ```
 
-For dashboard development, set `simulation_mode` to `true`. Host and API key are
-then optional and the runtime supplies deterministic firewall, interface,
-gateway, VPN, client, certificate, HA, and security-log data. The simulator only
-replaces the pfREST transport; state projection, entity generation, telemetry,
-events, allow-list checks, actions, and widgets use the production code paths.
+The runtime requires a host and API key. Saved configurations with
+`simulation_mode` enabled are rejected on restore. Remove obsolete lab entries
+or replace them with explicitly configured appliances. For offline tests,
+`tests/test_simulator.py` injects a deterministic peer.
+
+A restart requires an explicit `status: true` response. If confirmation is
+missing or a write times out, verify the outcome before issuing another command.
 
 `host` accepts a hostname or IP address, not a URL. HTTPS and certificate
 verification are enabled by default. For an internal CA, mount its PEM bundle

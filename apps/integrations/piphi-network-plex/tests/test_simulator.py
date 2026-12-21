@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import httpx
 import pytest
+from plex_simulator import SIMULATED_SERVER, SimulatedPlexClient
 
 from piphi_network_plex.main import app
 from piphi_network_plex.schemas import DeviceConfig
-from piphi_network_plex.simulator import SIMULATED_SERVER, SimulatedPlexClient
-from piphi_network_plex.state import apply_config, remove_config
+from piphi_network_plex.state import apply_config, plex_service, remove_config
 
 
 @pytest.mark.asyncio
@@ -27,17 +27,19 @@ async def test_simulator_exposes_server_libraries_sessions_and_media() -> None:
 
 
 @pytest.mark.anyio
-async def test_simulation_mode_drives_real_provider_routes() -> None:
+async def test_injected_peer_drives_provider_routes(monkeypatch, runtime_headers) -> None:
+    monkeypatch.setattr(plex_service, "client", SimulatedPlexClient())
     config = DeviceConfig(
         id="plex-simulator",
         config_id="plex-simulator",
-        simulation_mode=True,
+        token="test-token",
         allow_mutating_actions=True,
     )
     try:
         await apply_config(config)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
+            headers=runtime_headers,
             base_url="http://test",
         ) as client:
             instances = (await client.get("/provider/instances")).json()["instances"]

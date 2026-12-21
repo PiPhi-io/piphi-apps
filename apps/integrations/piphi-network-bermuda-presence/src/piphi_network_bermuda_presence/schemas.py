@@ -5,6 +5,8 @@ import re
 from piphi_runtime_kit_python import RuntimeConfig
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
+from .destination import check_capability, gateway_url
+
 
 class ReceiverConfig(BaseModel):
     receiver_id: str = Field(min_length=1, max_length=256)
@@ -18,7 +20,7 @@ class ReceiverConfig(BaseModel):
 class DeviceConfig(RuntimeConfig):
     gateway_url: str
     api_token: SecretStr
-    consumer_id: str = Field(min_length=1, max_length=128)
+    consumer_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
     selected_device_handles: list[str] = Field(min_length=1, max_length=128)
     receivers: list[ReceiverConfig] = Field(default_factory=list, max_length=256)
     topology_revision: int = Field(default=0, ge=0)
@@ -36,9 +38,13 @@ class DeviceConfig(RuntimeConfig):
     @field_validator("gateway_url")
     @classmethod
     def valid_gateway_url(cls, value: str) -> str:
-        if not value.startswith(("https://", "http://127.0.0.1", "http://localhost")):
-            raise ValueError("gateway_url must use HTTPS (HTTP is allowed only for loopback)")
-        return value.rstrip("/")
+        return gateway_url(value)
+
+    @field_validator("api_token")
+    @classmethod
+    def valid_capability(cls, value: SecretStr) -> SecretStr:
+        check_capability(value.get_secret_value())
+        return value
 
     @field_validator("selected_device_handles")
     @classmethod

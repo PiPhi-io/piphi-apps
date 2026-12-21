@@ -132,25 +132,20 @@ async def apply_config(config: DeviceConfig) -> None:
     config_id = str(config.config_id or config.id)
     candidate: TapoClient | None = None
     try:
-        candidate = await runtime_data.connector(
-            host=config.host,
-            username=config.username,
-            password=config.password.get_secret_value(),
-        )
-        snapshot = await candidate.refresh()
-    except TapoSetupError as exc:
-        if candidate is not None:
-            await _close_client(candidate, config_id)
-        raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
-    except Exception as exc:
-        if candidate is not None:
-            await _close_client(candidate, config_id)
-        logger.warning("tapo_setup_failed config_id=%s error=%s", config_id, type(exc).__name__)
-        raise HTTPException(status_code=422, detail={"error": "unreachable"}) from exc
+        try:
+            candidate = await runtime_data.connector(
+                host=config.host,
+                username=config.username,
+                password=config.password.get_secret_value(),
+            )
+            snapshot = await candidate.refresh()
+        except TapoSetupError as exc:
+            raise HTTPException(status_code=422, detail={"error": exc.code}) from exc
+        except Exception as exc:
+            logger.warning("tapo_setup_failed config_id=%s error=%s", config_id, type(exc).__name__)
+            raise HTTPException(status_code=422, detail={"error": "unreachable"}) from exc
 
-    entry = _make_entry(config, snapshot)
-    old_client: TapoClient | None = None
-    try:
+        entry = _make_entry(config, snapshot)
         async with runtime_data.config_lock:
             duplicate = next(
                 (
@@ -171,9 +166,10 @@ async def apply_config(config: DeviceConfig) -> None:
             runtime_data.locks.setdefault(config_id, asyncio.Lock())
             registry.set(config_id, entry)
             _publish_state(entry, snapshot)
-    except Exception:
-        await _close_client(candidate, config_id)
-        raise
+    finally:
+        # Until registration, setup owns this transport even when cancelled.
+        if candidate is not None and runtime_data.clients.get(config_id) is not candidate:
+            await _close_client(candidate, config_id)
     if old_client is not None and old_client is not candidate:
         await _close_client(old_client, config_id)
     append_runtime_event("runtime.config.applied", entry, {"reconfigured": old_client is not None})
@@ -300,13 +296,30 @@ async def close_clients() -> None:
         await _discard_client(config_id)
 
 
+def command_entry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Check both Core target locations before replay and again at dispatch."""
+    target = payload.get("target", {})
+    if not isinstance(target, dict):
+        raise HTTPException(400, "Invalid command target")
+    config_id = payload.get("config_id", target.get("config_id"))
+    entry = registry.get(config_id) if isinstance(config_id, str) else None
+    if entry is None:
+        raise HTTPException(400, "Invalid command target")
+    for field in ("config_id", "device_id", "entity_id"):
+        expected = entry.get("device_id" if field == "entity_id" else field)
+        if (
+            not isinstance(expected, str) or not expected.strip()
+            or payload.get(field, target.get(field)) != expected
+            or target.get(field, expected) != expected
+        ):
+            raise HTTPException(400, "Invalid command target")
+    return entry
+
+
 def _register_automation_actions() -> None:
     async def refresh_handler(request):
-        target = request.target if isinstance(request.target, dict) else {}
-        config_id = str(request.config_id or target.get("config_id") or "")
-        entry = registry.get(config_id)
-        if entry is None:
-            raise ValueError("Unknown configured Tapo camera")
+        entry = command_entry(request.model_dump(exclude_unset=True))
+        config_id = entry["config_id"]
         snapshot = await refresh_entry(entry)
         if not snapshot.get("connected"):
             raise RuntimeError("Tapo camera is unavailable")

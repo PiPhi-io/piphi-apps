@@ -84,7 +84,7 @@ def test_only_health_is_public_by_default(monkeypatch: pytest.MonkeyPatch) -> No
 def test_runtime_token_guards_operational_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "steam-token")
-    client = TestClient(create_app())
+    client = TestClient(create_app(), headers={"X-Container-Id": "steam-container"})
     assert client.get("/entities").status_code == 401
     assert (
         client.get("/entities", headers={"X-PiPhi-Integration-Token": "wrong"}).status_code == 401
@@ -116,6 +116,7 @@ async def test_secret_storage_transactional_reconfigure_and_privacy(
     fake = FakeClient([_snapshot(), SteamAuthenticationError("rejected")])
     runtime.set_steam_client(fake)
     monkeypatch.setattr(runtime, "schedule_telemetry_delivery", lambda **_kwargs: None)
+    monkeypatch.setattr(runtime, "schedule_event_delivery", lambda **_kwargs: None)
     config = runtime.SteamConfig(
         id="steam-private",
         steam_id="76561198000000000",
@@ -191,9 +192,8 @@ async def test_serialized_refresh_stale_backoff_and_transition_deduplication(
         runtime.set_steam_client(original)
 
 
-def test_diagnostics_exclude_state_and_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
-    response = TestClient(create_app()).get("/diagnostics")
+def test_diagnostics_exclude_state_and_secrets(core_headers) -> None:
+    response = TestClient(create_app()).get("/diagnostics", headers=core_headers)
     assert response.status_code == 200
     body = response.json()
     assert "state_snapshots" not in body.get("diagnostics", {})
@@ -208,7 +208,7 @@ async def test_authenticated_runtime_routes_cover_account_lifecycle(
     runtime.set_steam_client(FakeClient([_snapshot(), _snapshot(), _snapshot(game="Portal 2")]))
     monkeypatch.setattr(runtime, "schedule_telemetry_delivery", lambda **_kwargs: None)
     monkeypatch.setattr(runtime, "schedule_event_delivery", lambda **_kwargs: None)
-    headers = {"X-PiPhi-Integration-Token": "route-token"}
+    headers = {"X-PiPhi-Integration-Token": "route-token", "X-Container-Id": "steam-container"}
     monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
     monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "route-token")
     try:

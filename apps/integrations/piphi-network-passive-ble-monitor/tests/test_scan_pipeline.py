@@ -42,7 +42,7 @@ class FakeGateway:
 
 
 def config(config_id: str = "ble-test") -> DeviceConfig:
-    return DeviceConfig(id=config_id, gateway_url="https://gateway.test", gateway_token="secret-token", device_handle="ble_00000000000000000000000000000005", poll_interval_seconds=10, stale_after_seconds=30)
+    return DeviceConfig(id=config_id, gateway_url="https://gateway.test", gateway_token="secret-token-capability", device_handle="ble_00000000000000000000000000000005", poll_interval_seconds=10, stale_after_seconds=30)
 
 
 @pytest.mark.anyio
@@ -106,7 +106,7 @@ async def test_replay_dedup_malformed_isolation_and_gap_snapshot(monkeypatch) ->
 
 def test_config_requires_opaque_handle_and_secret_is_redacted() -> None:
     with pytest.raises(ValueError, match="opaque"):
-        DeviceConfig(id="bad", gateway_url="https://gateway.test", gateway_token="secret", device_handle="AA:BB:CC:DD:EE:FF")
+        DeviceConfig(id="bad", gateway_url="https://gateway.test", gateway_token="test-consumer-capability", device_handle="AA:BB:CC:DD:EE:FF")
     assert "secret-token" not in repr(config())
 
 

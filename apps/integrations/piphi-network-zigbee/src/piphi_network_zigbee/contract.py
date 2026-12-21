@@ -157,7 +157,8 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "title": "PiPhi Network Zigbee Setup",
         "type": "object",
         "required": [
-            "friendly_name"
+            "friendly_name",
+            "ieee_address"
         ],
         "properties": {
             "friendly_name": {

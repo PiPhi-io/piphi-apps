@@ -24,6 +24,15 @@ physical model/firmware qualification from its simulated CI evidence.
 - restores permission-restricted runtime configuration after restart
 - marks repeated read failures stale and emits one stale/recovery transition per outage
 
+Polling, state refresh and manual refresh share the same health counters.
+An exhausted read counts once, regardless of BLE retries. The last good
+reading stays visible during an outage. After restart it remains stale
+until a successful read. An older request cannot overwrite a newer result
+for the same registration.
+
+`sampled_at` records when the host acquired the reading. It does not
+establish when the sensor measured it. Two reads can share a timestamp.
+
 ## Runtime routes
 
 - `GET /health`
@@ -66,6 +75,11 @@ addresses and secret-shaped fields. The HMAC key and configs are atomically
 stored in `PIPHI_ATMOTUBE_STATE_PATH` (default
 `/var/lib/piphi-atmotube/state.json`) with mode `0600` so identity remains stable
 across restart. Protect the containing volume with the host's storage controls.
+New Core installs mount a named volume (key `piphi-network-atmotube-data`) at `/var/lib/piphi-atmotube`
+for UID/GID `65532:65532`. A replacement reuses the inspected mount, even if
+it was anonymous. If state restoration fails, `/health` returns HTTP 503.
+Preserve the original state file and restore a known-good backup before restart;
+discarding the identity key changes device identities.
 
 ## Shared Bluetooth gateway strategy
 
@@ -142,10 +156,11 @@ CGO_ENABLED=0 go build -trimpath -o dist/piphi-network-atmotube .
 
 The runtime listens on `http://127.0.0.1:2026`.
 
-For deterministic hardware-free development, set
-`PIPHI_ATMOTUBE_SIMULATION=1` and configure address `02:00:00:00:00:01`.
-Simulation uses fixed fixtures and scripted failures; it is not discovery or
-physical-device evidence and must not be enabled in production.
+For hardware-free checks, run `go test ./...`. Tests inject a deterministic BLE
+peer with scripted failures. The executable uses only the real adapter. Legacy
+`PIPHI_ATMOTUBE_SIMULATION` requests fail startup before state restore or BLE
+access; only unset, empty, `0` and `false` permit normal operation. Retire lab
+fixture state before switching to hardware, since restored devices are polled.
 
 ## Logging and troubleshooting
 

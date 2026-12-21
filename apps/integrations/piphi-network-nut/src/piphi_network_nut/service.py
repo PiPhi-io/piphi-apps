@@ -79,7 +79,7 @@ class NUTRuntimeService:
         configure_lock = self._configure_locks.setdefault(config_id, asyncio.Lock())
         async with configure_lock:
             candidate = self.client_factory(config)
-            persisted = self.store.load().get(config_id, {})
+            persisted = self.store.restore(config_id, entry.get("container_id"), stable_server_id(config.host, config.port))
             active = ActiveServer(
                 config=config,
                 entry=entry,
@@ -152,6 +152,8 @@ class NUTRuntimeService:
         now = datetime.now(UTC).isoformat()
         config_id = str(active.entry["config_id"])
         server_id = stable_server_id(active.config.host, active.config.port)
+        # A restored baseline can emit a transition on this very first read.
+        active.entry["server_id"] = server_id
         devices: list[dict[str, Any]] = []
         server_state: dict[str, Any] = {
             "connected": True, "available": True, "stale": False, "last_success_at": now,
@@ -173,7 +175,6 @@ class NUTRuntimeService:
                 process_state=self.runtime.process_state, telemetry_client=self.telemetry, auth_context=self.runtime.auth,
                 config_id=config_id, device_id=device_id, container_id=active.entry.get("container_id"), metrics=metrics, units=units, timestamp=now,
             )
-        active.entry["server_id"] = server_id
         active.entry["devices"] = devices
         active.last_good = current_last_good
         active.failure_count = 0
@@ -190,9 +191,20 @@ class NUTRuntimeService:
         error = "authentication" if isinstance(exc, NUTAuthenticationError) else "connection"
         age = max(0.0, self.monotonic() - active.last_success_monotonic)
         stale = age >= active.config.stale_after_seconds
+        status = {"connected": False, "available": not stale, "stale": stale}
+        # Keep the successful snapshot and its observation time intact. Only the
+        # connection status is new telemetry; never replay cached measurements.
+        children = {name: {**reading, **status} for name, reading in active.last_good.items()}
+        for device in active.entry["devices"]:
+            device["state"] = children[device["ups_name"]]
+            schedule_telemetry_delivery(
+                process_state=self.runtime.process_state, telemetry_client=self.telemetry, auth_context=self.runtime.auth,
+                config_id=config_id, device_id=device["device_id"], container_id=active.entry.get("container_id"),
+                metrics=status, units={}, timestamp=now,
+            )
         state = {
-            "connected": False, "available": not stale, "stale": stale, "last_poll_failed_at": now,
-            "last_error": error, "reauth_required": error == "authentication", "upses": active.last_good,
+            **status, "last_poll_failed_at": now,
+            "last_error": error, "reauth_required": error == "authentication", "upses": children,
         }
         self.registry.update_state(config_id, state, device_id=active.entry.get("server_id") or active.entry["device_id"])
         self.poll_status[config_id] = {"connected": False, "stale": stale, "last_failure_at": now, "failure_count": active.failure_count, "last_error": error}
@@ -208,11 +220,16 @@ class NUTRuntimeService:
                 continue
             schedule_event_delivery(
                 process_state=self.runtime.process_state, event_client=self.event_client, auth_context=self.runtime.auth,
-                event_type=EVENTS[(key, value)], device={**active.entry, "device_id": device_id, "parent_device_id": active.entry.get("server_id")},
+                event_type=EVENTS[(key, value)], device={**active.entry, "device_id": device_id, "parent_device_id": active.entry["server_id"]},
                 payload={"ups_name": ups_name, key: value}, source="piphi-network-nut", severity="warning" if value else "info", record_event=self.record_event,
             )
 
     def _persist(self, config_id: str, active: ActiveServer) -> None:
         data = self.store.load()
-        data[config_id] = {"last_good": active.last_good, "baseline": active.baseline}
+        data[config_id] = {
+            "container_id": active.entry.get("container_id"),
+            "server_id": active.entry["server_id"],
+            "last_good": active.last_good,
+            "baseline": active.baseline,
+        }
         self.store.save(data)

@@ -28,7 +28,7 @@
       "id": "io.piphi.webrtc.camera",
       "type": "widget",
       "version": "0.1.0",
-      "manifest": "widgets/webrtc-camera/widget.manifest.json",
+      "manifest": "package.source.json",
       "release": {
         "tag": "apps/{package_id}/v{version}",
         "commands": []

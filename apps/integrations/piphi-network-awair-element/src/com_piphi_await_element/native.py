@@ -18,6 +18,8 @@ def configure_environment() -> int:
         raise ValueError("PORT must be an integer between 1 and 65535")
     if not os.environ.get("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip():
         raise ValueError("PIPHI_INTEGRATION_INTERNAL_TOKEN is required for native execution")
+    if not os.environ.get("PIPHI_CONTAINER_ID", "").strip():
+        raise ValueError("PIPHI_CONTAINER_ID is required for native execution")
     if os.environ.get("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() == "true":
         raise ValueError("unauthenticated native execution is not supported")
 

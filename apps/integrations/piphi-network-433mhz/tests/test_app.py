@@ -1,10 +1,12 @@
-import asyncio
+﻿import asyncio
 import importlib
 import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 from piphi_runtime_testkit_python import (
     assert_telemetry_sent,
@@ -16,6 +18,21 @@ from piphi_runtime_testkit_python import (
 from piphi_network_433mhz.app import app, recent_seen_devices, registry
 
 app_module = importlib.import_module("piphi_network_433mhz.app")
+
+
+@pytest.fixture(autouse=True)
+def isolate_startup(monkeypatch):
+    monkeypatch.setattr(app_module, "fetch_authorized_snapshot", AsyncMock(return_value=None))
+
+
+class ProvisionedClient(TestClient):
+    def request(self, method, url, **kwargs):
+        if url == "/ingest/rtl433":
+            headers = {"X-PiPhi-Bridge-Token": "bridge-secret"}
+        else:
+            headers = build_runtime_headers(container_id="runtime-123", internal_token="secret-token")
+        kwargs["headers"] = {**headers, **(kwargs.get("headers") or {})}
+        return super().request(method, url, **kwargs)
 
 
 def reset_runtime_state() -> None:
@@ -31,6 +48,7 @@ def reset_runtime_state() -> None:
     app_module.runtime.auth.container_id = ""
     app_module.runtime.auth.internal_token = ""
     app_module.runtime.process_state.background_tasks.clear()
+    app_module.runtime.set_current_generation(None)
 
 
 def wait_for(condition, *, timeout: float = 2.0) -> None:
@@ -44,7 +62,7 @@ def wait_for(condition, *, timeout: float = 2.0) -> None:
 
 def test_discover_returns_recent_seen_device() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     ingest_response = client.post(
         "/ingest/rtl433",
@@ -67,7 +85,7 @@ def test_discover_returns_recent_seen_device() -> None:
 
 def test_discover_uses_blank_channel_when_packet_has_no_channel() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     client.post(
         "/ingest/rtl433",
@@ -89,7 +107,7 @@ def test_discover_uses_blank_channel_when_packet_has_no_channel() -> None:
 
 def test_ui_config_presents_channel_as_optional_and_user_friendly() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     response = client.get("/ui-config")
 
@@ -113,7 +131,7 @@ def test_ui_config_presents_channel_as_optional_and_user_friendly() -> None:
 
 def test_discover_can_filter_by_profile() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     client.post(
         "/ingest/rtl433",
@@ -144,7 +162,7 @@ def test_discover_can_filter_by_profile() -> None:
 
 def test_discover_applies_manifest_radio_inputs_before_scanning(monkeypatch) -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
     received = []
 
     async def fake_configure(inputs):
@@ -231,7 +249,7 @@ def test_discovery_cache_round_trip(tmp_path, monkeypatch) -> None:
 
 def test_config_entities_state_and_deconfigure_round_trip() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     config_response = client.post(
         "/config",
@@ -268,7 +286,7 @@ def test_config_entities_state_and_deconfigure_round_trip() -> None:
 
 def test_ingest_matching_config_updates_state_and_emits_event(monkeypatch) -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
     telemetry_calls: list[dict[str, object]] = []
 
     def fake_schedule_telemetry_delivery(**kwargs) -> None:
@@ -296,6 +314,7 @@ def test_ingest_matching_config_updates_state_and_emits_event(monkeypatch) -> No
         json={
             "model": "Generic-Contact",
             "id": 7,
+            "time": "2025-01-01T00:00:00Z",
             "state": "open",
             "battery_ok": 1,
         },
@@ -322,19 +341,15 @@ def test_ingest_matching_config_updates_state_and_emits_event(monkeypatch) -> No
 
 def test_generic_leak_packets_never_emit_canonical_safety_events(monkeypatch) -> None:
     reset_runtime_state()
-    client = TestClient(app)
-    event_deliveries: list[dict] = []
+    client = ProvisionedClient(app)
+    send_event = AsyncMock(return_value=True)
 
     monkeypatch.setattr(
         app_module,
         "schedule_telemetry_delivery",
         lambda **kwargs: None,
     )
-    monkeypatch.setattr(
-        app_module,
-        "schedule_event_delivery",
-        lambda **kwargs: event_deliveries.append(kwargs),
-    )
+    monkeypatch.setattr(type(app_module.event_client), "send_event", send_event)
     client.post(
         "/config",
         json={
@@ -360,14 +375,14 @@ def test_generic_leak_packets_never_emit_canonical_safety_events(monkeypatch) ->
 
     ingest(0)
     ingest(0)
-    assert event_deliveries == []
+    send_event.assert_not_called()
 
     partial_response = client.post(
         "/ingest/rtl433",
         json={"model": "Generic-Leak", "id": 8, "battery_ok": 1},
     )
     assert partial_response.status_code == 200
-    assert event_deliveries == []
+    send_event.assert_not_called()
     assert (
         client.get("/state").json()["state_snapshots"]["cfg-leak-1"]["state"]["last_metrics"][
             "leak_detected"
@@ -379,7 +394,7 @@ def test_generic_leak_packets_never_emit_canonical_safety_events(monkeypatch) ->
     ingest(1)
     ingest(0)
 
-    assert event_deliveries == []
+    send_event.assert_not_called()
 
     event_types = [event["event_type"] for event in client.get("/events").json()["events"]]
     assert "rtl433.safety.leak.detected" not in event_types
@@ -395,7 +410,7 @@ def test_generic_leak_transition_does_not_deliver_safety_event_to_mock_core(
     monkeypatch.setattr(app_module.event_client, "core_base_url", mock_core.base_url)
     payload = build_config_payload(
         config_id="cfg-leak-core-1",
-        container_id="runtime-leak-123",
+        container_id="runtime-123",
         integration_id=app_module.INTEGRATION_ID,
         extra={
             "profile": "leak_sensor",
@@ -405,17 +420,16 @@ def test_generic_leak_transition_does_not_deliver_safety_event_to_mock_core(
         },
     )
     headers = build_runtime_headers(
-        container_id="runtime-leak-123",
+        container_id="runtime-123",
         internal_token="secret-token",
     )
 
-    with TestClient(app) as client:
+    with ProvisionedClient(app) as client:
         assert client.post("/config", json=payload, headers=headers).status_code == 200
         assert (
             client.post(
                 "/ingest/rtl433",
                 json={"model": "Generic-Leak", "id": 18, "leak": 0},
-                headers=headers,
             ).status_code
             == 200
         )
@@ -423,7 +437,6 @@ def test_generic_leak_transition_does_not_deliver_safety_event_to_mock_core(
             client.post(
                 "/ingest/rtl433",
                 json={"model": "Generic-Leak", "id": 18, "leak": 1},
-                headers=headers,
             ).status_code
             == 200
         )
@@ -455,7 +468,7 @@ def test_manifest_declares_fail_closed_security_coverage() -> None:
 
 def test_ingest_generic_config_uses_inferred_weather_metrics(monkeypatch) -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
     telemetry_calls: list[dict[str, object]] = []
 
     def fake_schedule_telemetry_delivery(**kwargs) -> None:
@@ -483,6 +496,7 @@ def test_ingest_generic_config_uses_inferred_weather_metrics(monkeypatch) -> Non
         json={
             "model": "Fineoffset-WH0290",
             "id": 62,
+            "time": "2025-01-01T00:00:00Z",
             "temperature_C": 21.5,
             "humidity": 48,
             "pressure_hPa": 1009.8,
@@ -534,17 +548,17 @@ def test_ingest_matching_config_sends_telemetry_to_mock_core(
     )
     headers = build_runtime_headers(container_id="runtime-123", internal_token="secret-token")
 
-    with TestClient(app) as client:
+    with ProvisionedClient(app) as client:
         config_response = client.post("/config", json=payload, headers=headers)
         ingest_response = client.post(
             "/ingest/rtl433",
             json={
                 "model": "Generic-Contact",
                 "id": 7,
+                "time": "2025-01-01T00:00:00Z",
                 "state": "open",
                 "battery_ok": 1,
             },
-            headers=headers,
         )
 
         assert config_response.status_code == 200
@@ -595,7 +609,7 @@ def test_config_sync_replaces_existing_config_using_testkit_builders() -> None:
     )
     headers = build_runtime_headers(container_id="runtime-123", internal_token="secret-token")
 
-    with TestClient(app) as client:
+    with ProvisionedClient(app) as client:
         config_response = client.post("/config", json=old_payload, headers=headers)
         sync_response = client.post("/config/sync", json=snapshot, headers=headers)
         state_response = client.get("/state")
@@ -617,7 +631,7 @@ def test_config_sync_replaces_existing_config_using_testkit_builders() -> None:
 
 def test_command_clear_discovery_cache_clears_records() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     client.post(
         "/ingest/rtl433",
@@ -634,7 +648,7 @@ def test_command_clear_discovery_cache_clears_records() -> None:
 
 def test_command_clear_discovery_cache_handles_empty_cache() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     response = client.post("/command", json={"command": "clear_discovery_cache"})
 
@@ -644,7 +658,7 @@ def test_command_clear_discovery_cache_handles_empty_cache() -> None:
 
 def test_command_clear_cache_replay_does_not_repeat_cache_mutation() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
     client.post(
         "/ingest/rtl433",
         json={"model": "Nexus-TH", "id": 42, "temperature_C": 23.1},
@@ -676,7 +690,7 @@ def test_command_clear_cache_replay_does_not_repeat_cache_mutation() -> None:
 
 def test_command_returns_unsupported_for_unknown_command() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     response = client.post("/command", json={"command": "do_something_else"})
 
@@ -687,7 +701,7 @@ def test_command_returns_unsupported_for_unknown_command() -> None:
 
 def test_ingest_supports_alternate_identity_fields() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     response = client.post(
         "/ingest/rtl433",
@@ -710,7 +724,7 @@ def test_ingest_supports_alternate_identity_fields() -> None:
 
 def test_deconfigure_returns_false_for_missing_config() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     response = client.post("/deconfigure/missing-config")
 
@@ -719,9 +733,10 @@ def test_deconfigure_returns_false_for_missing_config() -> None:
     assert response.json()["status"] == "deconfigured"
 
 
-def test_health_and_diagnostics_reflect_runtime_state() -> None:
+def test_health_and_diagnostics_reflect_runtime_state(monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "schedule_telemetry_delivery", lambda **kwargs: None)
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     client.post(
         "/config",
@@ -741,8 +756,7 @@ def test_health_and_diagnostics_reflect_runtime_state() -> None:
     diagnostics_response = client.get("/diagnostics")
 
     assert health_response.status_code == 200
-    assert health_response.json()["metadata"]["active_configs"] == 1
-    assert health_response.json()["metadata"]["recent_discovery_count"] == 1
+    assert health_response.json() == {"status": "ok"}
 
     assert diagnostics_response.status_code == 200
     diagnostics = diagnostics_response.json()["diagnostics"]
@@ -754,7 +768,7 @@ def test_health_and_diagnostics_reflect_runtime_state() -> None:
 def test_ingest_unmatched_packet_emits_discovery_event_and_skips_telemetry(monkeypatch) -> None:
     reset_runtime_state()
     monkeypatch.setattr(app_module, "time", SimpleNamespace(monotonic=lambda: 1.0))
-    client = TestClient(app)
+    client = ProvisionedClient(app)
     telemetry_calls: list[dict[str, object]] = []
 
     def fake_schedule_telemetry_delivery(**kwargs) -> None:
@@ -790,7 +804,7 @@ def test_handle_mqtt_packet_ignores_invalid_envelope() -> None:
 
 def test_events_limit_returns_only_requested_count() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     client.post("/ingest/rtl433", json={"model": "Sensor-A", "id": 1, "battery_ok": 1})
     client.post("/ingest/rtl433", json={"model": "Sensor-B", "id": 2, "battery_ok": 1})
@@ -853,7 +867,7 @@ def test_runtime_and_ingest_auth_fail_closed(monkeypatch) -> None:
     monkeypatch.setenv("RTL433_INGEST_TOKEN", "bridge-secret")
     assert client.get("/entities").status_code == 401
     assert (
-        client.get("/entities", headers={"X-PiPhi-Integration-Token": "runtime-secret"}).status_code
+        client.get("/entities", headers={"X-Container-Id": "runtime-123", "X-PiPhi-Integration-Token": "runtime-secret"}).status_code
         == 200
     )
     assert (
@@ -868,7 +882,7 @@ def test_runtime_and_ingest_auth_fail_closed(monkeypatch) -> None:
 
 def test_packet_without_stable_identity_stays_undiscoverable() -> None:
     reset_runtime_state()
-    response = TestClient(app).post(
+    response = ProvisionedClient(app).post(
         "/ingest/rtl433",
         json={"model": "Anonymous", "temperature_C": 22.0},
     )
@@ -880,8 +894,9 @@ def test_packet_without_stable_identity_stays_undiscoverable() -> None:
 
 
 def test_stale_device_is_marked_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "schedule_telemetry_delivery", lambda **kwargs: None)
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
     client.post(
         "/config",
         json={"id": "cfg-1", "profile": "weather_basic", "model": "Nexus-TH", "station_id": "42"},
@@ -899,7 +914,7 @@ def test_stale_device_is_marked_unavailable(monkeypatch) -> None:
 
 def test_config_sync_removes_missing_configs_from_snapshot() -> None:
     reset_runtime_state()
-    client = TestClient(app)
+    client = ProvisionedClient(app)
 
     client.post(
         "/config",
@@ -914,7 +929,7 @@ def test_config_sync_removes_missing_configs_from_snapshot() -> None:
     response = client.post(
         "/config/sync",
         json={
-            "container_id": "runtime-1",
+            "container_id": "runtime-123",
             "integration_id": "piphi-network-433mhz",
             "generation": 7,
             "configs": [

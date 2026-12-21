@@ -17,4 +17,6 @@ RUN addgroup --system --gid 10001 piphi \
     && chown -R piphi:piphi /app
 USER 10001:10001
 EXPOSE 4222
-CMD ["uvicorn", "piphi_network_modbus.main:app", "--host", "0.0.0.0", "--port", "4222"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_modbus.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["python", "-m", "piphi_network_modbus.main"]

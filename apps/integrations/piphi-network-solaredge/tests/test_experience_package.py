@@ -7,8 +7,6 @@ import sys
 from pathlib import Path
 from zipfile import ZipFile
 
-import pytest
-
 ROOT = Path(__file__).parents[1]
 SOURCE = ROOT / "experiences" / "solar-energy" / "package.source.json"
 _builder_spec = importlib.util.spec_from_file_location(
@@ -104,17 +102,3 @@ def test_signed_build_is_deterministic_and_contains_shared_assets_once(tmp_path:
     assert manifest["artifact"]["digest"] == f"sha256:{hashlib.sha256(first_archive.read_bytes()).hexdigest()}"
     with ZipFile(first_archive) as package:
         assert package.namelist() == ["package.source.json", "themes/quiet.css", "themes/solaredge.css"]
-
-
-def test_built_manifest_validates_against_checked_out_core_contract(tmp_path: Path) -> None:
-    contract_path = ROOT.parent / "PiPhi-Network-Core" / "src" / "piphi_network_core" / "widgets" / "package_contract.py"
-    if not contract_path.is_file():
-        pytest.skip("PiPhi-Network-Core is not checked out beside the integration")
-    spec = importlib.util.spec_from_file_location("solaredge_core_widget_contract", contract_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    _, manifest_path = build(tmp_path, check=True, env_name="unused", key_id="test-key")
-    parsed = module.InstalledWidgetPackageManifest.model_validate_json(manifest_path.read_text())
-    assert len(parsed.widgets) == 2

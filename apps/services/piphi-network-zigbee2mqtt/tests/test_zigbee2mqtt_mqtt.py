@@ -108,7 +108,11 @@ class FakeMqttModule:
                     "data": {"time": request["time"]},
                     "transaction": request["transaction"],
                 }
-            self.on_message(self, None, SimpleNamespace(payload=json.dumps(response).encode("utf-8")))
+            self.on_message(self, None, SimpleNamespace(
+                topic=topic.replace("/request/", "/response/"),
+                retain=False,
+                payload=json.dumps(response).encode("utf-8"),
+            ))
 
 
 FakeMqttClient = FakeMqttModule.Client

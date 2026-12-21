@@ -4,7 +4,9 @@ import asyncio
 import math
 import time
 from copy import deepcopy
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Never
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python import (
@@ -15,39 +17,38 @@ from piphi_runtime_kit_python import (
     build_config_remove_response,
     create_tracked_task,
     format_config_apply_log,
-    format_runtime_auth_sync_log,
     schedule_event_delivery,
     schedule_telemetry_delivery,
 )
 from piphi_runtime_kit_python import (
     shutdown_background_tasks as shutdown_runtime_background_tasks,
 )
-from piphi_runtime_kit_python.fastapi import get_payload_container_id
 
 from piphi_network_thinqconnect.lib.client import ThinQApiClient, ThinQClientError
-from piphi_network_thinqconnect.lib.control_policy import (
-    CERTIFIED_SIMULATOR_MAPPING,
-    require_write_policy,
-)
+from piphi_network_thinqconnect.lib.control_policy import reject_write
 from piphi_network_thinqconnect.lib.logging import logger
 from piphi_network_thinqconnect.lib.normalization import (
     normalize_device_snapshot,
     stable_account_id,
     stable_client_id,
 )
+from piphi_network_thinqconnect.lib.observation import is_cached, status_time
 from piphi_network_thinqconnect.lib.privacy import redact_sensitive
 from piphi_network_thinqconnect.lib.push import (
     ThinQPushSupervisor,
     create_sdk_push_transport,
 )
-from piphi_network_thinqconnect.lib.runtime_auth import authorize_runtime_request
+from piphi_network_thinqconnect.lib.runtime_auth import (
+    authorize_runtime_request,
+    check_restored_scope,
+    managed_credentials,
+)
 from piphi_network_thinqconnect.lib.schemas import (
     DeconfigureConfig,
     RuntimeConfigSnapshot,
     RuntimeConfigSyncResponse,
     ThinQDeviceConfig,
 )
-from piphi_network_thinqconnect.lib.simulator import SimulatedThinQClient
 from piphi_network_thinqconnect.lib.store import (
     CORE_BASE_URL,
     INTEGRATION_ID,
@@ -68,7 +69,6 @@ TELEMETRY_REQUEST_TIMEOUT_SECONDS = 3.0
 EVENT_REQUEST_TIMEOUT_SECONDS = 3.0
 runtime_context = get_runtime_context()
 thinq_client = ThinQApiClient()
-simulator_client = SimulatedThinQClient()
 telemetry_client.core_base_url = CORE_BASE_URL
 telemetry_client.timeout_seconds = TELEMETRY_REQUEST_TIMEOUT_SECONDS
 event_client.core_base_url = CORE_BASE_URL
@@ -78,18 +78,12 @@ push_supervisor: ThinQPushSupervisor | None = None
 clock = time.monotonic
 
 
-def _sync_runtime_auth_from_request(request: Request, payload: Any | None = None) -> None:
-    parsed_headers = authorize_runtime_request(
-        request,
-        allow_bootstrap=True,
-        payload_container_id=get_payload_container_id(payload),
-    )
-    logger.info(
-        format_runtime_auth_sync_log(
-            parsed_headers,
-            payload_container_id=get_payload_container_id(payload),
-        )
-    )
+def wall_time() -> datetime:
+    return datetime.now(UTC)
+
+
+class ObservationError(ThinQClientError):
+    """Cloud acquisition succeeded but the sample cannot be used."""
 
 
 def schedule_event_send(
@@ -153,6 +147,7 @@ def _build_telemetry_metrics(normalized_state: dict[str, Any]) -> dict[str, Any]
     if not isinstance(metrics, dict):
         return {}
     result = dict(metrics)
+    result.pop("switch", None)
     aliases = {
         "temperature": "current_temperature_c",
         "target_temperature": "target_temperature_c",
@@ -176,7 +171,7 @@ def _build_telemetry_metrics(normalized_state: dict[str, Any]) -> dict[str, Any]
     if isinstance(summary, dict):
         if summary.get("mode") is not None:
             result["mode"] = summary["mode"]
-        if summary.get("is_on") is not None:
+        if isinstance(summary.get("is_on"), bool):
             result["switch"] = summary["is_on"]
     return result
 
@@ -239,6 +234,8 @@ def _classified_http_error(
         "reauth_required": reauth_required,
         "existing_config_preserved": existing_config_preserved,
     }
+    if isinstance(exc, ObservationError):
+        detail["message"] = "ThinQ returned an invalid or outdated observation."
     if reauth_required and config_id:
         detail["credential_replacement"] = {
             "endpoint": "/config",
@@ -250,22 +247,54 @@ def _classified_http_error(
 
 
 async def _fetch_normalized_state(device: dict[str, Any]) -> dict[str, Any]:
-    upstream_client = simulator_client if device.get("simulation_mode") else thinq_client
     access_token = str(device.get("access_token") or get_credential(str(device.get("id") or "")))
-    snapshot = await upstream_client.fetch_device_snapshot(
+    snapshot = await thinq_client.fetch_device_snapshot(
         access_token=access_token,
         country_code=device["country_code"],
         device_id=device["device_id"],
         device_type=device["device_type"],
         client_id=device.get("client_id"),
     )
+    acquired = wall_time()
+    status = snapshot.get("status") or {}
+    try:
+        observed = status_time(status, acquired)
+    except ValueError as exc:
+        raise ObservationError("Invalid ThinQ observation", category=str(exc)) from None
     normalized_state = normalize_device_snapshot(
         raw_device=snapshot["device"],
-        raw_status=snapshot.get("status"),
+        raw_status=status,
         raw_profile=snapshot.get("profile"),
         raw_available_controls=snapshot.get("available_controls"),
     )
     normalized_state["client_id"] = snapshot.get("client_id") or device.get("client_id")
+    current = registry.get(device["id"]) or {}
+    previous = current.get("latest_state") or {}
+    if current.get("device_id") != device["device_id"] or current.get("account_id") != device["account_id"]:
+        previous = {}
+    prior = previous.get("observed_at")
+    quality = "observed" if observed else "undated"
+    if observed and prior:
+        watermark = datetime.fromisoformat(prior)
+        if observed < watermark:
+            raise ObservationError("Regressed ThinQ sample", category="regressed_timestamp")
+        if observed == watermark:
+            if any(previous.get(key) != normalized_state.get(key) for key in ("metrics", "summary", "online")):
+                raise ObservationError("Changed ThinQ sample", category="conflicting_timestamp")
+            quality = "duplicate"
+    raw_device = snapshot["device"]
+    if any(is_cached(part) for part in (snapshot, status, raw_device, raw_device.get("deviceInfo"))
+           if isinstance(part, dict)):
+        quality = "cached"
+    if quality != "observed" and prior:
+        # Retain the dated reading and its watermark, including on config replay.
+        normalized_state = deepcopy(previous)
+    else:
+        normalized_state["observed_at"] = observed.isoformat() if quality == "observed" else None
+    normalized_state.update(
+        acquisition_status="success", acquired_at=acquired.isoformat(),
+        observation_status=quality, stale=quality != "observed",
+    )
     return normalized_state
 
 
@@ -276,26 +305,31 @@ def _store_normalized_state(
     normalized_state: dict[str, Any],
 ) -> dict[str, Any]:
     device["client_id"] = normalized_state.get("client_id")
-    normalized_state["freshness"] = {
-        "stale": False,
-        "last_good_monotonic": clock(),
+    measured = normalized_state["observation_status"] == "observed"
+    freshness = normalized_state.setdefault("freshness", {})
+    freshness.update({
+        "stale": normalized_state["stale"],
         "last_error": None,
-    }
-    if device.get("simulation_mode"):
-        normalized_state["control_mapping_certification"] = CERTIFIED_SIMULATOR_MAPPING
+    })
+    if measured:
+        freshness["last_good_monotonic"] = clock()
     device["lifecycle"] = {"status": "ready", "reauth_required": False}
     latest_state = update_device_state(device_id=entry_id, state=normalized_state)
+    # RuntimeRegistry defaults to write time. A local acquisition is not a sample.
+    latest_state["last_updated"] = device["last_updated"] = normalized_state["observed_at"]
     resolved_container_id = device.get("container_id")
-    if resolved_container_id:
+    if resolved_container_id and measured:
+        metrics = _build_telemetry_metrics(normalized_state)
         schedule_telemetry_delivery(
             process_state=runtime_context.process_state,
             telemetry_client=telemetry_client,
             auth_context=runtime_context.auth,
             config_id=str(device.get("config_id") or entry_id),
             device_id=str(device.get("device_id") or entry_id),
-            metrics=_build_telemetry_metrics(normalized_state),
+            metrics=metrics,
+            timestamp=normalized_state["observed_at"],
             container_id=resolved_container_id,
-            units=_build_telemetry_units(normalized_state),
+            units={key: unit for key, unit in _build_telemetry_units(normalized_state).items() if key in metrics},
             on_skipped=lambda reason, details: logger.warning(
                 "telemetry_send_skipped reason=%s device_id=%s",
                 reason,
@@ -329,6 +363,11 @@ async def fetch_and_store_state(*, device_id: str) -> dict[str, Any]:
         }
         last_good = device.get("latest_state")
         if isinstance(last_good, dict):
+            last_good["stale"] = True
+            last_good["observation_status"] = exc.category
+            last_good["acquisition_status"] = "success" if isinstance(exc, ObservationError) else "failed"
+            if isinstance(exc, ObservationError):
+                last_good["acquired_at"] = wall_time().isoformat()
             freshness = last_good.setdefault("freshness", {})
             freshness.update(
                 {
@@ -343,6 +382,8 @@ async def fetch_and_store_state(*, device_id: str) -> dict[str, Any]:
             device["retry_not_before"] = clock() + min(900, 30 * (2 ** (failures - 1)))
         raise _classified_http_error(exc, config_id=str(device.get("config_id") or entry_id)) from exc
 
+    if registry.get(entry_id) is not device:
+        raise HTTPException(status_code=409, detail="ThinQ configuration changed during refresh")
     device.pop("quota_failures", None)
     device.pop("retry_not_before", None)
     return _store_normalized_state(
@@ -449,7 +490,6 @@ def _command_args_schema(latest_state: dict[str, Any], command: str) -> dict[str
 
 def _validate_command_args(
     *,
-    device_id: str,
     command: str,
     args: dict[str, Any],
     schema: dict[str, Any],
@@ -484,16 +524,15 @@ def _validate_command_args(
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Command '{command}' on device '{device_id}' is unavailable "
+                    f"Command '{command}' is unavailable "
                     "because its negotiated safety contract is invalid"
                 ),
             )
 
-    unknown = sorted(set(args) - set(schema))
-    if unknown:
+    if set(args) - set(schema):
         raise HTTPException(
             status_code=400,
-            detail=f"Unknown argument(s) for '{command}': {', '.join(unknown)}",
+            detail=f"Unknown argument(s) for '{command}'",
         )
 
     missing = sorted(
@@ -547,18 +586,12 @@ def _validate_command_args(
             if isinstance(minimum, (int, float)) and numeric_value < float(minimum):
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Argument '{name}' for '{command}' on device '{device_id}' "
-                        f"must be at least {minimum}"
-                    ),
+                    detail=f"Argument '{name}' for '{command}' must be at least {minimum}",
                 )
             if isinstance(maximum, (int, float)) and numeric_value > float(maximum):
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Argument '{name}' for '{command}' on device '{device_id}' "
-                        f"must be at most {maximum}"
-                    ),
+                    detail=f"Argument '{name}' for '{command}' must be at most {maximum}",
                 )
         elif value_type == "boolean" and not isinstance(value, bool):
             raise HTTPException(
@@ -572,19 +605,16 @@ def _validate_command_args(
             )
 
 
-async def run_command_for_device(
+def reject_device_write(
     *,
     device_id: str,
     command: str,
     args: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> Never:
     entry_id = resolve_entry_id(device_id)
-    if entry_id is None:
-        raise HTTPException(status_code=404, detail=f"Device '{device_id}' is not configured")
-
-    device = registry.get(entry_id)
+    device = registry.get(entry_id) if entry_id is not None else None
     if device is None:
-        raise HTTPException(status_code=404, detail=f"Device '{device_id}' is not configured")
+        raise HTTPException(status_code=404, detail="Device is not configured")
 
     lifecycle = device.get("lifecycle") if isinstance(device.get("lifecycle"), dict) else {}
     if lifecycle.get("status") == "reauth_required":
@@ -614,75 +644,20 @@ async def run_command_for_device(
     if mapping is None:
         raise HTTPException(
             status_code=400,
-            detail=f"Command '{command}' is not supported for device '{device_id}'",
+            detail=f"Command '{command}' is not supported for this device",
         )
 
     control_method = str(mapping.get("control_method") or "").strip()
     if not control_method:
         raise HTTPException(status_code=400, detail=f"Command '{command}' is missing a control method mapping")
 
-    base_params = mapping.get("control_params") if isinstance(mapping.get("control_params"), dict) else {}
-    arg_map = mapping.get("arg_map") if isinstance(mapping.get("arg_map"), dict) else {}
-    effective_params = dict(base_params)
     args = args or {}
     _validate_command_args(
-        device_id=device_id,
         command=command,
         args=args,
         schema=_command_args_schema(latest_state, command),
     )
-    require_write_policy(command=command, device=device, latest_state=latest_state)
-
-    for user_key, value in args.items():
-        target_key = str(arg_map.get(user_key) or user_key)
-        effective_params[target_key] = value
-
-    try:
-        upstream_client = simulator_client if device.get("simulation_mode") else thinq_client
-        result = await upstream_client.execute_device_command(
-            access_token=get_credential(entry_id),
-            country_code=device["country_code"],
-            device_id=device["device_id"],
-            device_type=device["device_type"],
-            control_method=control_method,
-            control_params=effective_params,
-            control_resource=str(mapping.get("control_resource") or "") or None,
-            client_id=device.get("client_id"),
-        )
-    except ThinQClientError as exc:
-        device["lifecycle"] = {
-            "status": "reauth_required" if exc.category in {"invalid_pat", "authorization_required"} else "unavailable",
-            "reason": exc.category,
-            "retryable": exc.retryable,
-        }
-        schedule_event_send(
-            event_type="device.command.failed",
-            device=device,
-            payload={
-                "command": command,
-                "control_method": control_method,
-                "args": args,
-                "error_code": exc.category,
-                "retryable": exc.retryable,
-            },
-            severity="error",
-        )
-        raise _classified_http_error(
-            exc,
-            config_id=str(device.get("config_id") or entry_id),
-        ) from exc
-
-    schedule_event_send(
-        event_type="device.command.executed",
-        device=device,
-        payload={
-            "command": command,
-            "control_method": control_method,
-            "args": args,
-            "control_params": effective_params,
-        },
-    )
-    return result
+    reject_write(command)
 
 
 def _find_duplicate_identity(*, account_id: str, device_id: str, excluding: str) -> str | None:
@@ -742,9 +717,7 @@ async def apply_device_config(payload: ThinQDeviceConfig) -> dict[str, Any]:
         )
     )
     resolved_account_id = (
-        "thinq-account-simulator"
-        if payload.simulation_mode
-        else str(existing_entry.get("account_id"))
+        str(existing_entry.get("account_id"))
         if existing_entry and existing_entry.get("account_id")
         else stable_account_id(
             access_token=payload.access_token,
@@ -775,6 +748,7 @@ async def apply_device_config(payload: ThinQDeviceConfig) -> dict[str, Any]:
 
     candidate = {
         "id": payload.id,
+        "refresh_generation": uuid4().hex,
         "task": None,
         "config_id": payload.config_id or payload.id,
         "container_id": resolved_container_id,
@@ -787,7 +761,6 @@ async def apply_device_config(payload: ThinQDeviceConfig) -> dict[str, Any]:
         "client_id": resolved_client_id,
         "alias": None,
         "integration_id": payload.integration_id or INTEGRATION_ID,
-        "simulation_mode": payload.simulation_mode,
         "poll_interval_seconds": payload.poll_interval_seconds or POLL_INTERVAL_SECONDS,
         "push_events_enabled": payload.push_events_enabled,
         "lifecycle": {"status": "validating", "reauth_required": False},
@@ -842,7 +815,7 @@ async def apply_device_config(payload: ThinQDeviceConfig) -> dict[str, Any]:
         if existing_entry is not None and push_supervisor is not None:
             await push_supervisor.remove_device(payload.id)
             removed_old_push = True
-        if payload.push_events_enabled and not payload.simulation_mode:
+        if payload.push_events_enabled:
             await get_push_supervisor().add_device(
                 {**device_entry, "access_token": get_credential(payload.id)}
             )
@@ -853,7 +826,6 @@ async def apply_device_config(payload: ThinQDeviceConfig) -> dict[str, Any]:
             removed_old_push
             and existing_entry is not None
             and existing_entry.get("push_events_enabled")
-            and not existing_entry.get("simulation_mode")
         ):
             await get_push_supervisor().add_device(
                 {**existing_entry, "access_token": existing_credential}
@@ -886,12 +858,22 @@ async def apply_device_config(payload: ThinQDeviceConfig) -> dict[str, Any]:
             "credential_update": "replace_in_place",
             "lifecycle_status": "ready",
             "account_id": resolved_account_id,
-            "live_writes": "simulator_only_unverified",
+            "live_writes": "blocked_unverified",
         },
     ).model_dump()
 
 
 async def apply_runtime_config_snapshot(payload: RuntimeConfigSnapshot) -> RuntimeConfigSyncResponse:
+    # Mounted and Core-restored snapshots bypass HTTP middleware.
+    container, token = managed_credentials()
+    if not container or not token or payload.container_id != container:
+        raise HTTPException(status_code=401, detail="Invalid runtime snapshot scope")
+    for config in payload.configs:
+        if config.container_id not in (None, container):
+            raise HTTPException(status_code=401, detail="Invalid runtime snapshot scope")
+        # The kit may supply both spellings; the camelCase alias remains in extras.
+        check_restored_scope(config.model_extra, container)
+
     async def apply_config_with_context(config: ThinQDeviceConfig) -> dict[str, Any]:
         effective_config = config.model_copy(
             update={
@@ -912,20 +894,17 @@ async def apply_runtime_config_snapshot(payload: RuntimeConfigSnapshot) -> Runti
 
 
 @config_router.post("/config")
-async def config(payload: ThinQDeviceConfig, request: Request) -> RuntimeConfigApplyResponse:
-    _sync_runtime_auth_from_request(request, payload)
+async def config(payload: ThinQDeviceConfig) -> RuntimeConfigApplyResponse:
     return RuntimeConfigApplyResponse.model_validate(await apply_device_config(payload))
 
 
 @config_router.post("/configs/sync", response_model=RuntimeConfigSyncResponse)
-async def sync_configs(payload: RuntimeConfigSnapshot, request: Request) -> RuntimeConfigSyncResponse:
-    _sync_runtime_auth_from_request(request, payload)
+async def sync_configs(payload: RuntimeConfigSnapshot) -> RuntimeConfigSyncResponse:
     return await apply_runtime_config_snapshot(payload)
 
 
 @config_router.post("/config/sync", response_model=RuntimeConfigSyncResponse)
-async def sync_config(payload: RuntimeConfigSnapshot, request: Request) -> RuntimeConfigSyncResponse:
-    _sync_runtime_auth_from_request(request, payload)
+async def sync_config(payload: RuntimeConfigSnapshot) -> RuntimeConfigSyncResponse:
     return await apply_runtime_config_snapshot(payload)
 
 

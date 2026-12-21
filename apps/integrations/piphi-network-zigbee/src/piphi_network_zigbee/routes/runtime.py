@@ -5,10 +5,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
-from ..mqtt_runtime import normalize_state_payload
+from ..mqtt_runtime import matches_entry, normalize_state_payload, valid_device_topic
 from ..security import redact
 from ..settings import (
-    DEFAULT_SIDECAR_BASE_URL,
     INTEGRATION_ID,
     INTEGRATION_NAME,
     INTEGRATION_VERSION,
@@ -16,8 +15,16 @@ from ..settings import (
     PROJECT_KIND,
     PROJECT_PRESET,
 )
-from ..sidecar_client import SidecarUnavailable, Zigbee2MqttSidecarClient
-from ..state import mqtt_subscription_snapshot, registry, starter
+from ..sidecar_client import (
+    SidecarUnavailable,
+    TopicScopeDenied,
+    Zigbee2MqttSidecarClient,
+    continuous_replay,
+    device_sidecar_url,
+    fresh_messages,
+    journal_cursor,
+)
+from ..state import mark_state_stale, mqtt_subscription_snapshot, registry, starter, subscriber_for
 
 router = APIRouter(tags=["runtime"])
 
@@ -47,32 +54,71 @@ async def state(
 
 
 async def _refresh_mqtt_state(*, dry_run: bool = False) -> None:
+    if dry_run:
+        return
+    denied = None
+    refreshed = False
+    polled = set()
     for config_id, entry in list(registry.entries.items()):
         topic = str(entry.get("mqtt_topic") or "").strip()
-        if not topic:
+        if not topic or not valid_device_topic(entry):
             continue
+        previous = entry.get("latest_state")
+        after = (previous or {}).get("mqtt_sequence")
         try:
-            if dry_run:
-                messages: list[dict[str, Any]] = []
-            else:
-                result = await Zigbee2MqttSidecarClient(
-                    base_url=str(
-                        entry.get("sidecar_base_url") or DEFAULT_SIDECAR_BASE_URL
-                    )
-                ).mqtt_messages([topic])
-                messages = result.get("messages") if isinstance(result.get("messages"), list) else []
+            subscriber = subscriber_for(entry)
+            if subscriber is not None:
+                if subscriber not in polled:
+                    polled.add(subscriber)
+                    await subscriber.refresh()
+                    refreshed = True
+                continue
+            result = await Zigbee2MqttSidecarClient(
+                base_url=device_sidecar_url(entry.get("sidecar_base_url"))
+            ).mqtt_messages([topic], after_sequence=after or 0)
+            cursor = journal_cursor(result)
+            # The first replay is history, not evidence of a currently online device.
+            messages = []
+            generation = result.get("binding_generation")
+            journal_id = result.get("journal_id")
+            if previous and continuous_replay(
+                result, after, previous.get("mqtt_generation"), previous.get("mqtt_journal_id"),
+            ):
+                messages = list(fresh_messages(result, [topic], after))
+            refreshed = True
         except SidecarUnavailable as exc:
+            scope_denied = isinstance(exc, TopicScopeDenied)
+            if registry.get(config_id) is entry and entry.get("latest_state") is previous:
+                mark_state_stale(config_id, entry, "topic_denied" if scope_denied else "sidecar_unavailable")
+            if scope_denied:
+                denied = exc
+                continue
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        payload = messages[-1].get("payload") if messages and isinstance(messages[-1], dict) else {}
-        if isinstance(payload, dict):
-            registry.update_state(
-                config_id,
-                {
-                    **normalize_state_payload(payload),
-                    "mqtt_topic": topic,
-                },
-                device_id=str(entry.get("device_id") or config_id),
+        if registry.get(config_id) is not entry or entry.get("latest_state") is not previous:
+            continue
+        current = previous or {}
+        # Reports can be partial. Normalize each independently before committing
+        # the local snapshot and cursor together; the merge is not a measurement.
+        update = {}
+        if current.get("bridge_available") is not False:
+            for message in messages:
+                payload = message.get("payload")
+                if isinstance(payload, dict) and matches_entry(payload, entry):
+                    update.update(normalize_state_payload(payload))
+        if not update:
+            mark_state_stale(
+                config_id, entry, "no_fresh_state", cursor=cursor,
+                generation=generation, journal_id=journal_id,
             )
+            continue
+        registry.update_state(
+            config_id, {**current, **update, "availability_reason": None,
+                        "mqtt_topic": topic, "mqtt_sequence": cursor,
+                        "mqtt_generation": generation, "mqtt_journal_id": journal_id},
+            device_id=entry["device_id"],
+        )
+    if denied and not refreshed:
+        raise HTTPException(status_code=502, detail=str(denied)) from denied
 
 
 starter.state.provide(_refresh_mqtt_state, source=INTEGRATION_ID)

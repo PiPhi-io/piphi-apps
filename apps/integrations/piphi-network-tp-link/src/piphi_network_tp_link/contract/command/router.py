@@ -13,7 +13,7 @@ from piphi_runtime_kit_python import (
 )
 from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 
-from piphi_network_tp_link.contract.config.routes import run_command_for_device, trigger_refresh
+from piphi_network_tp_link.contract.config.routes import run_command_for_device
 from piphi_network_tp_link.lib.schemas import CommandRequest
 from piphi_network_tp_link.lib.store import get_primary_device
 
@@ -54,13 +54,10 @@ async def _execute_registered_command(
     action_request: AutomationActionRequest,
 ) -> AutomationActionResult:
     try:
-        command_result = await run_command_for_device(
+        refreshed_state = await run_command_for_device(
             device_id=str(action_request.config_id or action_request.device_id),
             command=action_request.command,
             args=action_request.args,
-        )
-        refreshed_state = await trigger_refresh(
-            str(action_request.config_id or action_request.device_id)
         )
     except HTTPException as exc:
         return AutomationActionResult.failure(
@@ -74,7 +71,7 @@ async def _execute_registered_command(
             "status": "ok",
             "command": action_request.command,
             "device_id": str(action_request.config_id or action_request.device_id),
-            "result": command_result,
+            "result": refreshed_state["state"],
             "state": refreshed_state,
         }
     )

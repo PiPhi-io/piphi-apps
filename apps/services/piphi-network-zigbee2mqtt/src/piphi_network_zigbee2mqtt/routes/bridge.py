@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+import asyncio
+
+from fastapi import APIRouter, HTTPException, Request
 
 from ..adapter_detector import discover_adapters
 from ..bridge_models import (
@@ -47,7 +49,7 @@ from ..network_backup import (
     restore_network_backup,
     verify_network_backup,
 )
-from ..state import sidecar_store
+from ..state import close_commissioning, serialized_binding, sidecar_store
 from ..stopped_coordinator_evidence import verify_stopped_coordinator_evidence
 from ..supervisor import check_prerequisites, supervise, supervisor_logs
 from ..zigbee2mqtt_mqtt import (
@@ -67,7 +69,11 @@ async def snapshot():
 
 
 @router.post("/mqtt/messages")
-async def mqtt_messages(payload: MqttMessagesRequest):
+async def mqtt_messages(payload: MqttMessagesRequest, request: Request):
+    if not getattr(request.state, "zigbee_parent", False) or not all(
+        mqtt_gateway.allows_parent_topic(topic, publish=False) for topic in payload.topics
+    ):
+        raise HTTPException(status_code=403, detail="Outside Zigbee parent topic scope")
     try:
         replay = mqtt_gateway.replay(
             payload.topics,
@@ -81,22 +87,35 @@ async def mqtt_messages(payload: MqttMessagesRequest):
                 "sequence": message.sequence,
                 "topic": message.topic,
                 "payload": message.payload,
+                **({"retain": True} if message.retain else {}),
             }
             for message in replay.messages
         ],
         "sequence": replay.cursor,
+        "journal_id": replay.journal_id,
+        "binding_generation": replay.binding_generation,
+        "connected": replay.connected,
         "gap": replay.gap,
         "oldest_sequence": replay.oldest_sequence,
     }
 
 
 @router.post("/mqtt/publish")
-async def mqtt_publish(payload: MqttPublishRequest):
+async def mqtt_publish(payload: MqttPublishRequest, request: Request):
+    if not getattr(request.state, "zigbee_parent", False) or not mqtt_gateway.allows_parent_topic(
+        payload.topic, publish=True
+    ):
+        raise HTTPException(status_code=403, detail="Outside Zigbee parent topic scope")
+    if (not payload.dry_run and payload.topic.strip().rstrip("/").endswith("/set")
+            and not payload.binding_generation):
+        raise HTTPException(status_code=409, detail="Missing MQTT binding generation")
     try:
-        return mqtt_gateway.publish_json(
+        return await asyncio.to_thread(
+            mqtt_gateway.publish_json,
             payload.topic,
             payload.payload,
             dry_run=payload.dry_run,
+            binding_generation=payload.binding_generation,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -179,6 +198,7 @@ async def coordinator_migration_plan(payload: CoordinatorMigrationPlanRequest):
 
 
 @router.post("/coordinator-migration/apply", response_model=CoordinatorMigrationApplyResponse)
+@serialized_binding
 async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest):
     if not payload.confirm_migration:
         raise HTTPException(status_code=400, detail="Coordinator migration requires explicit confirmation.")
@@ -206,6 +226,7 @@ async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest)
     previous_generation = sidecar_store.coordinator_claim_generation
     claimed_target = previous_identity != identity or previous_owner != owner_id
     restore_result = None
+    target_claim = None
     try:
         target_claim = claim_store.claim(
             identity,
@@ -217,6 +238,11 @@ async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest)
             ),
         )
         claim_store.assert_fence(identity, owner_id, target_claim.generation)
+        if sidecar_store.current_config is None:
+            raise ValueError("A current Zigbee2MQTT configuration is required for guided migration.")
+        if claimed_target:
+            await close_commissioning(sidecar_store.current_config.mqtt)
+            claim_store.assert_fence(identity, owner_id, target_claim.generation)
         restore_result = restore_network_backup(
             data_path=payload.data_path,
             backup_path=payload.backup_path,
@@ -226,8 +252,6 @@ async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest)
             workload_fenced=True,
             post_restore_verify=_verify_restored_essentials,
         )
-        if sidecar_store.current_config is None:
-            raise ValueError("A current Zigbee2MQTT configuration is required for guided migration.")
         migrated_config = sidecar_store.current_config.model_copy(
             update={
                 "serial": sidecar_store.current_config.serial.model_copy(
@@ -243,6 +267,9 @@ async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest)
         write_result = write_config_atomic(rendered.yaml, target_path)
         rendered.config_path = write_result.config_path
         rendered.config_hash = write_result.config_hash
+        if claimed_target:
+            mqtt_gateway.stop()
+            sidecar_store.clear()
         sidecar_store.current_config = migrated_config
         sidecar_store.current_render = rendered
         sidecar_store.config_path = write_result.config_path
@@ -265,20 +292,17 @@ async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest)
                     post_restore_verify=_verify_restored_essentials,
                 )
             except (OSError, ValueError) as rollback_exc:
+                # Keep the target fenced when we cannot establish which config is on disk.
+                claimed_target = False
                 sidecar_store.last_error = "Coordinator migration and automatic rollback both failed."
                 raise HTTPException(status_code=500, detail=sidecar_store.last_error) from rollback_exc
         sidecar_store.last_error = f"Coordinator migration failed and was rolled back: {exc}"
         raise HTTPException(status_code=409, detail=sidecar_store.last_error) from exc
     finally:
-        if claimed_target and sidecar_store.coordinator_identity != identity:
-            claim_store.release(
-                identity,
-                owner_id,
-                target_claim.generation if 'target_claim' in locals() else None,
-            )
+        if claimed_target and target_claim and sidecar_store.coordinator_identity != identity:
+            claim_store.release(identity, owner_id, target_claim.generation)
 
-    if previous_identity and previous_owner and previous_identity != identity:
-        claim_store.release(previous_identity, previous_owner, previous_generation)
+    # The migration probe covers the target only, never the previous coordinator.
     assert restore_result is not None
     return CoordinatorMigrationApplyResponse(
         migrated=True,
@@ -292,6 +316,7 @@ async def coordinator_migration_apply(payload: CoordinatorMigrationApplyRequest)
 
 
 @router.post("/network-restore")
+@serialized_binding
 async def network_restore(payload: NetworkRestoreRequest):
     if not payload.confirm_restore:
         raise HTTPException(status_code=400, detail="Network restore requires explicit confirmation.")
@@ -303,7 +328,7 @@ async def network_restore(payload: NetworkRestoreRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if not probe.available:
+    if not probe.available or not probe.exclusive_verified:
         raise HTTPException(
             status_code=409,
             detail=probe.message or "Coordinator must be stopped before restore.",
@@ -314,6 +339,7 @@ async def network_restore(payload: NetworkRestoreRequest):
         sidecar_store.coordinator_identity == identity
         and sidecar_store.coordinator_owner_id == owner_id
     )
+    temporary_claim = None
     try:
         temporary_claim = claim_store.claim(
             identity,
@@ -323,6 +349,10 @@ async def network_restore(payload: NetworkRestoreRequest):
             ),
         )
         claim_store.assert_fence(identity, owner_id, temporary_claim.generation)
+        if already_owned and sidecar_store.current_config:
+            await close_commissioning(sidecar_store.current_config.mqtt)
+            claim_store.assert_fence(identity, owner_id, temporary_claim.generation)
+            mqtt_gateway.stop()
         result = restore_network_backup(
             data_path=payload.data_path,
             backup_path=payload.backup_path,
@@ -331,27 +361,30 @@ async def network_restore(payload: NetworkRestoreRequest):
             workload_fenced=True,
             post_restore_verify=_verify_restored_essentials,
         )
-        sidecar_store.current_config = None
-        sidecar_store.current_render = None
-        sidecar_store.config_path = None
-        sidecar_store.config_hash = None
-        sidecar_store.last_error = None
+        if already_owned:
+            sidecar_store.clear()
+            sidecar_store.coordinator_identity = identity
+            sidecar_store.coordinator_owner_id = owner_id
+            sidecar_store.coordinator_claim_generation = temporary_claim.generation
         return result
     except CoordinatorClaimConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
-        if not already_owned:
-            claim_store.release(identity, owner_id, temporary_claim.generation if 'temporary_claim' in locals() else None)
+        if not already_owned and temporary_claim:
+            claim_store.release(identity, owner_id, temporary_claim.generation)
 
 
 @router.post("/coordinator-claim/repair", response_model=CoordinatorClaimResponse)
+@serialized_binding
 async def coordinator_claim_repair(payload: CoordinatorClaimRepairRequest):
     if not payload.confirm_stale_repair:
         raise HTTPException(status_code=400, detail="Stale coordinator claim repair requires confirmation.")
     identity = stable_coordinator_identity(payload.coordinator_identity)
     requester = claim_owner_id()
+    if sidecar_store.coordinator_identity not in (None, identity):
+        raise HTTPException(status_code=409, detail="A different coordinator is active")
     try:
         probe = _probe_or_verify_managed_stop(
             payload,
@@ -411,6 +444,7 @@ def _probe_or_verify_managed_stop(payload, *, port: str, operation: str):
 
 
 @router.post("/devices")
+@serialized_binding
 async def devices(payload: DeviceListRequest | None = None):
     request = payload or DeviceListRequest()
     try:
@@ -437,6 +471,7 @@ async def devices_get():
 
 
 @router.post("/network-map")
+@serialized_binding
 async def network_map(payload: NetworkMapRequest | None = None):
     request = payload or NetworkMapRequest()
     try:
@@ -465,8 +500,15 @@ async def network_map_get():
 
 
 @router.post("/permit-join")
+@serialized_binding
 async def permit_join(payload: PermitJoinRequest):
     try:
+        current = sidecar_store.current_config
+        if not payload.dry_run and (
+            not current or payload.server not in (None, current.mqtt.server)
+            or payload.base_topic not in (None, current.mqtt.base_topic)
+        ):
+            raise HTTPException(status_code=409, detail="Commissioning requires the active bridge")
         mqtt_settings = resolve_mqtt_settings(
             current=sidecar_store.current_config.mqtt if sidecar_store.current_config else None,
             server=payload.server,
@@ -506,83 +548,91 @@ async def render_config(payload: WriteConfigRequest):
 
 
 @router.post("/config/write")
+@serialized_binding
 async def write_config(payload: WriteBridgeRequest):
-    _require_safe_network_change(payload)
-    coordinator_identity, owner_id, claim_generation = _claim_coordinator(payload)
-    rendered = render_zigbee2mqtt_config(payload.config)
-    target_path = payload.config_path or f"{payload.config.data_path.rstrip('/')}/configuration.yaml"
-    try:
-        write_result = write_config_atomic(rendered.yaml, target_path)
-    except (OSError, ValueError) as exc:
-        claim_store.release(coordinator_identity, owner_id, claim_generation)
-        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=str(exc)) from exc
-    rendered.config_path = write_result.config_path
-    sidecar_store.current_config = payload.config
-    sidecar_store.current_render = rendered
-    sidecar_store.config_path = write_result.config_path
-    sidecar_store.config_hash = write_result.config_hash
-    sidecar_store.last_error = None
-    sidecar_store.coordinator_identity = coordinator_identity
-    sidecar_store.coordinator_owner_id = owner_id
-    return {"rendered": rendered, "write": write_result}
+    result = await _apply(ApplyBridgeRequest(
+        **dict(payload), restart_policy="never", mqtt_check=None
+    ))
+    return {"rendered": result.rendered, "write": result.write}
 
 
 @router.post("/apply")
+@serialized_binding
 async def apply_bridge(payload: ApplyBridgeRequest) -> ApplyBridgeResponse:
+    return await _apply(payload)
+
+
+async def _apply(payload: ApplyBridgeRequest) -> ApplyBridgeResponse:
     _require_safe_network_change(payload)
-    coordinator_identity, owner_id, claim_generation = _claim_coordinator(payload)
     rendered = render_zigbee2mqtt_config(payload.config)
     target_path = payload.config_path or f"{payload.config.data_path.rstrip('/')}/configuration.yaml"
-    try:
-        write_result = write_config_atomic(rendered.yaml, target_path)
-    except (OSError, ValueError) as exc:
-        claim_store.release(coordinator_identity, owner_id, claim_generation)
-        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=str(exc)) from exc
-    rendered.config_path = write_result.config_path
-    restart_required = _restart_required(payload.restart_policy, write_result.changed)
-
+    identity = stable_coordinator_identity(payload.coordinator_identity)
+    owner = claim_owner_id()
+    same_claim = (identity, owner) == (
+        sidecar_store.coordinator_identity, sidecar_store.coordinator_owner_id
+    )
+    if not same_claim:
+        probe = probe_coordinator(payload.config.serial.port)
+        if not probe.available:
+            raise HTTPException(status_code=409, detail=probe.message or "Coordinator unavailable")
+    expected = sidecar_store.coordinator_claim_generation if same_claim else None
     supervisor_result = None
-    rolled_back = False
-    if restart_required and payload.supervisor is not None:
-        try:
-            supervisor_result = await supervise("restart", payload.supervisor)
-        except Exception:
-            rollback_config_write(write_result)
-            claim_store.release(coordinator_identity, owner_id, claim_generation)
-            raise
-        sidecar_store.last_supervisor = supervisor_result
-        if not supervisor_result.ok:
-            rollback_config_write(write_result)
-            rolled_back = write_result.changed
-            claim_store.release(coordinator_identity, owner_id, claim_generation)
-
     mqtt_result = None
-    if payload.mqtt_check is not None and not rolled_back:
-        server = payload.mqtt_check.server or payload.config.mqtt.server
-        mqtt_result = await check_mqtt_tcp(
-            server,
-            timeout_seconds=payload.mqtt_check.timeout_seconds,
-            dry_run=payload.mqtt_check.dry_run,
-        )
-        sidecar_store.last_mqtt_check = mqtt_result
-
-    if mqtt_result is not None and not mqtt_result.ok:
-        rollback_config_write(write_result)
-        rolled_back = write_result.changed
-        claim_store.release(coordinator_identity, owner_id, claim_generation)
-
-    if not rolled_back:
-        sidecar_store.current_config = payload.config
-        sidecar_store.current_render = rendered
-        sidecar_store.config_path = write_result.config_path
-        sidecar_store.config_hash = write_result.config_hash
-        sidecar_store.last_error = None
-    else:
-        sidecar_store.last_error = "Bridge apply postcondition failed; configuration was rolled back."
-    if not rolled_back and (supervisor_result is None or supervisor_result.ok):
-        sidecar_store.coordinator_identity = coordinator_identity
-        sidecar_store.coordinator_owner_id = owner_id
-    ok = not rolled_back and (supervisor_result.ok if supervisor_result else True) and (mqtt_result.ok if mqtt_result else True)
+    ok = False
+    try:
+        with claim_store.reserve(identity, owner, expected) as reservation:
+            claim = reservation.claim
+            write_result = write_config_atomic(rendered.yaml, target_path)
+            try:
+                rendered.config_path = write_result.config_path
+                restart_required = _restart_required(payload.restart_policy, write_result.changed)
+                if restart_required and payload.supervisor is not None:
+                    # A failed or cancelled real restart may already have started a workload.
+                    if not payload.supervisor.dry_run:
+                        reservation.retain = True
+                    supervisor_result = await supervise("restart", payload.supervisor)
+                    sidecar_store.last_supervisor = supervisor_result
+                supervised = supervisor_result is None or supervisor_result.ok
+                if supervised and payload.mqtt_check is not None:
+                    check = payload.mqtt_check
+                    mqtt_result = await check_mqtt_tcp(
+                        check.server or payload.config.mqtt.server,
+                        timeout_seconds=check.timeout_seconds, dry_run=check.dry_run,
+                    )
+                    sidecar_store.last_mqtt_check = mqtt_result
+                if supervised and (mqtt_result is None or mqtt_result.ok):
+                    previous = sidecar_store.current_config
+                    rebind = not same_claim or previous is None or previous.mqtt != payload.config.mqtt
+                    if previous and rebind:
+                        await close_commissioning(previous.mqtt)
+                    claim_store.assert_fence(identity, owner, claim.generation)
+                    if rebind:
+                        mqtt_gateway.stop()
+                        sidecar_store.clear()
+                    sidecar_store.last_supervisor = supervisor_result
+                    sidecar_store.last_mqtt_check = mqtt_result
+                    sidecar_store.current_config = payload.config
+                    sidecar_store.current_render = rendered
+                    sidecar_store.config_path = write_result.config_path
+                    sidecar_store.config_hash = write_result.config_hash
+                    sidecar_store.last_error = None
+                    sidecar_store.coordinator_identity = identity
+                    sidecar_store.coordinator_owner_id = owner
+                    sidecar_store.coordinator_claim_generation = claim.generation
+                    reservation.retain = True
+                    ok = True
+            finally:
+                if not ok:
+                    sidecar_store.last_error = "Bridge apply failed."
+                    try:
+                        rollback_config_write(write_result)
+                    except BaseException:
+                        reservation.retain = True
+                        raise
+    except CoordinatorClaimConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400 if isinstance(exc, ValueError) else 500, detail=str(exc)) from exc
     return ApplyBridgeResponse(
         ok=ok,
         rendered=rendered,
@@ -590,8 +640,9 @@ async def apply_bridge(payload: ApplyBridgeRequest) -> ApplyBridgeResponse:
         restart_required=restart_required,
         supervisor=supervisor_result,
         mqtt_check=mqtt_result,
-        message=_apply_message(payload.restart_policy, write_result.changed, restart_required),
-        rolled_back=rolled_back,
+        message=_apply_message(payload.restart_policy, write_result.changed, restart_required)
+        if ok else sidecar_store.last_error,
+        rolled_back=not ok and write_result.changed,
     )
 
 
@@ -603,6 +654,7 @@ async def supervisor_status(payload: SupervisorRequest):
 
 
 @router.post("/supervisor/start")
+@serialized_binding
 async def supervisor_start(payload: SupervisorRequest):
     result = await supervise("start", payload)
     sidecar_store.last_supervisor = result
@@ -610,22 +662,36 @@ async def supervisor_start(payload: SupervisorRequest):
 
 
 @router.post("/supervisor/stop")
+@serialized_binding
 async def supervisor_stop(payload: SupervisorRequest):
+    current = sidecar_store.current_config
+    identity = sidecar_store.coordinator_identity
+    owner = sidecar_store.coordinator_owner_id
+    generation = sidecar_store.coordinator_claim_generation
     result = await supervise("stop", payload)
     sidecar_store.last_supervisor = result
-    if result.ok and sidecar_store.coordinator_identity and sidecar_store.coordinator_owner_id:
-        claim_store.release(
-            sidecar_store.coordinator_identity,
-            sidecar_store.coordinator_owner_id,
+    if (
+        not payload.dry_run and result.ok and result.action == "stop"
+        and result.status == "stopped" and result.mode == payload.mode == "pm2"
+        and current and current.runtime == "native"
+        and identity and owner == claim_owner_id() and generation is not None
+        and current is sidecar_store.current_config
+        and (identity, owner, generation) == (
+            sidecar_store.coordinator_identity, sidecar_store.coordinator_owner_id,
             sidecar_store.coordinator_claim_generation,
         )
-        sidecar_store.coordinator_identity = None
-        sidecar_store.coordinator_owner_id = None
-        sidecar_store.coordinator_claim_generation = None
+    ):
+        claim_store.assert_fence(identity, owner, generation)
+        mqtt_gateway.stop()
+        await close_commissioning(current.mqtt)
+        claim_store.assert_fence(identity, owner, generation)
+        if claim_store.release(identity, owner, generation):
+            sidecar_store.clear()
     return result
 
 
 @router.post("/supervisor/restart")
+@serialized_binding
 async def supervisor_restart(payload: SupervisorRequest):
     result = await supervise("restart", payload)
     sidecar_store.last_supervisor = result
@@ -704,34 +770,6 @@ def _require_safe_network_change(payload: WriteConfigRequest) -> None:
                 raise ValueError(probe.message or "Coordinator workload must be stopped and fenced.")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-def _claim_coordinator(payload: WriteBridgeRequest) -> tuple[str, str, int]:
-    coordinator_identity = stable_coordinator_identity(payload.coordinator_identity)
-    owner_id = claim_owner_id()
-    if sidecar_store.coordinator_identity != coordinator_identity:
-        probe = probe_coordinator(payload.config.serial.port)
-        if not probe.available:
-            raise HTTPException(
-                status_code=409,
-                detail=probe.message or "Coordinator is unavailable or already in use.",
-            )
-    try:
-        claim = claim_store.claim(
-            coordinator_identity,
-            owner_id,
-            expected_generation=(
-                sidecar_store.coordinator_claim_generation
-                if sidecar_store.coordinator_identity == coordinator_identity
-                and sidecar_store.coordinator_owner_id == owner_id
-                else None
-            ),
-        )
-        claim_store.assert_fence(coordinator_identity, owner_id, claim.generation)
-    except CoordinatorClaimConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    sidecar_store.coordinator_claim_generation = claim.generation
-    return coordinator_identity, owner_id, claim.generation
 
 
 def _verify_restored_essentials(root, _metadata) -> bool:

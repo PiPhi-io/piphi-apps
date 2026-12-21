@@ -84,7 +84,12 @@ pdm run pytest -q
 - `POST /discover`
 - `POST /config`
 - `POST /config/sync`
-- `POST /deconfigure/{config_id}`
+  Once a generation is active, changed snapshots require a newer generation.
+  Identical retries preserve live readings. Replays that would restore a removed
+  sensor return `stale_ignored` with the actual active IDs.
+- `POST /deconfigure` accepts Core's `config_id` and nested `config` envelope.
+  `POST /deconfigure/{config_id}` remains available. Supplied identities must
+  agree; retrying an absent configuration returns `removed: false`.
 - `GET /entities`
 - `GET /state`
 - `GET /events`
@@ -97,6 +102,28 @@ the required `piphi.service.rtl433-bridge` through its Core-provided service
 binding before it waits for packets.
 
 ## Packet sources
+
+Core provisions `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`.
+When supplied, `PIPHI_INTEGRATION_ID` binds configuration and removal to that
+installation. Older installations can supply their UUID through authenticated
+configuration. A removal request cannot establish that binding.
+Runtime requests require both `X-Container-Id` and `X-PiPhi-Integration-Token`.
+`GET /health` returns only liveness. External HTTP senders use only
+`X-PiPhi-Bridge-Token` on `/ingest/rtl433`, with a distinct `RTL433_INGEST_TOKEN`.
+The runtime loads device configurations from authenticated Core responses.
+
+Core receives measurements only when the raw decoder packet has a valid
+`time` after the Unix epoch and no later than the runtime clock. Supported
+representations are numeric Unix seconds (including fractions) or an ISO
+date and time with seconds and an explicit zone, for example
+`2025-01-01T00:00:00.500Z` or `2025-01-01 01:00:00+01:00` (`+0100` also works).
+The runtime normalizes this value to UTC as `captured_at`.
+
+Check the actual decoder output; default `rtl_433` output may lack an
+absolute timestamp. The runtime never infers a timezone. Missing, invalid,
+timezone-free or future times leave readings available for local discovery
+and state only. Neither the MQTT bridge's `received_at` nor the runtime's
+receipt or delivery time qualifies as capture time.
 
 The runtime can consume packets in two ways:
 

@@ -24,20 +24,28 @@ def create_app() -> FastAPI:
         if request.url.path == "/health":
             return await call_next(request)
         expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-        allow_unauthenticated = (
-            os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() == "true"
-        )
-        if not expected and not allow_unauthenticated:
+        if not expected:
             return JSONResponse(
                 status_code=503,
                 content={"detail": "runtime authentication is not configured"},
             )
-        if expected:
-            provided = request.headers.get("X-PiPhi-Integration-Token", "")
-            if not hmac.compare_digest(provided, expected):
+        tokens = request.headers.getlist("X-PiPhi-Integration-Token")
+        if (
+            len(tokens) != 1
+            or "," in tokens[0]
+            or "authorization" in request.headers
+            or not hmac.compare_digest(tokens[0].encode(), expected.encode())
+        ):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "invalid runtime token"},
+            )
+        for header in ("X-Container-Id", "X-PiPhi-Idempotency-Key"):
+            values = request.headers.getlist(header)
+            if len(values) > 1 or (values and "," in values[0]):
                 return JSONResponse(
-                    status_code=401,
-                    content={"detail": "invalid runtime token"},
+                    status_code=400,
+                    content={"detail": f"ambiguous {header}"},
                 )
         return await call_next(request)
 

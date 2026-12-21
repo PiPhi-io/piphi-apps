@@ -85,6 +85,7 @@ class MqttPublishRequest(BaseModel):
     topic: str
     payload: dict[str, Any]
     dry_run: bool = False
+    binding_generation: str | None = None
 
 
 class SerialSettings(BaseModel):
@@ -538,6 +539,11 @@ class Zigbee2MqttDevice(BaseModel):
         elif state in {"pending", "started", "interviewing"}:
             self.import_eligible = False
             self.import_blocked_reason = "interview_in_progress"
+        elif self.friendly_name.strip().casefold() in {"", ".", "..", "bridge"} or any(
+            char in self.friendly_name for char in "/+#\0"
+        ):
+            self.import_eligible = False
+            self.import_blocked_reason = "unsupported_device_topic"
         return self
 
 
@@ -663,6 +669,10 @@ class ApplyBridgeResponse(BaseModel):
 
 class SidecarStore:
     def __init__(self) -> None:
+        self.clear()
+
+    def clear(self) -> None:
+        self.active_config_id: str | None = None
         self.current_config: Zigbee2MqttBridgeConfig | None = None
         self.current_render: RenderedBridgeConfig | None = None
         self.config_path: str | None = None

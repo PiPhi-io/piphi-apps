@@ -15,8 +15,8 @@
     {"id":"dew_point_c","kind":"telemetry","status":"implemented","unit":"°C","source":"instant.dew_point_temperature"},
     {"id":"uv_index","kind":"telemetry","status":"implemented","unit":"1","source":"instant.ultraviolet_index_clear_sky"},
     {"id":"condition","kind":"state","status":"implemented","unit":"code","source":"highest-resolution period symbol_code"},
-    {"id":"hourly_forecast","kind":"state","status":"implemented","unit":"forecast[]","source":"Locationforecast timeseries"},
-    {"id":"daily_forecast","kind":"state","status":"implemented","unit":"forecast[]","source":"local-date aggregation of Locationforecast timeseries"},
+    {"id":"hourly_forecast","kind":"sensor","status":"implemented","unit":"forecast[]","source":"Locationforecast timeseries"},
+    {"id":"daily_forecast","kind":"sensor","status":"implemented","unit":"forecast[]","source":"local-date aggregation of Locationforecast timeseries"},
     {"id":"refresh","kind":"action","status":"implemented","unit":null,"source":"cache-aware provider revalidation"}
   ],
   "excluded": [

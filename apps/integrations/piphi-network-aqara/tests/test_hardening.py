@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import runpy
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -9,11 +10,64 @@ import pytest
 
 from piphi_network_aqara import runtime
 from piphi_network_aqara.app import set_oauth_transport
-from piphi_network_aqara.fake_api import FakeAqaraTransport
+from fake_api import FakeAqaraTransport, run_with_injected_peer
 from piphi_network_aqara.oauth import AqaraOAuthFlowStore, AqaraOAuthSettings
 from piphi_network_aqara.persistence import AqaraConfigStore
 
 ROOT = Path(__file__).parents[1]
+
+
+def test_image_harness_probes_default_command_before_injecting_peer(monkeypatch):
+    from argparse import Namespace
+    from scripts import qualify_release_image as harness
+
+    runs = []
+    probes = []
+    monkeypatch.setattr(harness, "run", lambda *args, **kwargs: runs.append(args) if args[1] == "run" else None)
+    monkeypatch.setattr(harness, "inspect_image", lambda *_: None)
+    monkeypatch.setattr(harness, "wait", lambda container, volume: probes.append(len(runs)) or volume)
+    monkeypatch.setattr(harness, "request_json", lambda *args, **kwargs: {"entities": []})
+    monkeypatch.setattr(harness, "assert_runtime", lambda *args, **kwargs: "entity")
+    report = harness.qualify(Namespace(image="test-image"))
+    assert probes == [1, 2, 3]
+    assert runs[0][-1] == "test-image" and "--mount" not in runs[0]
+    assert not any("fixture" in arg for arg in runs[0])
+    assert all("--mount" in args and "run_with_injected_peer" in args[-1] for args in runs[1:])
+    assert report["default_command_startup"] and report["restart_peer"] == "injected"
+
+
+@pytest.mark.parametrize("value", ["release-qualification-v1", "unexpected", "0"])
+def test_legacy_switch_rejected_before_runtime_setup(monkeypatch, value):
+    monkeypatch.setenv("PIPHI_AQARA_FAKE_API", value)
+    monkeypatch.setattr(runtime, "set_cloud_client", lambda _: pytest.fail("selected a peer"))
+    with pytest.raises(RuntimeError, match="PIPHI_AQARA_FAKE_API"):
+        runpy.run_path(str(ROOT / "src/piphi_network_aqara/app.py"), run_name="piphi_network_aqara.probe")
+
+
+def test_legacy_switch_cannot_bypass_https(monkeypatch):
+    monkeypatch.setenv("PIPHI_AQARA_FAKE_API", "release-qualification-v1")
+    for key in ("APP_ID", "APP_KEY", "KEY_ID"):
+        monkeypatch.setenv("PIPHI_AQARA_" + key, "fixture")
+    monkeypatch.setenv("PIPHI_AQARA_REDIRECT_URI", "http://fixture.invalid/callback")
+    with pytest.raises(RuntimeError, match="invalid_redirect_uri"):
+        AqaraOAuthSettings.from_env()
+
+
+@pytest.mark.asyncio
+async def test_image_harness_injects_peer_without_listener(monkeypatch):
+    from piphi_network_aqara import app as application
+    from piphi_network_aqara.cloud.models import AqaraCloudCredentials
+
+    launched = []
+    monkeypatch.setattr(application, "main", lambda: launched.append(runtime.cloud_client))
+    monkeypatch.setattr(application, "_oauth_transport", None)
+    monkeypatch.setattr(runtime, "cloud_client", runtime.cloud_client)
+    run_with_injected_peer()
+    assert isinstance(application._oauth_transport, FakeAqaraTransport)
+    credentials = AqaraCloudCredentials("us", "id", "key", "secret", access_token="fixture-access-token")
+    devices = await launched[0].list_devices(credentials)
+    assert devices[0].did == "fixture-device-1"
+    assert application._oauth_transport.requests[0]["intent"] == "query.device.info"
 
 
 def test_bronze_quality_mapping_is_complete_evidence_backed_and_not_certification() -> None:

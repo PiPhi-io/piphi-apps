@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 
 from piphi_runtime_kit_python import RuntimeConfig
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 
 def normalize_host(value: str) -> str:
@@ -29,6 +29,15 @@ class DeviceConfig(RuntimeConfig):
     adb_queue_capacity: int = Field(default=16, strict=True, ge=1, le=100)
     adb_connect_timeout_ms: int = Field(default=5_000, strict=True, ge=500, le=30_000)
     adb_operation_timeout_ms: int = Field(default=5_000, strict=True, ge=100, le=30_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def consistent_identity(cls, value):
+        if isinstance(value, dict) and any(
+            value[key] != value.get("id") for key in ("config_id", "configId") if key in value
+        ):
+            raise ValueError("Conflicting configuration identity")
+        return value
 
     @field_validator("host")
     @classmethod

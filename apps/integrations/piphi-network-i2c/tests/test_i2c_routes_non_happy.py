@@ -11,6 +11,8 @@ from piphi_network_i2c import state as state_module
 from piphi_network_i2c.routes import commands as command_routes
 from piphi_network_i2c.routes import discovery as discovery_routes
 
+pytestmark = pytest.mark.usefixtures("synthetic_backend")
+
 
 @pytest.fixture(autouse=True)
 def clear_runtime_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -21,8 +23,9 @@ def clear_runtime_state(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def client() -> TestClient:
-    return TestClient(create_app())
+def client(monkeypatch) -> TestClient:
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-only")
+    return TestClient(create_app(), headers={"X-PiPhi-Integration-Token": "test-only"})
 
 
 def test_discover_mock_requires_opt_in(client: TestClient) -> None:
@@ -324,7 +327,7 @@ def test_config_rejects_duplicate_target_claim(client: TestClient, monkeypatch: 
     assert io_attempts == 0
 
 
-def test_failed_config_releases_target_reservation(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_config_releases_target_reservation(client: TestClient, monkeypatch: pytest.MonkeyPatch, synthetic_backend) -> None:
     monkeypatch.setenv("PIPHI_ALLOW_MOCK_HARDWARE", "true")
     monkeypatch.setattr(
         state_module,
@@ -336,7 +339,7 @@ def test_failed_config_releases_target_reservation(client: TestClient, monkeypat
         "/config",
         json={"id": "failed", "adapter": "mock", "address": "0x76", "sensor_model": "bme280"},
     )
-    monkeypatch.setattr(state_module, "read_state", sensors.mock_state)
+    monkeypatch.setattr(state_module, "read_state", synthetic_backend)
     replacement = client.post(
         "/config",
         json={"id": "replacement", "adapter": "mock", "address": "0x76", "sensor_model": "bme280"},

@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from conftest import FakeClient, load_device
-from fastapi import HTTPException
 from piphi_runtime_kit_python import IntegrationDiscoveryRequest
+from wled import WLEDConnectionError, WLEDError
 
 from piphi_network_wled import lifecycle, state
 from piphi_network_wled.persistence import load_state
@@ -61,7 +63,7 @@ async def test_safe_client_replaces_client_when_pinned_address_changes(monkeypat
             self.disconnected = False
             created.append(self)
 
-        async def disconnect(self) -> None:
+        async def close(self) -> None:
             self.disconnected = True
 
     monkeypatch.setattr("piphi_network_wled.wled_client.WLED", Upstream)
@@ -118,87 +120,130 @@ def test_discovery_listener_and_browse_cleanup(monkeypatch) -> None:
     assert zc.closed is True
 
 
+@pytest.mark.parametrize("stage", ["create", "cancel"])
+def test_discovery_closes_zeroconf_on_browser_error(monkeypatch, stage) -> None:
+    zc = Mock()
+    factory = Mock()
+    failing_call = factory if stage == "create" else factory.return_value.cancel
+    failing_call.side_effect = RuntimeError(stage)
+    monkeypatch.setattr(discovery, "Zeroconf", lambda: zc)
+    monkeypatch.setattr(discovery, "ServiceBrowser", factory)
+    monkeypatch.setattr("time.sleep", lambda _delay: None)
+    with pytest.raises(RuntimeError, match=stage):
+        discovery._browse()
+    zc.close.assert_called_once_with()
+
+
+@pytest.mark.anyio
+async def test_discovery_isolates_failed_peers_and_closes_every_probe(monkeypatch) -> None:
+    clients = {
+        "192.168.1.21": AsyncMock(update=AsyncMock(return_value=load_device("rgb"))),
+        "192.168.1.22": AsyncMock(update=AsyncMock(side_effect=OSError("offline"))),
+        "192.168.1.23": AsyncMock(update=AsyncMock(side_effect=WLEDConnectionError("refused"))),
+        "192.168.1.24": AsyncMock(update=AsyncMock(side_effect=WLEDError("redirect refused"))),
+    }
+    monkeypatch.setattr(discovery, "_browse", lambda: set(clients))
+    monkeypatch.setattr(discovery, "SafeWLEDClient", clients.__getitem__)
+    response = await discovery.discover()
+    device, = response.model_dump()["devices"]
+    assert device["host"] == "192.168.1.21"
+    assert device["identity"] == {"mac": "aabbccddeeff"}
+    for client in clients.values():
+        client.close.assert_awaited_once_with()
+
+
 @pytest.mark.anyio
 async def test_discovery_probe_and_route(monkeypatch) -> None:
-    device = load_device("rgb")
-
-    class Client:
-        def __init__(self, host: str) -> None:
-            self.host = host
-
-        async def update(self):
-            if self.host.endswith("22"):
-                raise OSError("offline")
-            return device
-
-    monkeypatch.setattr(discovery, "SafeWLEDClient", Client)
-    result = await discovery._probe("192.168.1.21")
-    assert result is not None
-    assert result["identity"] == {"mac": "aabbccddeeff"}
-    assert await discovery._probe("192.168.1.22") is None
-
-    async def probe(host: str):
-        return {"id": host} if host.endswith("21") else None
-
-    monkeypatch.setattr(discovery, "_probe", probe)
+    client = AsyncMock()
+    client.update.return_value = load_device("rgb")
+    monkeypatch.setattr(discovery, "SafeWLEDClient", lambda host: client)
     payload = IntegrationDiscoveryRequest(inputs={"host": "192.168.1.21"})
     response = await discovery.discover(payload)
-    assert response.model_dump()["devices"] == [{"id": "192.168.1.21"}]
+    device, = response.model_dump()["devices"]
+    assert device["host"] == "192.168.1.21"
+    client.close.assert_awaited_once_with()
     assert await discovery.ui_config()
 
 
 @pytest.mark.anyio
+async def test_discovery_cancel_closes_inflight_probe_and_propagates(monkeypatch) -> None:
+    started = asyncio.Event()
+
+    async def pending():
+        started.set()
+        await asyncio.Future()
+
+    client = AsyncMock()
+    client.update.side_effect = pending
+    client.close.side_effect = WLEDError("connection already lost")
+    monkeypatch.setattr(discovery, "SafeWLEDClient", lambda host: client)
+    task = asyncio.create_task(discovery._probe("192.168.1.21"))
+    await asyncio.wait_for(started.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    client.close.assert_awaited_once_with()
+
+
+@pytest.mark.anyio
 async def test_event_telemetry_and_deconfigure_edge_routes(fake_client, monkeypatch) -> None:
-    assert (await telemetry_example(SimpleNamespace())).get("reason") == "no configured devices"
+    assert (await telemetry_example())["ok"] is False
     assert await deconfigure({}) == {"ok": False, "reason": "missing config_id"}
-    assert (await event_example()).model_dump()["event"]["event_type"] == "runtime.event"
-    assert (await events()).model_dump()["events"]
+    before = (await events()).model_dump()["events"]
+    response = await event_example()
+    assert response.status_code == 410
+    assert json.loads(response.body)["ok"] is False
+    assert (await events()).model_dump()["events"] == before
 
     host = "192.168.1.23"
     FakeClient.devices[host] = load_device("rgb")
     await state.apply_config(DeviceConfig(id="routes", host=host, poll_interval_seconds=900))
     monkeypatch.setattr(state, "schedule_event_delivery", lambda **_kwargs: _done_task())
     try:
-        response = await device_event_example("routes")
-        assert response.model_dump()["event"]["event_type"] == "runtime.device.checked"
-        with pytest.raises(HTTPException) as error:
-            await device_event_example("missing")
-        assert error.value.status_code == 404
+        before = (await events()).model_dump()["events"]
+        for config_id in ("routes", "missing"):
+            response = await device_event_example(config_id)
+            assert response.status_code == 410
+            assert json.loads(response.body)["ok"] is False
+            assert (await events()).model_dump()["events"] == before
     finally:
         await state.remove_config("routes")
 
 
 @pytest.mark.anyio
 async def test_startup_sync_and_lifespan_cleanup(monkeypatch) -> None:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "wled-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    monkeypatch.setattr(state.runtime.auth, "container_id", "")
+    monkeypatch.setattr(state.runtime.auth, "internal_token", "")
     restored: list[str] = []
     stopped: list[str] = []
-    snapshot = SimpleNamespace(
-        configs=[{"id": "restored", "host": "192.168.1.24", "poll_interval_seconds": 900}]
-    )
 
     async def restore_state() -> None:
         restored.append("state")
 
     async def apply(config: DeviceConfig, **_kwargs: Any) -> None:
+        assert config.container_id == "wled-container"
         restored.append(str(config.id))
 
-    async def rehydrate(**kwargs: Any) -> None:
-        await kwargs["apply_snapshot"](snapshot)
+    def core(request):
+        assert request.headers["X-Container-Id"] == request.url.params["container_id"] == "wled-container"
+        assert request.headers["X-PiPhi-Integration-Token"] == "test-token"
+        return httpx.Response(200, json=[
+            {"config_data": {"id": "invalid", "host": ""}},
+            {"config_data": {"id": "restored", "host": "192.168.1.24", "poll_interval_seconds": 900}},
+        ])
 
     monkeypatch.setattr(lifecycle, "restore_runtime_state", restore_state)
     monkeypatch.setattr(lifecycle, "apply_config", apply)
-    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", rehydrate)
-    await lifecycle.startup_sync(SimpleNamespace(), SimpleNamespace())
+    async with httpx.AsyncClient(transport=httpx.MockTransport(core)) as client:
+        await lifecycle.startup_sync(state.runtime, client)
     assert restored == ["state", "restored"]
-
-    @asynccontextmanager
-    async def runtime_context(*_args: Any, **_kwargs: Any):
-        yield
 
     async def stop(entry: dict[str, Any]) -> None:
         stopped.append(entry["config_id"])
 
-    monkeypatch.setattr(lifecycle, "runtime_lifespan", runtime_context)
+    monkeypatch.setattr(lifecycle, "fetch_core_configs", AsyncMock(return_value=None))
     monkeypatch.setattr(state, "_stop_tasks", stop)
     state.registry.set("cleanup", {"config_id": "cleanup"})
     context = lifecycle.lifespan(SimpleNamespace())

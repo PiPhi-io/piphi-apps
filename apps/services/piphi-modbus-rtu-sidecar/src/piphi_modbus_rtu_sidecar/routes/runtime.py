@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
+from ..security import safe_error_code
 from ..settings import (
     INTEGRATION_ID,
     INTEGRATION_NAME,
@@ -29,7 +30,7 @@ async def state(
             refresh_request_id=refresh_request_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=safe_error_code(exc)) from None
     payload["summary"] = {
         "active_config_count": len(registry.ids()),
         "recent_event_count": len(registry.recent_events),

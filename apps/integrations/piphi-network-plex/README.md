@@ -2,6 +2,11 @@
 
 Managed Plex media-provider integration for PiPhi Network Core. One runtime can maintain multiple Core account configurations and multiple Plex servers per account.
 
+Core must supply `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN` at startup.
+Only `/health` is public. Other requests require one matching `X-Container-Id` and
+`X-PiPhi-Integration-Token` header each. Startup restores accounts from authenticated
+Core configuration only. The Plex account token remains separate from runtime authentication.
+
 ## Delivered phases
 
 ### Phase 1 — Runtime foundation
@@ -42,21 +47,12 @@ Provide a Plex token. Leave `host` and `base_url` empty to discover every server
 
 Tokens are retained only in Core-managed configuration and runtime memory. Provider responses, entities, state, diagnostics, and browser URLs never contain the token.
 
-### Simulator parity
+The runtime rejects `simulation_mode: true` and `simulator:` URLs before discovery.
+Offline tests inject a Plex peer directly into the service.
 
-Set `simulation_mode` to `true` to create a deterministic Plex server without a
-Plex token. Simulation changes only the upstream transport: discovery, sessions,
-libraries, search, hubs, item resolution, artwork, and actions still pass through
-the same provider service, normalization, Core gateway, and widget bundles used
-by a live Plex server. This keeps dashboard behavior and light/dark theming
-identical between simulator and real configurations.
-
-```json
-{
-  "id": "plex-simulator",
-  "simulation_mode": true
-}
-```
+If a server fails to report sessions, the aggregate becomes stale. The runtime
+keeps the last complete counts and success timestamp, or omits them if no
+complete sample exists yet.
 
 ## Run locally
 
@@ -154,3 +150,12 @@ with zero rollout; widgets are declared by the integration manifest.
 docker build -t ghcr.io/piphi-io/piphi-network-plex:0.2.0 .
 docker run --rm -p 8091:8091 ghcr.io/piphi-io/piphi-network-plex:0.2.0
 ```
+
+The example uses an anonymous volume for the automation ledger. Docker removes
+it with `--rm`. For durable manual runs, add `-v piphi-plex-data:/var/lib/piphi`
+before the image name. New Core-managed installs declare that named volume.
+On replacement, Core can reuse an anonymous volume only if it can inspect the
+predecessor and identify the existing volume by name at `/var/lib/piphi`.
+It reattaches that volume rather than copying data into `piphi-plex-data`.
+If the predecessor or mount cannot be verified, replacement is blocked.
+Back up the ledger before removing the old container or pruning its volume.

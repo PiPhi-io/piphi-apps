@@ -1,9 +1,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
+
+from fastapi import HTTPException
+
+from .runtime_auth import check_nested_scope, managed_credentials
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate state key")
+    return result
 
 
 class StateStore:
@@ -12,9 +24,32 @@ class StateStore:
 
     def load(self) -> dict[str, Any]:
         try:
-            value = json.loads(self.path.read_text())
+            value = json.loads(self.path.read_bytes(), object_pairs_hook=_unique_object)
             return value if isinstance(value, dict) else {}
-        except (OSError, UnicodeError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):
+            return {}
+
+    def restore(self, config_id: str, container_id: str | None, server_id: str) -> dict[str, Any]:
+        if not self.path.exists():
+            return {}
+        try:
+            expected, _ = managed_credentials()
+            if container_id != expected:
+                raise ValueError("Invalid runtime scope")
+            data = json.loads(self.path.read_bytes(), object_pairs_hook=_unique_object)
+            if not isinstance(data, dict):
+                raise ValueError("Invalid state")
+            if config_id not in data:
+                return {}
+            record = data[config_id]
+            if not isinstance(record, dict) or not ("container_id" in record or "containerId" in record):
+                raise ValueError("Unscoped baseline")
+            check_nested_scope(record, expected)
+            if record.get("server_id") != server_id:
+                raise ValueError("Missing or mismatched UPS server identity")
+            return record
+        except (HTTPException, OSError, ValueError, RecursionError):
+            logging.getLogger(__name__).warning("NUT baseline ignored: check runtime provisioning and saved scope")
             return {}
 
     def save(self, value: dict[str, Any]) -> None:

@@ -27,6 +27,8 @@ async def wait_for(condition, timeout: float = 2.0) -> None:
 
 @pytest.mark.anyio
 async def test_testkit_config_entities_telemetry_event_and_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(state.runtime.auth, "container_id", "ipp-container")
+    monkeypatch.setattr(state.runtime.auth, "internal_token", "runtime-token")
     core = MockCoreServer()
     old_telemetry_url = state.telemetry.core_base_url
     old_event_url = state.events.core_base_url

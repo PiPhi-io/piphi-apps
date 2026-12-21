@@ -16,7 +16,7 @@ FIXTURES = json.loads(
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch, runtime_headers) -> None:
     class FakeClient:
         async def refresh(self):
             return {
@@ -41,7 +41,7 @@ async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None
     monkeypatch.setattr(state.runtime_data, "client_connector", connect)
     transport = httpx.ASGITransport(app=app)
     try:
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
             for fixture in FIXTURES["cases"]:
                 response = await client.request(
                     fixture["method"],

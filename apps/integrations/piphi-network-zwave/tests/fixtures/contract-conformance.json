@@ -79,7 +79,7 @@
         "contract_version": "automation.runtime.command.v1",
         "command": "refresh",
         "target": {
-          "device_id": "zwave-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-node-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc-endpoint-0",
+          "device_id": "zwave-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-node-4d42f2aa701fcc0f28858bcddce89a1c8c8b26110f9bb45df9657561eb500aac-endpoint-0",
           "config_id": "home-network"
         },
         "params": {},

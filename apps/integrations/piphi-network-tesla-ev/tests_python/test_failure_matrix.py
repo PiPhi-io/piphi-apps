@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from piphi_network_tesla_ev.fake_fleet import ControlledClock, FakeFleetTransport, VIN
+from fake_fleet import ControlledClock, FakeFleetTransport, VIN
 from piphi_network_tesla_ev.oauth import OAuthSettings, TeslaOAuthClient
 from piphi_network_tesla_ev.tesla import MAX_RETRY_AFTER_SECONDS, TeslaAPIError, TeslaClient
 

@@ -92,6 +92,7 @@ type Reading struct {
 }
 
 type DeviceEntry struct {
+	Registration  uint64         `json:"-"`
 	ConfigID      string         `json:"config_id"`
 	DeviceID      string         `json:"device_id"`
 	ContainerID   string         `json:"container_id,omitempty"`

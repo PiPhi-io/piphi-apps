@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
-from ..metadata import build_behaviors, build_manifest
+from ..metadata import build_behaviors, build_manifest, load_behaviors, load_manifest
 from ..settings import (
     INTEGRATION_ID,
     INTEGRATION_NAME,
@@ -26,8 +24,6 @@ from ..state import (
 )
 
 router = APIRouter(tags=["runtime"])
-_MANIFEST_PATH = Path(__file__).resolve().parents[2] / "manifest.json"
-_BEHAVIORS_PATH = Path(__file__).resolve().parents[2] / "behaviors.json"
 
 
 @router.get("/manifest.json")
@@ -37,7 +33,7 @@ async def manifest() -> dict[str, Any]:
 
 @router.get("/manifest.static.json")
 async def manifest_static() -> dict[str, Any]:
-    return json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
+    return load_manifest()
 
 
 @router.get("/behaviors.json")
@@ -47,7 +43,7 @@ async def behaviors() -> dict[str, Any]:
 
 @router.get("/behaviors.static.json")
 async def behaviors_static() -> dict[str, Any]:
-    return json.loads(_BEHAVIORS_PATH.read_text(encoding="utf-8"))
+    return load_behaviors()
 
 
 @router.get("/state")

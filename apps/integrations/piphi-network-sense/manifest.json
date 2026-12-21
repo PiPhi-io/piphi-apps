@@ -1,6 +1,7 @@
 {
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-sense",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["cloud-account-consent", "mfa-session-recovery"], "notes": "Unofficial cloud/MFA client needs protected session recovery; packaging does not establish provider compatibility.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "The actual allowed sense-energy 0.14.3 package explicitly describes an unofficial Sense API, with web requests and realtime data access. Evidence: https://pypi.org/pypi/sense-energy/0.14.3/json; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-sense; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Keep MFA/session recovery, refresh limits and native dependency packaging unqualified until tested; do not upgrade to 0.15 from research.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Keep MFA/session recovery, refresh limits and native dependency packaging unqualified until tested; do not upgrade to 0.15 from research.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Keep MFA/session recovery, refresh limits and native dependency packaging unqualified until tested; do not upgrade to 0.15 from research.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["cloud-account-consent", "mfa-session-recovery", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["cloud-account-consent", "docker-linux-engine", "host-container-routing", "mfa-session-recovery", "windows-runtime-qualification"]}}}}},
@@ -36,7 +37,13 @@
       {
         "id": "credentials",
         "label": "Sense account credentials",
-        "reason": "Stores the Sense account credentials and optional MFA code needed to authenticate.",
+        "reason": "Uses Sense account credentials and an MFA code when needed to authenticate.",
+        "required": true
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Caches Sense access and refresh tokens to resume monitoring and saves automation replay receipts to prevent duplicate actions.",
         "required": true
       }
     ],
@@ -74,12 +81,18 @@
   "license": "Apache-2.0",
   "image": "ghcr.io/piphi-io/piphi-network-sense:0.2.1",
   "platforms": ["linux"],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
       "container": {
         "image": "ghcr.io/piphi-io/piphi-network-sense:0.2.1",
-        "ports": [{"container": 8090, "host": 8090}],
+        "ports": [{"container": 8090, "protocol": "tcp"}],
+        "volumes": [{"host": "piphi-sense-data", "container": "/var/lib/piphi", "mode": "rw"}],
         "environment": {"LOG_LEVEL": "info", "PIPHI_WIDGET_DIR": "/app/widgets"},
         "restart_policy": {"name": "unless-stopped", "maximum_retry_count": 0}
       },

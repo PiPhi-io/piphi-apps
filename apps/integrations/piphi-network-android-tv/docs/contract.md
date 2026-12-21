@@ -66,6 +66,31 @@ authorized target before saving. The parent can broker the bounded sidecar
 pairing endpoint but does not silently fall back to ADB. Changing transport
 requires deconfiguration.
 
+Managed ADB uses an opaque ID derived from the installation (`PIPHI_INTEGRATION_ID`),
+container and Core configuration ID. Before sending `/config`, the parent reserves
+cleanup in `android-tv-adb.sqlite3` beside the automation ledger (`/app/data`).
+It stores the configuration ID, phase and fingerprints of the owner and sidecar
+URL/token, never the credentials, endpoint, device address or control lease.
+Resolve outstanding removals before rotating the sidecar identity or upgrading.
+
+Both deconfigure routes revoke local controls and state first. Retry the same ID
+on 503 (cleanup or storage unavailable). A 409 means ownership is unresolved.
+For an untracked ID the parent checks authenticated, non-refreshing sidecar
+inventory. Absence requires empty `entries`, an empty `owned_config_ids` list
+covering active and cleanup-only owners, and a matching zero active count.
+Upgrade the sidecar first: incomplete inventory cannot confirm absence.
+A legacy unscoped or sibling controller must be resolved by its
+original owner; the parent never retries against an unscoped ID. An acknowledged
+removal returns `status: deconfigured`, the original `config_id` and a boolean
+`removed` (`false` for already absent).
+
+A clean shutdown permits normal Core restoration. After an interrupted session
+or ambiguous submission, retry deconfiguration or send a sync omitting the ID.
+An authenticated Core startup response of `200 []` also retries outstanding
+cleanup. An unavailable or invalid response grants no such authority.
+An active Core row cannot restore pending or removed ADB controls. To use a
+removed ID again, explicitly submit `/config` after confirmed cleanup.
+
 Every endpoint except `GET /health` requires complete PiPhi runtime
 authentication. Configuration bootstrap captures the Core-issued container ID
 and internal token; missing, partial, revoked, or mismatched credentials fail
@@ -80,6 +105,6 @@ closed.
 - `GET /state`
 - `GET /contract`
 - `GET /events`
-- `POST /telemetry/example`
+- `POST /telemetry/example` and `POST /telemetry/device/{config_id}/example` are retired (HTTP 410, `ok: false`). Neither sends telemetry.
 
 Keep `manifest.json`, the contract source file, and route handlers in sync.

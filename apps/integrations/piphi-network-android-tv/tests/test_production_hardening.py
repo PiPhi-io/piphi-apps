@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from piphi_runtime_kit_python import RuntimeConfigSnapshot
 
 from piphi_network_android_tv import lifecycle
 from piphi_network_android_tv.app import create_app
 from piphi_network_android_tv.network_policy import is_allowed_local_address
+from piphi_network_android_tv.routes import config
 from piphi_network_android_tv.schemas import DeviceConfig
 from piphi_network_android_tv.security import REDACTED, redact
 
@@ -41,16 +40,13 @@ def test_recursive_redaction_and_local_address_policy() -> None:
 
 @pytest.mark.anyio
 async def test_startup_rehydrates_core_managed_configs(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict[str, object] = {}
-
-    async def fake_rehydrate_runtime_configs(**kwargs) -> None:
-        captured.update(kwargs)
-
-    apply_snapshot = AsyncMock(return_value={"ok": True})
-    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", fake_rehydrate_runtime_configs)
-    monkeypatch.setattr(lifecycle, "config_sync", SimpleNamespace(apply_snapshot=apply_snapshot))
-    await lifecycle.startup_sync(object(), object())
-    assert captured["config_model"] is DeviceConfig
-    snapshot = RuntimeConfigSnapshot(container_id="test-container", configs=[])
-    await captured["apply_snapshot"](snapshot)  # type: ignore[operator]
-    assert apply_snapshot.await_args.kwargs["snapshot"] is snapshot
+    apply_snapshot = AsyncMock()
+    monkeypatch.setattr(type(config.config_sync), "apply_snapshot", apply_snapshot)
+    rows = [{"config_id": "test", "config_data": {"id": "test", "host": "tv.local"}}]
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=rows))
+    async with httpx.AsyncClient(transport=transport) as client:
+        await lifecycle.startup_sync(lifecycle.runtime, client)
+    apply_snapshot.assert_awaited_once()
+    snapshot = apply_snapshot.await_args.kwargs["snapshot"]
+    assert snapshot.container_id == "test-container" and snapshot.generation is None
+    assert isinstance(snapshot.configs[0], DeviceConfig)

@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from .. import state
 from ..contract import ENDPOINTS, REQUIRED_ENDPOINTS
 from ..settings import PROJECT_KIND
 from ..state import registry, starter
@@ -13,7 +14,13 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 async def health() -> Any:
-    return starter.health_response(metadata={"active_configs": len(registry.ids())})
+    response = starter.health_response(metadata={
+        "active_configs": len(registry.ids()),
+        "snapshot_persistence": state.snapshot_persistence,
+    })
+    if state.snapshot_persistence != "ok":
+        response.status = "degraded"
+    return response
 
 
 @router.get("/diagnostics")
@@ -21,6 +28,7 @@ async def diagnostics() -> Any:
     return starter.diagnostics_response(
         diagnostics={
             "active_config_count": len(registry.ids()),
+            "snapshot_persistence": state.snapshot_persistence,
             "available_config_count": sum(
                 1 for entry in registry.entries.values() if entry.get("status") == "available"
             ),

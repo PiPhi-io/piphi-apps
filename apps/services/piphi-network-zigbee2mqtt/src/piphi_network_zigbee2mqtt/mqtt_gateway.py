@@ -4,13 +4,14 @@ import json
 import threading
 import uuid
 from collections import deque
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from .bridge_models import MqttSettings
 from .broker_health import parse_mqtt_endpoint
+from .settings import validate_transport
 from .zigbee2mqtt_mqtt import (
     Zigbee2MqttMqttError,
     _configure_tls,
@@ -30,6 +31,7 @@ class CachedMqttMessage:
     sequence: int
     topic: str
     payload: Any
+    retain: bool = False
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,9 @@ class MqttJournalReplay:
     cursor: int
     gap: dict[str, int] | None
     oldest_sequence: int | None
+    journal_id: str
+    binding_generation: str
+    connected: bool
 
 
 class ManagedMqttGateway:
@@ -57,7 +62,11 @@ class ManagedMqttGateway:
         self._journal: deque[CachedMqttMessage] = deque(maxlen=journal_capacity)
         self._journal_capacity = journal_capacity
         self._sequence = 0
-        self._lock = threading.Lock()
+        # One sequence space per gateway lifetime, even across broker changes.
+        self._journal_id = uuid.uuid4().hex
+        self._binding_generation = uuid.uuid4().hex
+        self._dispatch = threading.RLock()
+        self._lock = threading.RLock()
         self.status = "stopped"
         self.message: str | None = None
         self._availability = {
@@ -70,12 +79,31 @@ class ManagedMqttGateway:
     def base_topic(self) -> str | None:
         return self._settings.base_topic if self._settings else None
 
+    def allows_parent_topic(self, topic: str, *, publish: bool) -> bool:
+        base = self.base_topic
+        if not base:
+            return False
+        try:
+            resolved = _resolve_topic(topic, base)
+        except ValueError:
+            return False
+        relative = resolved.removeprefix(f"{base}/")
+        if resolved == base or any(char in relative for char in "+#\0"):
+            return False
+        device, _, operation = relative.partition("/")
+        if not device.strip() or device in {".", ".."}:
+            return False
+        if device.casefold() == "bridge":
+            return not publish and operation in {"state", "info", "health"}
+        if publish:
+            return operation in {"get", "set"}
+        return operation in {"", "availability"}
+
     def configure(self, settings: MqttSettings) -> None:
+        validate_transport()
         if self._settings == settings and self._client is not None:
             return
         self.stop()
-        self._settings = settings
-        self._reset_availability()
         mqtt_module = self._mqtt_module or _load_paho_mqtt()
         client = _create_client(
             mqtt_module,
@@ -93,6 +121,9 @@ class ManagedMqttGateway:
             max_inflight_messages_set(20)
 
         def on_connect(client, _userdata, _flags, reason_code, _properties=None):
+            self._binding_generation = uuid.uuid4().hex
+            self._journal.clear()
+            self._reset_availability()
             if _reason_code_failed(reason_code):
                 self.status = "error"
                 self.message = f"mqtt_connect_failed:{reason_code}"
@@ -126,44 +157,56 @@ class ManagedMqttGateway:
             topic = str(mqtt_message.topic)
             if not _topic_is_within(topic, settings.base_topic):
                 return
-            self._append_message(topic, payload)
+            self._append_message(topic, payload, retain=bool(getattr(mqtt_message, "retain", False)))
             self._observe_bridge_message(topic, payload, settings.base_topic)
 
-        client.on_connect = on_connect
-        client.on_disconnect = on_disconnect
-        client.on_message = on_message
+        def current_only(callback, *, transition=False):
+            def guarded(source, *args):
+                with (self._dispatch if transition else nullcontext()), self._lock:
+                    if self._client is client and source is client:
+                        callback(source, *args)
+
+            return guarded
+
+        client.on_connect = current_only(on_connect, transition=True)
+        client.on_disconnect = current_only(on_disconnect, transition=True)
+        client.on_message = current_only(on_message)
         reconnect_delay_set = getattr(client, "reconnect_delay_set", None)
         if callable(reconnect_delay_set):
             reconnect_delay_set(min_delay=1, max_delay=30)
         host, port = parse_mqtt_endpoint(settings.server)
         connect_async = getattr(client, "connect_async", None)
+        with self._dispatch, self._lock:
+            self._client = client
+            self._settings = settings
+            self.status = "starting"
         try:
             if callable(connect_async):
                 connect_async(host, port, keepalive=30)
             else:
                 client.connect(host, port, keepalive=30)
-            self.status = "starting"
-            self.message = None
             client.loop_start()
-            self._client = client
-        except (OSError, RuntimeError, ValueError) as exc:
-            self.status = "error"
-            self.message = str(exc)
-            with suppress(OSError, RuntimeError):
-                client.loop_stop()
+        except Exception:
+            self.stop()
+            raise
 
     def stop(self) -> None:
-        client = self._client
-        self._client = None
-        self.status = "stopped"
+        with self._dispatch, self._lock:
+            client = self._client
+            self._client = None
+            self._binding_generation = uuid.uuid4().hex
+            self._settings = None
+            # Consumers retain their high-water mark across broker changes.
+            self._journal.clear()
+            self.status = "stopped"
+            self.message = None
+            self._reset_availability()
+        # Never join a network thread while holding its callback lock.
         if client is not None:
             with suppress(OSError, RuntimeError):
                 client.loop_stop()
             with suppress(OSError, RuntimeError):
                 client.disconnect()
-            self._set_availability("broker", "offline")
-            self._set_availability("bridge", "offline")
-            self._set_availability("coordinator", "offline")
 
     def messages(
         self,
@@ -186,6 +229,8 @@ class ManagedMqttGateway:
         ]
         topic_names = {broker: logical for logical, broker in resolved}
         with self._lock:
+            if settings is not self._settings:
+                raise Zigbee2MqttMqttError("Managed MQTT binding changed.")
             oldest_sequence = self._journal[0].sequence if self._journal else None
             gap = None
             if oldest_sequence is not None and after_sequence < oldest_sequence - 1:
@@ -198,6 +243,7 @@ class ManagedMqttGateway:
                     sequence=message.sequence,
                     topic=topic_names[message.topic],
                     payload=message.payload,
+                    retain=message.retain,
                 )
                 for message in self._journal
                 if message.sequence > after_sequence and message.topic in topic_names
@@ -207,6 +253,9 @@ class ManagedMqttGateway:
                 cursor=self._sequence,
                 gap=gap,
                 oldest_sequence=oldest_sequence,
+                journal_id=self._journal_id,
+                binding_generation=self._binding_generation,
+                connected=self.status == "running",
             )
 
     def publish_json(
@@ -215,10 +264,19 @@ class ManagedMqttGateway:
         payload: dict[str, Any],
         *,
         dry_run: bool = False,
+        binding_generation: str | None = None,
     ) -> dict[str, Any]:
+        validate_transport()
         settings = self._require_settings()
         logical_topic = _bounded_topics([topic], settings.base_topic)[0]
         broker_topic = _resolve_topic(logical_topic, settings.base_topic)
+        if any(
+            f"/bridge/{direction}/device/remove" in broker_topic.lower()
+            for direction in ("request", "response")
+        ):
+            raise ValueError("Device removal topics are reserved for reviewed bridge transactions.")
+        if any(str(value).strip().upper() == "TOGGLE" for value in payload.values()):
+            raise ValueError("Zigbee commands require an absolute target.")
         encoded = json.dumps(payload, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_GATEWAY_PAYLOAD_BYTES:
             raise ValueError("MQTT command payload exceeds the sidecar limit.")
@@ -229,15 +287,42 @@ class ManagedMqttGateway:
                 "topic": logical_topic,
                 "payload": payload,
             }
-        if self._client is None or self.status not in {"starting", "running"}:
-            raise Zigbee2MqttMqttError("Managed MQTT gateway is unavailable.")
-        result = self._client.publish(broker_topic, encoded, qos=1, retain=False)
-        rc = getattr(result, "rc", 0)
-        if int(rc or 0) != 0:
-            raise Zigbee2MqttMqttError(f"MQTT publish failed with rc={rc}.")
+        # Admission and enqueue are indivisible with respect to retirement.
+        # Journal callbacks remain free to run, and PUBACK holds neither lock.
+        with self._dispatch:
+            with self._lock:
+                client = self._client
+                generation = self._binding_generation
+                if broker_topic.endswith("/set") and not binding_generation:
+                    raise ValueError("Missing MQTT binding generation.")
+                if settings is not self._settings or (
+                    binding_generation is not None and binding_generation != generation
+                ):
+                    raise ValueError("Managed MQTT binding changed.")
+                if (client is None or self.status != "running"
+                        or self._availability["bridge"]["status"] == "offline"):
+                    raise Zigbee2MqttMqttError("Managed MQTT gateway is unavailable.")
+            try:
+                result = client.publish(broker_topic, encoded, qos=1, retain=False)
+            except (AttributeError, OSError, RuntimeError, ValueError) as exc:
+                raise Zigbee2MqttMqttError("MQTT publication outcome unknown.") from exc
+        try:
+            if result.rc != 0:
+                raise Zigbee2MqttMqttError("MQTT publish was not acknowledged.")
+            result.wait_for_publish(timeout=3.0)
+            acknowledged = result.is_published()
+        except (AttributeError, OSError, RuntimeError, ValueError) as exc:
+            raise Zigbee2MqttMqttError("MQTT publication outcome unknown.") from exc
+        with self._lock:
+            if (not acknowledged or self._client is not client or self.status != "running"
+                    or generation != self._binding_generation):
+                raise Zigbee2MqttMqttError("MQTT publication outcome unknown.")
+            boundary = self._sequence
         return {
             "ok": True,
             "status": "published",
+            "binding_generation": generation,
+            "published_sequence": boundary,
             "topic": logical_topic,
             "payload": payload,
         }
@@ -262,7 +347,7 @@ class ManagedMqttGateway:
             "availability": availability,
         }
 
-    def _append_message(self, topic: str, payload: Any) -> None:
+    def _append_message(self, topic: str, payload: Any, *, retain: bool = False) -> None:
         with self._lock:
             self._sequence += 1
             self._journal.append(
@@ -270,6 +355,7 @@ class ManagedMqttGateway:
                     sequence=self._sequence,
                     topic=topic,
                     payload=payload,
+                    retain=retain,
                 )
             )
 

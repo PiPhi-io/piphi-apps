@@ -132,7 +132,7 @@ def test_restart_restores_last_good_without_restoring_room_history() -> None:
 @pytest.mark.anyio
 async def test_refresh_backpressure_coalesces_to_one_bounded_task() -> None:
     config = DeviceConfig.model_validate({
-        "id": "bounded", "gateway_url": "https://gateway.test", "api_token": "secret",
+        "id": "bounded", "gateway_url": "https://gateway.test", "api_token": "test-consumer-capability",
         "consumer_id": "bounded", "selected_device_handles": [FIXTURE["private_address_rotation"]["opaque_handle"]],
     })
     coordinator = PresenceCoordinator(config, lambda *_args: None)

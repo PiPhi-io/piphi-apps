@@ -5,18 +5,18 @@ import pytest
 from piphi_network_spi import sensors
 
 
-def test_require_mock_enabled_raises_without_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unconfigured_backend_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_MOCK_HARDWARE", raising=False)
 
-    with pytest.raises(RuntimeError, match="Mock hardware is disabled"):
-        sensors.require_mock_enabled()
+    with pytest.raises(sensors.BackendUnavailable):
+        sensors.read_state(sensors.SensorConfig())
 
 
 def test_hardware_diagnostics_exposes_only_used_backends() -> None:
     diagnostics = sensors.hardware_diagnostics()
 
-    assert diagnostics["default_adapter"] == "mock"
-    assert diagnostics["supported_adapters"] == ["mock"]
+    assert diagnostics["default_adapter"] is None
+    assert diagnostics["supported_adapters"] == []
     assert "linux_spi" not in diagnostics
     assert "ft232h" not in diagnostics
 
@@ -30,7 +30,7 @@ def test_discover_devices_probes_instead_of_projecting_config(
         "probe_sensor",
         lambda config: probes.append(config) or "bme280",
     )
-    devices = sensors.discover_devices(
+    devices = sensors._experimental_discovery(
         sensors.SensorConfig(adapter="linux_spi", bus=0, chip_select=0, sensor_model="bme280")
     )
 
@@ -99,33 +99,32 @@ def test_spi_read_passes_baudrate_and_deinitializes_handles(
     assert spi.deinitialized is True
 
 
-def test_hardware_diagnostics_reports_mock_enabled_flag(
+def test_hardware_diagnostics_ignores_legacy_flag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PIPHI_ALLOW_MOCK_HARDWARE", "true")
 
     diagnostics = sensors.hardware_diagnostics()
 
-    assert diagnostics["mock_enabled"] is True
+    assert diagnostics["mock_enabled"] is False
 
 
-def test_discover_devices_mock_requires_opt_in(
+def test_discovery_without_backend_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("PIPHI_ALLOW_MOCK_HARDWARE", raising=False)
 
-    with pytest.raises(RuntimeError, match="Mock hardware is disabled"):
+    with pytest.raises(sensors.BackendUnavailable):
         sensors.discover_devices(
             sensors.SensorConfig(adapter="mock", bus=0, chip_select=0, sensor_model="bme680")
         )
 
 
-def test_mock_discovery_has_no_physical_transport_metadata(
+def test_direct_physical_discovery_never_probes_default_bus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PIPHI_ALLOW_MOCK_HARDWARE", "true")
 
-    device = sensors.discover_devices(sensors.SensorConfig(adapter="mock", sensor_model="bme680"))[0]
-
-    assert device["adapter"] == "mock"
-    assert {"bus", "chip_select", "baudrate"}.isdisjoint(device)
+    monkeypatch.setattr(sensors, "probe_sensor", lambda *_: pytest.fail("unexpected SPI probe"))
+    with pytest.raises(sensors.BackendUnavailable):
+        sensors.discover_devices(sensors.SensorConfig(adapter="linux_spi", sensor_model="bme680"))

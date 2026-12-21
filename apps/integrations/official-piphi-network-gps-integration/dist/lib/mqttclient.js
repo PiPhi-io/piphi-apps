@@ -1,6 +1,7 @@
 import mqtt from "mqtt";
 import { logger } from "../server.js";
-import { recordRuntimeEvent, setMqttStatus } from "./runtime.js";
+import { recordRuntimeEvent, requireHardwareMode, setMqttStatus } from "./runtime.js";
+requireHardwareMode();
 const protocol = process.env.MQTT_PROTOCOL || "mqtt";
 const host = process.env.MQTT_HOST || "localhost";
 const port = process.env.MQTT_PORT || "1883";

@@ -25,8 +25,7 @@ The runtime listens on port `4218` by default and exposes the common PiPhi runti
 - `GET /entities`
 - `GET /events`
 - `POST /events/device/{config_id}/example`
-- `POST /telemetry/example`
-- `POST /telemetry/device/{config_id}/example`
+- `POST /telemetry/example` and `POST /telemetry/device/{config_id}/example` are retired (HTTP 410, `ok: false`). Neither sends telemetry.
 - `POST /command`
 
 Only `GET /health` is public. Core must inject

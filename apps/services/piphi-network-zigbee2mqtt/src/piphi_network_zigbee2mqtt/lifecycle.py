@@ -10,6 +10,7 @@ from piphi_runtime_kit_python import runtime_lifespan
 from .commissioning import permit_join_controller
 from .coordinator_claims import CoordinatorClaimConflict, claim_store
 from .mqtt_gateway import mqtt_gateway
+from .settings import validate_transport
 from .state import runtime, sidecar_store
 from .zigbee2mqtt_mqtt import Zigbee2MqttMqttClient
 
@@ -38,6 +39,7 @@ async def _renew_coordinator_claim() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    validate_transport()
     async with runtime_lifespan(runtime, on_startup=startup_sync):
         claim_heartbeat = asyncio.create_task(_renew_coordinator_claim())
         try:
@@ -54,12 +56,5 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                         client.permit_join,
                     )
             mqtt_gateway.stop()
-            if sidecar_store.coordinator_identity and sidecar_store.coordinator_owner_id:
-                claim_store.release(
-                    sidecar_store.coordinator_identity,
-                    sidecar_store.coordinator_owner_id,
-                    sidecar_store.coordinator_claim_generation,
-                )
-                sidecar_store.coordinator_identity = None
-                sidecar_store.coordinator_owner_id = None
-                sidecar_store.coordinator_claim_generation = None
+            # The separately supervised workload may outlive this provider.
+            sidecar_store.clear()

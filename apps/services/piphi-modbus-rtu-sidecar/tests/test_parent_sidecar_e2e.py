@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "apps" / "integrations" / "piphi-network-modbus" /
 
 from piphi_modbus_rtu_sidecar.main import app as sidecar_app  # noqa: E402
 from piphi_modbus_rtu_sidecar.transport import frame_with_crc  # noqa: E402
+from piphi_network_modbus import sidecar_client  # noqa: E402
 from piphi_network_modbus.main import app as parent_app  # noqa: E402
 from piphi_network_modbus.routes import commands as parent_command_routes  # noqa: E402
 
@@ -114,11 +115,18 @@ async def test_two_http_services_with_real_pty_and_restart_recovery(
     simulator_task = asyncio.create_task(simulator.run())
     sidecar_port, parent_port = free_port(), free_port()
     token = "e2e-internal-token"
+    monkeypatch.delenv("PIPHI_CONTAINER_ID", raising=False)
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
     monkeypatch.setenv("PIPHI_MODBUS_SIDECAR_TOKEN", token)
-    monkeypatch.setenv("PIPHI_MODBUS_SIDECAR_URL", f"http://127.0.0.1:{sidecar_port}")
+    # Substitute the fixture's private origin for the parent client's pinned service.
+    monkeypatch.setattr(sidecar_client, "SIDECAR_ORIGIN", f"http://127.0.0.1:{sidecar_port}")
+    monkeypatch.delenv("PIPHI_MODBUS_SIDECAR_URL", raising=False)
     sidecar_server, sidecar_task = await start_server(sidecar_app, sidecar_port)
     parent_server, parent_task = await start_server(parent_app, parent_port)
     headers = {"Authorization": f"Bearer {token}"}
+    parent_headers = {"X-Container-Id": "parent-bus", "X-PiPhi-Integration-Token": "parent-test"}
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "parent-bus")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "parent-test")
     config = {
         "id": "e2e-bus",
         "host": "modbus-rtu-sidecar",
@@ -170,9 +178,13 @@ async def test_two_http_services_with_real_pty_and_restart_recovery(
     }
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            configured = await client.post(f"http://127.0.0.1:{parent_port}/config", json=config)
+            configured = await client.post(
+                f"http://127.0.0.1:{parent_port}/config", json=config, headers=parent_headers
+            )
             assert configured.status_code == 200, configured.text
-            entities = (await client.get(f"http://127.0.0.1:{parent_port}/entities")).json()["entities"]
+            entities = (await client.get(
+                f"http://127.0.0.1:{parent_port}/entities", headers=parent_headers
+            )).json()["entities"]
             voltage = next(item for item in entities if item["id"] == "e2e-bus:phase_1_voltage")
             relay = next(item for item in entities if item["id"] == "e2e-bus:relay_1")
             counter = next(item for item in entities if item["id"] == "e2e-bus:energy_counter")
@@ -186,7 +198,7 @@ async def test_two_http_services_with_real_pty_and_restart_recovery(
 
             write = await client.post(
                 f"http://127.0.0.1:{parent_port}/command",
-                headers={"X-PiPhi-Idempotency-Key": f"e2e-relay-on-{uuid4()}"},
+                headers={**parent_headers, "X-PiPhi-Idempotency-Key": f"e2e-relay-on-{uuid4()}"},
                 json={
                     "command": "set_value",
                     "target": {"config_id": "e2e-bus", "device_id": "e2e-bus:relay_1"},
@@ -219,9 +231,14 @@ async def test_two_http_services_with_real_pty_and_restart_recovery(
             )["quality"] == "good"
 
             await stop_server(sidecar_server, sidecar_task)
-            sidecar_server, sidecar_task = await start_server(sidecar_app, sidecar_port)
+            # Both servers share a test process; keep parent credentials out of sidecar startup.
+            with monkeypatch.context() as restart:
+                restart.delenv("PIPHI_CONTAINER_ID")
+                restart.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
+                sidecar_server, sidecar_task = await start_server(sidecar_app, sidecar_port)
             refreshed = await client.get(
-                f"http://127.0.0.1:{parent_port}/state?refresh=true&refresh_request_id={uuid4()}"
+                f"http://127.0.0.1:{parent_port}/state?refresh=true&refresh_request_id={uuid4()}",
+                headers=parent_headers,
             )
             assert refreshed.status_code == 200, refreshed.text
             snapshot = refreshed.json()["entries"]["e2e-bus"]["latest_state"]

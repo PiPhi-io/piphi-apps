@@ -13,7 +13,7 @@
     { "id": "refresh", "status": "implemented", "source": "sidecar read-only command", "type": "action" },
     { "id": "turn_on", "status": "implemented", "source": "sidecar command", "type": "action" },
     { "id": "turn_off", "status": "implemented", "source": "sidecar command", "type": "action" },
-    { "id": "toggle", "status": "implemented", "source": "sidecar command; explicit idempotency key required", "type": "action" },
+    { "id": "toggle", "status": "excluded", "source": "Matter On/Off", "reason": "No durable target-bound toggle intent" },
     { "id": "set_brightness", "status": "planned", "source": "Matter Level Control", "reason": "No authoritative transition-time and boundary contract in the qualified fixtures" },
     { "id": "thread_commissioning", "status": "excluded", "source": "Matter Thread", "reason": "Separate credential, border-router, and physical qualification workstream" },
     { "id": "arbitrary_cluster_invoke", "status": "excluded", "source": "Matter clusters", "reason": "Bypasses negotiated least-privilege command coverage" }

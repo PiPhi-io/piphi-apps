@@ -13,7 +13,8 @@ from ..settings import (
     PROJECT_KIND,
     PROJECT_PRESET,
 )
-from ..state import registry, starter
+from ..solaredge_client import power_is_current
+from ..state import registry, solaredge_service, starter
 
 router = APIRouter(tags=["runtime"])
 
@@ -30,6 +31,12 @@ async def state(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Age the response, not the original observation or its last_updated timestamp.
+    now = solaredge_service.clock.now()
+    for entry in payload["entries"].values():
+        latest = entry.get("latest_state")
+        if latest is not None and not power_is_current(latest.get("source_observed_at"), now):
+            entry["latest_state"] = {**latest, "stale": True, "available": False}
     payload["summary"] = {
         "active_config_count": len(registry.ids()),
         "recent_event_count": len(registry.recent_events),

@@ -59,6 +59,33 @@
       "thread_credentials_cleanup": "/v1/credentials/thread"
     }
   },
+  "marketplace": {
+    "metadata_version": 2,
+    "display_name": "Matter Sidecar",
+    "summary": "Discover Matter devices on the local network and maintain subscriptions to paired devices for PiPhi.",
+    "category": "networking",
+    "device_types": ["Matter controller service"],
+    "protocols": ["Matter", "IPv6", "mDNS"],
+    "regions": ["WW"],
+    "languages": ["en"],
+    "discovery_methods": ["mDNS"],
+    "connectivity": "local",
+    "offline_support": "partial",
+    "publisher": {
+      "name": "PiPhi Network",
+      "website_url": "https://piphi.io",
+      "support_url": "https://github.com/PiPhi-io/piphi-apps/issues",
+      "security_contact": "support@piphi.io"
+    },
+    "access": [
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Stores Matter fabric credentials and configured endpoints so the controller can reconnect to commissioned devices after a restart.",
+        "required": true
+      }
+    ]
+  },
   "onboarding": {
     "mode": "service"
   },

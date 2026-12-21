@@ -117,9 +117,11 @@ def test_duplicate_datapoints_and_invalid_runtime_port_fail_closed(monkeypatch) 
 
 
 @pytest.mark.anyio
-async def test_command_and_deconfigure_validation_errors(fake_knx) -> None:
+async def test_command_and_deconfigure_validation_errors(fake_knx, core_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         assert (await client.post("/command", json={})).status_code == 400
         missing_config = await client.post("/command", json={"command": "read_datapoint"})
         assert missing_config.status_code == 400
@@ -137,14 +139,16 @@ async def test_command_and_deconfigure_validation_errors(fake_knx) -> None:
 
 
 @pytest.mark.anyio
-async def test_discovery_success_and_failure(monkeypatch) -> None:
+async def test_discovery_success_and_failure(monkeypatch, core_headers) -> None:
     async def successful_discovery(local_ip):
         assert local_ip == "192.0.2.2"
         return [{"id": "gateway", "device_id": "gateway", "host": "192.0.2.3"}]
 
     monkeypatch.setattr(discovery_routes, "discover_gateways", successful_discovery)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=core_headers
+    ) as client:
         response = await client.post("/discover", json={"inputs": {"local_ip": "192.0.2.2"}})
         assert response.status_code == 200
         assert response.json()["devices"][0]["id"] == "gateway"
@@ -190,7 +194,7 @@ async def test_startup_applies_core_snapshot_after_local_restore(
 
         snapshot = RuntimeConfigSnapshot.model_validate(
             {
-                "container_id": "core-container",
+                "container_id": "test-container",
                 "generation": 7,
                 "configs": [CONFIG],
             }

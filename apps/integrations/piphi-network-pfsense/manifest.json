@@ -1,6 +1,7 @@
 {
   "$schema": "./schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-pfsense",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["firewall-credential-scope", "explicit-control-policy"], "notes": "Firewall API monitoring and opt-in actions require least-privilege credentials and explicit control authorization.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "pfREST is an unofficial REST/GraphQL package installed on pfSense; PiPhi is a remote API consumer, not a local firewall service. Evidence: https://pfrest.org/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-pfsense; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Match the actually configured API/version and retain monitoring-only credentials and separate write policy.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Match the actually configured API/version and retain monitoring-only credentials and separate write policy.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Match the actually configured API/version and retain monitoring-only credentials and separate write policy.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["explicit-control-policy", "firewall-credential-scope", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "explicit-control-policy", "firewall-credential-scope", "host-container-routing", "windows-runtime-qualification"]}}}}},
@@ -49,6 +50,7 @@
       "security_contact": "support@piphi.io"
     },
     "access": [
+      {"id": "persistent_data", "label": "Automation replay receipts", "reason": "Keeps replay receipts locally to prevent duplicate pfSense actions after restart.", "required": true},
       {
         "id": "local_network",
         "label": "Local network access",
@@ -107,6 +109,11 @@
   "platforms": [
     "linux"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -115,7 +122,7 @@
         "ports": [
           {
             "container": 8090,
-            "host": 8090
+            "protocol": "tcp"
           }
         ],
         "environment": {
@@ -185,8 +192,7 @@
       "enable_service_start",
       "allowed_services",
       "enable_wake_on_lan",
-      "wake_on_lan_targets",
-      "simulation_mode"
+      "wake_on_lan_targets"
     ],
     "secret_fields": [
       "api_key"

@@ -56,3 +56,5 @@ Register one upstream reader with `starter.state.provide(...)` and publish
 normalized snapshots with `starter.state.publish(...)`. The Runtime Kit owns
 `GET /state`, refresh request IDs, receipts, timeouts, and unsupported refreshes.
 Cache hits and HTTP 304 responses retain the provider representation and are marked as revalidated; stale state is never relabeled as fresh.
+
+`/entities` lists configured locations only. Use the returned `config_id` for refresh; supplied device and entity IDs must match that location. The read-only `hourly_forecast` and `daily_forecast` sensors are arrays in `/state`, not scalar telemetry. Offline support is partial: after a failed refresh the last good arrays remain readable with `data_stale: true`. New forecasts require provider access.

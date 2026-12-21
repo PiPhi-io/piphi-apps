@@ -3,13 +3,13 @@ import test from "node:test";
 import { buildConfigPayload, buildRuntimeHeaders } from "piphi-runtime-testkit-node";
 
 import { createApp } from "../src/app.js";
+import { createParentClient } from "./helpers/parent-client.js";
 import { setDriverSessionFactory } from "../src/state.js";
 import { createMockDriverFactory } from "./helpers/mock-driver.js";
 
 test("snapshot exposes bounded node metadata without controller secrets", async (t) => {
   setDriverSessionFactory(createMockDriverFactory());
-  const app = createApp();
-  t.after?.(() => app.close());
+  const app = createParentClient(t);
 
   const configured = await app.inject({
     method: "POST",

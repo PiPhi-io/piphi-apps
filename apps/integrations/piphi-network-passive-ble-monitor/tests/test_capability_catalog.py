@@ -118,7 +118,7 @@ async def test_config_apply_emits_the_implemented_behavior_event() -> None:
         try:
             response = await client.post(
                 "/config",
-                json={"id": config_id, "gateway_url": "https://gateway.test", "gateway_token": "secret", "device_handle": "ble_00000000000000000000000000000002", "alias": "Coverage Test"},
+                json={"id": config_id, "gateway_url": "https://gateway.test", "gateway_token": "test-consumer-capability", "device_handle": "ble_00000000000000000000000000000002", "alias": "Coverage Test"},
             )
             assert response.status_code == 200
             events = (await client.get("/events")).json()["events"]

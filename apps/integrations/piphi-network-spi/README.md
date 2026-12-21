@@ -8,42 +8,23 @@ Protocol fixtures cover these model contracts:
 - BME280
 - BMP280
 
-Physical SPI backends are intentionally disabled. The former Linux and FT232H paths selected Blinka defaults rather than exact physical targets, so transport settings are not accepted in the mock-only public contract.
+**Implementation blocked.** The former Linux and FT232H paths selected Blinka defaults rather than exact physical targets. The CLI exits before binding a listener and ASGI startup fails before starting runtime tasks. `PIPHI_ALLOW_MOCK_HARDWARE` cannot enable readings.
 
 The HTTP contract uses `piphi-runtime-kit-python` for runtime auth context, typed config apply/sync, discovery responses, entities, health, diagnostics, and local events.
 
-Only opt-in mock operation is advertised in 0.1.6. `linux_spi` and `ft232h` fail validation before hardware access until an exact-node backend is implemented and separately qualified.
-
-## Run
+## Synthetic verification
 
 ```bash
-pdm install
-pdm run piphi_network_spi
+pdm run pytest tests/test_blocked_backend.py
 ```
 
-The API listens on port `3675` by default.
+Only tests inject a synthetic backend. Listener contract tests use Core's `PORT`, falling back to `PIPHI_SPI_PORT` and then `3675`. Managed host networking selects `127.0.0.1`; bridge and standalone select `0.0.0.0`.
 
-## Container
+## Cleanup
 
-The exact local image can be exercised without hardware:
+Production startup is blocked. **There is no listening cleanup endpoint.** Core can commit local removal when delivery raises a deferred transport error (502/503/504), then attempt reconciliation. An actual non-200 response from a running handler is a failure, not that deferred path.
 
-```bash
-docker run --rm --cap-drop ALL --security-opt no-new-privileges \
-  -e PIPHI_ALLOW_MOCK_HARDWARE=true \
-  -e PIPHI_INTEGRATION_INTERNAL_TOKEN=replace-with-core-issued-token \
-  -p 127.0.0.1:3675:3675 \
-  ghcr.io/piphi-io/spi-integration:0.1.6
-```
-
-The image runs non-root with no host device mapping or capabilities. Mock hardware remains disabled by default.
-
-The manifest omits a fixed host port and requires Core-allocated private ingress. The loopback publishing above is for local development only. `/health` is the sole public route; every operational route fails closed unless Core supplies `PIPHI_INTEGRATION_INTERNAL_TOKEN`. The package also passes runtime auth context to outbound Core telemetry. Hardware refreshes are not blindly retried: each cycle makes one bounded attempt, records classified stale/unavailable state on failure, and records recovery after a later successful cycle.
-
-## Configuration
-
-- `adapter`: `mock` only
-- `sensor_model`: `auto`, `bme680`, `bme280`, or `bmp280`
-- `poll_interval_seconds`: Suggested poll cadence
+In-process tests bypass startup, not authentication. `/deconfigure` accepts Core's `{"config":{"id":"…","config_id":"…","container_id":"…"}}`, a flat ID, or `/deconfigure/{config_id}`. All supplied target IDs must agree. Cleanup requires the internal token (`PIPHI_INTEGRATION_INTERNAL_TOKEN`) and, when provisioned, the matching `X-Container-Id`. Repeated removal and removal-only sync need no sensor access. Health, discovery, setup, state and refresh remain unavailable.
 
 `bus`, `chip_select`, and `baudrate` are rejected caller fields in 0.1.6. Mock identity does not represent a physical bus or chip-select target. Experimental physical helper code remains unreachable until an exact backend is implemented and qualified.
 

@@ -1,12 +1,42 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 
 import pytest
+from aioshelly.const import NOTIFY_WS_CLOSED
 
 from piphi_network_shelly import state
 from piphi_network_shelly.schemas import DeviceConfig
 from piphi_network_shelly.shelly_client import ShellySnapshot
+
+
+@pytest.mark.anyio
+async def test_failed_reconnect_cannot_recover_from_queued_or_late_notifications(fake_clients, monkeypatch):
+    await state.apply_config(DeviceConfig(id="reject", host="192.168.1.10"))
+    session = state.sessions["reject"]
+    client = fake_clients[0]
+    old_callback = client.callback
+    connected = asyncio.Event()
+    original = client.connect
+
+    async def reconnect(callback):
+        await original(callback)
+        client.current.device_info["mac"] = "02000000000B"
+        callback("NotifyStatus", {"switch:0": {"output": True}})
+        connected.set()
+
+    monkeypatch.setattr(client, "connect", reconnect)
+    client.emit(NOTIFY_WS_CLOSED, None)
+    client.emit("NotifyStatus", {"switch:0": {"output": True}})
+    await asyncio.wait_for(connected.wait(), 3)
+    old_callback("NotifyStatus", {"switch:0": {"output": True}})
+    client.emit("NotifyEvent", {"events": [{"component": "input:0", "event": "single_push"}]})
+    await asyncio.sleep(0.05)
+    assert client.closed and session.queue.empty()
+    assert not state.registry.state_snapshots["reject"]["state"]["available"]
+    assert not any(e["event_type"] in {"shelly.input.event", "shelly.device.recovered"}
+                   for e in state.registry.recent_events)
 
 
 @pytest.mark.anyio

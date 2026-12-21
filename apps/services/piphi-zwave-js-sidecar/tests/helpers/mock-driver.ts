@@ -16,7 +16,6 @@ export function createMockDriverFactory(): DriverSessionFactory {
       async removeFailedNode() {},
       async replaceFailedNode() { return true; },
       async backupNVM() { return Uint8Array.from([1, 2, 3, 4]); },
-      async restoreNVM() {},
       async start() {
         lifecycle = "ready";
         onEvent({

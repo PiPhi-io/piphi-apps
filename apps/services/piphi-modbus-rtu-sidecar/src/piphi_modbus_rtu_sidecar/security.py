@@ -10,7 +10,26 @@ SENSITIVE_KEYS = (
     "api_key", "authorization", "credential", "password", "secret",
     "serial_port", "signature", "token",
 )
-SAFE_ERROR = re.compile(r"^[a-z][a-z0-9_]{0,95}$")
+# Adapter exceptions may contain credentials even when they look like identifiers.
+SAFE_ERRORS = frozenset({
+    "boolean_value_required", "command_queue_saturated", "empty_modbus_response",
+    "finite_numeric_value_required", "invalid_coil_command_binding",
+    "invalid_coil_command_quantity", "invalid_modbus_ascii_frame", "invalid_modbus_ascii_hex",
+    "invalid_modbus_ascii_length", "invalid_modbus_bit_response", "invalid_modbus_byte_count",
+    "invalid_modbus_crc", "invalid_modbus_lrc", "invalid_modbus_register_response",
+    "invalid_point_width", "invalid_profile_raw_value", "invalid_string_encoding",
+    "modbus_response_timeout", "modbus_write_confirmation_mismatch", "non_finite_point_value",
+    "point_is_read_only", "point_value_above_maximum", "point_value_below_minimum",
+    "point_value_encodes_invalid_raw_value", "point_value_exceeds_precision",
+    "point_value_not_representable", "profile_digest_mismatch", "profile_signature_invalid",
+    "serial_configuration_probe_failed", "serial_port_already_configured",
+    "serial_port_not_open", "serial_port_outside_allowed_device_mount",
+    "serial_reconfiguration_failed_previous_session_preserved", "string_value_required",
+    "string_value_too_long", "trusted_profile_proof_required", "unexpected_modbus_function",
+    "unexpected_modbus_unit", "unknown_enum_label", "unknown_enum_value", "unknown_profile_point",
+    "unsupported_profile_write", "write_not_allowed", "write_outcome_unknown",
+    "write_readback_mismatch", "writes_disabled",
+})
 
 
 def redact(value: Any, *, key: str = "", depth: int = 0) -> Any:
@@ -30,8 +49,13 @@ def redact(value: Any, *, key: str = "", depth: int = 0) -> Any:
 
 
 def safe_error_code(exc: BaseException) -> str:
-    message = str(exc).strip()
-    return message if SAFE_ERROR.fullmatch(message) else type(exc).__name__
+    message = str(exc)
+    if message in SAFE_ERRORS or re.fullmatch(r"modbus_exception_[0-9]{1,3}", message):
+        return message
+    for category in (TimeoutError, ConnectionError, OSError, ValueError, RuntimeError):
+        if isinstance(exc, category):
+            return category.__name__
+    return "operation_failed"
 
 
 def verify_profile_trust(*, digest: str, declared_digest: str | None, signature: str | None) -> None:

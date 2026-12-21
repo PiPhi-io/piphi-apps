@@ -13,22 +13,31 @@ packages, intents, USB, or arbitrary ADB operations.
 
 ## Pair and configure
 
+Core provisions `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`.
+Only `/health` is public. The examples use a private header file named by
+`PIPHI_HEADERS_FILE` with exactly one matching `X-Container-Id` and one
+`X-PiPhi-Integration-Token` line. Any `container_id` or `containerId` in the
+query or body must also match. Both spellings may appear together.
+On restart, only current authorized Core rows can activate devices or set
+the configuration generation. If Core denies or cannot deliver them, the
+runtime waits for authenticated configuration.
+
 Pairing is an interactive, expiring flow. The six-character PIN is used once
 and is never persisted or returned in state, events, logs, or diagnostics.
 
 ```bash
 # 1. Display a PIN on the television.
-curl -X POST http://127.0.0.1:4220/pairing/start \
+curl -H "@${PIPHI_HEADERS_FILE:?}" -X POST http://127.0.0.1:4220/pairing/start \
   -H 'content-type: application/json' \
   -d '{"config_id":"living-room","host":"192.168.1.50"}'
 
 # 2. Submit the displayed PIN using the returned session_id.
-curl -X POST http://127.0.0.1:4220/pairing/SESSION_ID/finish \
+curl -H "@${PIPHI_HEADERS_FILE:?}" -X POST http://127.0.0.1:4220/pairing/SESSION_ID/finish \
   -H 'content-type: application/json' \
   -d '{"pin":"A1B2C3"}'
 
 # 3. Save only after authenticated connectivity and identity are verified.
-curl -X POST http://127.0.0.1:4220/config \
+curl -H "@${PIPHI_HEADERS_FILE:?}" -X POST http://127.0.0.1:4220/config \
   -H 'content-type: application/json' \
   -d '{"id":"living-room","host":"192.168.1.50","alias":"Living Room","transport":"remote_v2","enable_controls":true}'
 ```
@@ -47,7 +56,7 @@ wireless debugging, `/discover` includes sanitized pairing candidates and
 Select ADB explicitly; the runtime never falls back from Remote v2 to ADB:
 
 ```bash
-curl -X POST http://127.0.0.1:4220/config \
+curl -H "@${PIPHI_HEADERS_FILE:?}" -X POST http://127.0.0.1:4220/config \
   -H 'content-type: application/json' \
   -d '{"id":"living-room-adb","host":"192.168.1.50","alias":"Living Room","transport":"adb","adb_port":5555,"enable_controls":true}'
 ```
@@ -91,8 +100,7 @@ The runtime listens on port `4220` by default and exposes the common PiPhi runti
 - `GET /entities`
 - `GET /events`
 - `POST /events/device/{config_id}/example`
-- `POST /telemetry/example`
-- `POST /telemetry/device/{config_id}/example`
+- `POST /telemetry/example` and `POST /telemetry/device/{config_id}/example` are retired (HTTP 410, `ok: false`). Neither sends telemetry.
 - `POST /command`
 
 ## Capability coverage

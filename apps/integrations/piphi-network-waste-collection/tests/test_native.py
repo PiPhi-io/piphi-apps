@@ -5,7 +5,6 @@ from fastapi.testclient import TestClient
 
 from piphi_network_waste_collection import lifecycle, native, state
 from piphi_network_waste_collection.app import create_app
-from piphi_network_waste_collection.routes import config as config_routes
 
 TOKEN = "synthetic-inbound-only"
 HEADERS = {"X-PiPhi-Integration-Token": TOKEN}
@@ -61,7 +60,7 @@ def test_native_schedule_auth_timezone_identity_and_no_outbound_authority(native
 
     monkeypatch.setattr(lifecycle, "runtime_lifespan", forbidden)
     monkeypatch.setattr(lifecycle, "restore_configs", forbidden)
-    monkeypatch.setattr(config_routes, "sync_runtime_auth_from_fastapi_payload", forbidden)
+    monkeypatch.setattr(type(state.runtime.auth), "sync_from_headers", forbidden)
     monkeypatch.setattr(state, "schedule_telemetry_delivery", forbidden)
     with TestClient(create_app()) as client:
         assert client.get("/health").status_code == 200

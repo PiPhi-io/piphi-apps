@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 
+from ..security import safe_error_code
 from ..state import get_controller
 
 router = APIRouter(prefix="/v1/modbus", tags=["parent-sidecar"])
@@ -32,8 +33,8 @@ async def refresh(payload: dict[str, Any]) -> dict[str, Any]:
             await controller.refresh_point(point_id)
         else:
             await controller.refresh_all()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=safe_error_code(exc)) from None
     return controller.snapshot()
 
 
@@ -49,7 +50,7 @@ async def write(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         result = await controller.write_point(point_id, payload.get("value"))
     except (RuntimeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=safe_error_code(exc)) from None
     return {"ok": True, "point_id": point_id, **result}
 
 
@@ -70,5 +71,5 @@ async def write_coils(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         result = await controller.write_coils(point_ids, values)
     except (RuntimeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=safe_error_code(exc)) from None
     return {"ok": True, **result}

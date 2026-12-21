@@ -6,7 +6,7 @@
     "version": "0.1.1"
   },
   "name": "Dyson Connection",
-  "description": "A compact live connection view for the configured Dyson runtime.",
+  "description": "Unavailable until Dyson device connectivity is implemented.",
   "origin": "integration",
   "owning_integration_id": "piphi-network-dyson",
   "sdk_version_range": ">=0.6.1,<0.7",
@@ -17,14 +17,12 @@
       "optional": false
     }
   ],
-  "recommended_for_integrations": [
-    "piphi-network-dyson"
-  ],
+  "recommended_for_integrations": [],
   "widgets": [
     {
       "id": "connection-status",
       "name": "Dyson Connection",
-      "description": "Shows whether the configured Dyson runtime is currently connected.",
+      "description": "Requires a connection signal unavailable in the current Dyson runtime.",
       "runtime": "declarative",
       "presentation": {
         "contract_version": "1",
@@ -47,8 +45,7 @@
           "kind": "card",
           "allowed_actions": [
             "more-info",
-            "popout",
-            "refresh"
+            "popout"
           ],
           "default_action": "more-info"
         },

@@ -91,6 +91,7 @@ async def test_testkit_captures_config_entities_telemetry_events_and_command(
                     "contract_version": "automation.runtime.command.v1",
                     "command": "refresh",
                     "device_id": ap_entity["device_id"],
+                    "entity_id": ap_entity["id"],
                     "config_id": "oepl-test",
                     "params": {},
                     "capability": "device.refresh",

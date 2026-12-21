@@ -6,7 +6,8 @@ from pathlib import Path
 from piphi_network_weatherxm.contract import COMMANDS, ENDPOINTS, REQUIRED_ENDPOINTS
 
 ROOT = Path(__file__).resolve().parents[1]
-manifest = json.loads((ROOT / "src" / "manifest.json").read_text())
+manifest_path = ROOT / "src" / "manifest.json"
+manifest = json.loads(manifest_path.read_text())
 behavior_path = ROOT / "src" / "behaviors.json"
 if not behavior_path.exists():
     behavior_path = ROOT / "behaviors.json"
@@ -16,9 +17,9 @@ errors: list[str] = []
 risk_levels = {"low", "medium", "high", "critical"}
 automation_schema_versions = {"automation.behavior.v1", "automation.behavior.v2"}
 
-if manifest.get("$schema") != "./schema/piphi-manifest.schema.json":
-    errors.append("manifest must reference ./schema/piphi-manifest.schema.json")
-if not (ROOT / "schema" / "piphi-manifest.schema.json").exists():
+if manifest.get("$schema") != "../schema/piphi-manifest.schema.json":
+    errors.append("manifest must reference ../schema/piphi-manifest.schema.json")
+elif not (manifest_path.parent / manifest["$schema"]).is_file():
     errors.append("schema/piphi-manifest.schema.json is missing")
 
 for key in REQUIRED_ENDPOINTS:

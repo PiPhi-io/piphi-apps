@@ -41,6 +41,15 @@ tokens, VIN mappings, budget/backoff state, and snapshots. `/oauth/revoke` also
 returns Tesla's official consent-management URL so the user can revoke provider
 consent. Tesla does not document a third-party programmatic revocation endpoint.
 
+If local removal returns `503`, retry the same request. Once the runtime records
+the removal, the target stays inactive across restarts until cleanup succeeds.
+Only the owning runtime can resume cleanup. A successful retry reports
+`removed: true`; subsequent requests for the absent target report `removed: false`.
+If writing `runtime.json` fails, the runtime attempts a separate owner-bound
+`runtime.removals.json` record on the same volume. If neither write can be
+confirmed, the target is blocked in memory only and may return on restart.
+Repair storage and retry before restarting. A `503` never confirms revocation.
+
 ## Provider application configuration
 
 The operator must provision an authorized Tesla developer application and set:
@@ -75,11 +84,38 @@ A duplicate account or a reauthentication account-subject mismatch fails closed.
 Configuration and reconfiguration are transactional. Failed validation leaves the
 active session and settings untouched. Core re-submits configuration after restart;
 the runtime restores the same opaque identities and local rotating credential state.
+Only an explicit empty `configs` list requests removal of every account. Invalid
+snapshots are rejected before reconciliation. If startup reports a quarantined
+volume, keep it intact and private for recovery. Historical simulator credentials
+or snapshots without matching private vehicle mappings cannot be restored.
+Credentials alone cannot prove ownership. Restore a matching private backup of
+the entire volume for the same runtime, or start with a new empty volume and
+authorize again; do not copy tokens across. With mixed records, proven accounts
+remain accessible, but unclaimed credentials cannot be reused or deleted.
 
 ## Automation and actions
 
-`refresh` performs summary plus cached data by default. `force_live=true` requests
-live data only when the caller deliberately accepts the cost and budget.
+`refresh` performs summary plus cached data by default. `force_live=true` permits
+a budgeted live read only when this refresh obtains a new `online` summary with
+an integer epoch-millisecond timestamp no more than 600 seconds old and not in
+the future. This uses PiPhi's `sensor.online` freshness window (`src/behaviors.json`)
+as a hard eligibility limit. It is not a guarantee about Tesla timestamp availability.
+Without that evidence the driver uses the cached endpoint and cannot expand
+location access. A live response with only historical samples is `archival`;
+mixed recent and historical samples are `partial`. Both remain stale.
+`refreshOutcome` describes the returned data, not just command success. A successful
+cached read remains stale. Only the Fleet summary determines current connectivity;
+an older cached report that says `online` cannot override an asleep vehicle.
+
+`sampleTimes` records Fleet epoch milliseconds by field. Telemetry batches group
+equal source times, never substituting the poll time (`lastCheckedAt`). Retained
+or undated fields remain display-only and are not sent as new measurements.
+Connectivity and detail fields advance independently. Once timestamped, each
+requires a strictly later sample to replace its value, including after restart.
+A retained `online` value cannot authorize a live read.
+`observedAt` describes the latest detail sample in this read; `lastRefreshAt` can
+refer to an earlier read when only last-known values remain. A `/state?refresh=true`
+receipt acknowledges a completed upstream read, not that the car is awake.
 
 `wake_up` requires `confirm_wake=true`. Completed results are durably idempotent.
 An action running during process loss is restored as `interrupted`, never silently
@@ -122,9 +158,11 @@ pdm run python scripts/check_release.py v0.3.0
 ```
 
 Tests use an HTTP-level deterministic Fleet/OAuth simulator, controlled clock,
-failure injection, and property checks. The release image is qualified with Docker
-networking disabled and a read-only root filesystem across restart. Fixture sources
-are recorded in `tests/fixtures/provenance.json`.
+failure injection, and property checks. The simulator lives in `tests_python` only.
+Any `PIPHI_TESLA_FAKE_FLEET` setting stops runtime startup before state or
+credentials are opened. The legacy image lab depends on this setting and needs
+an isolated external test harness before it can qualify restart persistence.
+Fixture sources are recorded in `tests/fixtures/provenance.json`.
 
 Simulator success is **not** live Tesla qualification. No Tesla credentials,
 provider authorization, legal approval, account, vehicle, firmware, shared-driver

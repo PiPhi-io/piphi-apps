@@ -4,13 +4,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from piphi_runtime_kit_python import rehydrate_runtime_configs, runtime_lifespan
+from piphi_runtime_kit_python import runtime_lifespan
 
-from .schemas import DeviceConfig
+from .restore import rehydrate_runtime_configs
+from .runtime_auth import provisioned_identity
 from .state import apply_config_snapshot, coordinators, restore_runtime_state, runtime
 
 
 async def startup_sync(runtime_context, client) -> None:
+    if not provisioned_identity():
+        return
     await restore_runtime_state()
 
     async def apply_snapshot(snapshot) -> None:
@@ -20,7 +23,6 @@ async def startup_sync(runtime_context, client) -> None:
         runtime_context=runtime_context,
         client=client,
         apply_snapshot=apply_snapshot,
-        config_model=DeviceConfig,
     )
 
 

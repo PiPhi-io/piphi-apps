@@ -47,6 +47,12 @@ class CoordinatorClaim:
         return datetime.fromisoformat(self.lease_expires_at).astimezone(UTC)
 
 
+@dataclass
+class ClaimReservation:
+    claim: CoordinatorClaim
+    retain: bool
+
+
 class CoordinatorClaimStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or Path(
@@ -71,7 +77,7 @@ class CoordinatorClaimStore:
             claim_path = self.claim_path(identity)
             if claim_path.exists():
                 current = self._read(claim_path)
-                if current.owner_id != owner_id:
+                if current.identity != identity or current.owner_id != owner_id:
                     raise CoordinatorClaimConflict(
                         f"Coordinator is already claimed by another runtime owner ({current.owner_id})."
                     )
@@ -79,14 +85,32 @@ class CoordinatorClaimStore:
                     raise CoordinatorClaimConflict(
                         "Coordinator claim generation is required to renew existing ownership."
                     )
+                if current.expires_at <= current_time:
+                    raise CoordinatorClaimConflict("Coordinator claim lease has expired.")
                 renewed = self._new_claim(
                     identity, owner_id, current.generation, current_time, lease_seconds
                 )
                 self._write(claim_path, renewed)
                 return renewed
+            if expected_generation is not None:
+                raise CoordinatorClaimConflict("Coordinator claim disappeared during renewal.")
             created = self._new_claim(identity, owner_id, 1, current_time, lease_seconds)
             self._write(claim_path, created, exclusive=True)
             return created
+
+    @contextmanager
+    def reserve(
+        self, identity: str, owner_id: str, expected_generation: int | None
+    ) -> Iterator[ClaimReservation]:
+        """Only abandon a newly acquired, unused reservation, never a renewal."""
+        claim = self.claim(identity, owner_id, expected_generation=expected_generation)
+        reservation = ClaimReservation(claim, retain=expected_generation is not None)
+        try:
+            self.assert_fence(identity, owner_id, claim.generation)
+            yield reservation
+        finally:
+            if not reservation.retain:
+                self.release(identity, owner_id, claim.generation)
 
     def renew(
         self,
@@ -116,7 +140,7 @@ class CoordinatorClaimStore:
     ) -> CoordinatorClaim:
         with self._locked(identity):
             claim = self._read(self.claim_path(identity))
-            if claim.owner_id != owner_id or claim.generation != generation:
+            if claim.identity != identity or claim.owner_id != owner_id or claim.generation != generation:
                 raise CoordinatorClaimConflict("Coordinator fencing token is no longer current.")
             if claim.expires_at <= _utc(now):
                 raise CoordinatorClaimConflict("Coordinator claim lease has expired.")
@@ -158,7 +182,7 @@ class CoordinatorClaimStore:
             if not claim_path.exists():
                 return False
             current = self._read(claim_path)
-            if current.owner_id != owner_id or (
+            if current.identity != identity or current.owner_id != owner_id or (
                 generation is not None and current.generation != generation
             ):
                 return False
@@ -202,17 +226,19 @@ class CoordinatorClaimStore:
     def _write(
         self, claim_path: Path, claim: CoordinatorClaim, *, exclusive: bool = False
     ) -> None:
-        flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusive else os.O_TRUNC)
         temporary = claim_path.with_name(f".{claim_path.name}.{uuid4().hex}.tmp")
-        target = temporary if not exclusive else claim_path
-        descriptor = os.open(target, flags, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(asdict(claim), handle, sort_keys=True, separators=(",", ":"))
-            handle.flush()
-            os.fsync(handle.fileno())
-        if not exclusive:
-            temporary.replace(claim_path)
-        os.chmod(claim_path, 0o600)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(asdict(claim), handle, sort_keys=True, separators=(",", ":"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            if exclusive:
+                os.link(temporary, claim_path)
+            else:
+                temporary.replace(claim_path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @staticmethod
     def _new_claim(

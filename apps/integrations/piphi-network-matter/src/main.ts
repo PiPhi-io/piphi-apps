@@ -11,11 +11,11 @@ export function buildRuntime() {
   const sidecar = new SidecarClient(settings.sidecarUrl, settings.sidecarToken);
   const configs = new ConfigStore(settings.configPath);
   const core = new CoreClient({
+    ...(settings.coreBaseUrl ? { baseUrl: settings.coreBaseUrl } : {}),
     ...(settings.telemetryEndpoint ? { endpoint: settings.telemetryEndpoint } : {}),
     ...(settings.eventEndpoint ? { eventEndpoint: settings.eventEndpoint } : {}),
-    ...(settings.coreContainerId ? { containerId: settings.coreContainerId } : {}),
-    ...(settings.coreToken ? { token: settings.coreToken } : {}),
-    ...(settings.coreConfigId ? { configId: settings.coreConfigId } : {}),
+    containerId: settings.coreContainerId,
+    token: settings.coreToken,
   });
   const reconciler = new Reconciler(sidecar, configs, core, settings.reconcileIntervalMs);
   return createApp(reconciler, sidecar, configs, { allowMutations: settings.allowMutations });

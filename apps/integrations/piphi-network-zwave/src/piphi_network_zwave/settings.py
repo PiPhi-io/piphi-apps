@@ -9,9 +9,7 @@ PROJECT_KIND = "integration"
 PROJECT_PRESET = "protocol-bridge"
 PROJECT_DOMAIN = "bridge"
 DEFAULT_PORT = 4221
-DEFAULT_SIDECAR_BASE_URL = os.getenv(
-    "PIPHI_ZWAVE_SIDECAR_URL", "http://127.0.0.1:4211"
-).strip().rstrip("/")
+DEFAULT_SIDECAR_BASE_URL = "http://127.0.0.1:4211"
 DEFAULT_EVENT_POLL_INTERVAL_SECONDS = 1.0
 
 

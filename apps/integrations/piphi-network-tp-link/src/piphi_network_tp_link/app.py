@@ -30,14 +30,17 @@ async def require_runtime_auth(
     if request.url.path.rstrip("/") == "/health":
         return await call_next(request)
     expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-    if not expected:
+    container_id = os.getenv("PIPHI_CONTAINER_ID", "").strip()
+    if not expected or (os.getenv("PIPHI_RUNTIME_MODE") == "managed" and not container_id):
         return JSONResponse(
             status_code=503,
             content={"detail": "runtime authentication is not configured"},
         )
     supplied = request.headers.get("X-PiPhi-Integration-Token", "")
-    if not hmac.compare_digest(supplied, expected):
-        return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+    if not hmac.compare_digest(supplied.encode(), expected.encode()) or (
+        container_id and request.headers.getlist("X-Container-Id") != [container_id]
+    ):
+        return JSONResponse(status_code=401, content={"detail": "invalid runtime authentication"})
     return await call_next(request)
 
 app.include_router(health_router)
@@ -65,4 +68,15 @@ if __name__ == "__main__":
         "root": {"handlers": ["default"], "level": "INFO"},
     }
     multiprocessing.freeze_support()
-    uvicorn.run(app, host="0.0.0.0", port=4185, log_config=config)
+    managed_host = (
+        os.getenv("PIPHI_RUNTIME_MODE") == "managed"
+        and os.getenv("PIPHI_RUNTIME_NETWORK_MODE") == "host"
+    )
+    # Direct module launches historically use 4185; the image defaults to 3666.
+    port = int(os.getenv("PORT", "4185"))
+    if not 1 <= port <= 65535:
+        raise ValueError("PORT must be between 1 and 65535")
+    uvicorn.run(
+        app, host="127.0.0.1" if managed_host else "0.0.0.0",
+        port=port, log_config=config, access_log=False,
+    )

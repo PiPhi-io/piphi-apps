@@ -24,5 +24,5 @@ RUN pip install --no-cache-dir --no-deps . \
 USER 10001:10001
 EXPOSE 4219
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4219/health', timeout=2)"
-CMD ["uvicorn", "piphi_network_openepaperlink.main:app", "--host", "0.0.0.0", "--port", "4219", "--no-access-log"]
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_openepaperlink.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=2))"]
+CMD ["python", "-m", "piphi_network_openepaperlink.main"]

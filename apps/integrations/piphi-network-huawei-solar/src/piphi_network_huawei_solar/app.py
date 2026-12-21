@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import hmac
-import os
 from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from .lifecycle import lifespan
 from .routes import routers
+from .runtime_auth import authorize, scope
 from .settings import INTEGRATION_NAME
+from .state import registry
 
 
 def create_app() -> FastAPI:
@@ -19,18 +19,16 @@ def create_app() -> FastAPI:
     async def require_runtime_auth(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        if request.url.path == "/health":
-            return await call_next(request)
-        expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-        if not expected and os.getenv("PIPHI_ALLOW_UNAUTHENTICATED", "").lower() != "true":
-            return JSONResponse(
-                status_code=503,
-                content={"detail": "runtime authentication is not configured"},
-            )
-        if expected and not hmac.compare_digest(
-            request.headers.get("X-PiPhi-Integration-Token", ""), expected
-        ):
-            return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+        if request.scope["path"] == "/health":
+            if not scope.owns(registry):
+                return JSONResponse(content={"ok": True, "status": "unconfigured"})
+        else:
+            try:
+                await authorize(request)
+                if not scope.owns(registry):
+                    raise HTTPException(503, "Runtime scope unavailable")
+            except HTTPException as exc:
+                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)
 
     for router in routers:

@@ -8,7 +8,8 @@ from piphi_network_tapo_cameras.tapo_client import TapoClient
 
 @pytest.fixture(autouse=True)
 def configure_test_environment(monkeypatch):
-    monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "owned")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
 
 
 @pytest.fixture(autouse=True)

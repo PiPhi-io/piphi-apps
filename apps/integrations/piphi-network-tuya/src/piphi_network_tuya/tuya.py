@@ -1174,17 +1174,18 @@ def _extract_dps(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _extract_power_state(
-    dps: Mapping[str, Any], switch: int, device_type: str
+    dps: Mapping[str, Any], config: TuyaDeviceConfig, device_type: str
 ) -> bool | None:
-    candidates: list[str] = [str(switch), "1"]
-    if device_type == "light":
-        candidates = ["20", str(switch), "1"]
-    elif device_type in {"fan", "air_purifier"}:
-        candidates = [str(switch), "1"]
-    for candidate in candidates:
-        if candidate in dps and isinstance(dps[candidate], bool):
-            return dps[candidate]
-    return None
+    explicit = "switch" in config.model_fields_set
+    channel = str(config.switch)
+    if device_type == "light" and not explicit and "20" in dps:
+        channel = "20"
+    power = dps.get(channel)
+    if isinstance(power, bool):
+        return power
+    if device_type == "cover" or (device_type == "device" and not explicit):
+        return None
+    raise TuyaClientError("Tuya status lacks a boolean value for the configured switch.")
 
 
 def _unit_for_value(value: Any) -> str:
@@ -1569,7 +1570,22 @@ def _status_sync(device: Any) -> dict[str, Any]:
         raise TuyaClientError(
             "TinyTuya device does not expose a callable status() method."
         )
-    return _normalize_raw_payload(status_method())
+    raw = _normalize_raw_payload(status_method())
+    dps = _extract_dps(raw)
+    # TinyTuya can return an error dictionary instead of raising, even
+    # alongside DPS. Never include provider payloads in public errors.
+    for envelope in (raw, raw.get("result"), dps):
+        if isinstance(envelope, dict) and (
+            any(envelope.get(key) for key in ("Error", "Err", "error", "err"))
+            or envelope.get("success") is False
+            or envelope.get("ok") is False
+            or envelope.get("connected") is False
+            or envelope.get("stale") is True
+        ):
+            raise TuyaClientError("Tuya provider reported a status error.")
+    if not any(str(key).isdecimal() and value is not None for key, value in dps.items()):
+        raise TuyaClientError("Tuya status contained no usable data points.")
+    return raw
 
 
 def _power_sync(device: Any, *, enabled: bool, switch: int) -> dict[str, Any]:
@@ -1753,7 +1769,7 @@ async def read_device_status(
         latency_ms = round((time.perf_counter() - started) * 1000, 2)
         dps = _extract_dps(raw)
         device_type = normalize_device_type(config.device_type, alias=config.alias)
-        power = _extract_power_state(dps, config.switch, device_type)
+        power = _extract_power_state(dps, config, device_type)
 
         metrics: dict[str, Any] = {
             "connected": True,
@@ -1810,12 +1826,8 @@ async def execute_command(
     try:
         device_type = normalize_device_type(config.device_type, alias=config.alias)
         if command == "refresh":
-            raw = await _run_blocking_tuya_call(
-                _status_sync,
-                runtime_device,
-                operation="Tuya refresh command",
-            )
-            return TuyaCommandResult(command=command, raw=raw)
+            snapshot = await read_device_status(config, device=runtime_device)
+            return TuyaCommandResult(command=command, raw=snapshot.raw)
         if command == "turn_on":
             raw = await _run_blocking_tuya_call(
                 _power_sync,
@@ -2242,13 +2254,11 @@ def _build_manual_candidate(
 
 
 async def discover_devices(inputs: Mapping[str, Any]) -> list[dict[str, Any]]:
-    wants_lan_scan = bool(
-        inputs.get("lan_scan")
-        or inputs.get("lanScan")
-        or inputs.get("scan_seconds")
-        or inputs.get("scanSeconds")
-    )
-    if wants_lan_scan:
+    # A duration is not consent. Explicit opt-out also rules out cloud fallback.
+    scan_flags = [inputs[key] for key in ("lan_scan", "lanScan") if key in inputs]
+    if any(flag is not True for flag in scan_flags):
+        return [_build_manual_candidate(inputs)]
+    if scan_flags:
         try:
             devices = await _run_blocking_tuya_call(
                 _discover_lan_sync,

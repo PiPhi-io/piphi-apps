@@ -12,7 +12,12 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from .bridge import Rtl433Bridge
-from .config import BridgeConfig, load_bridge_config, reconfigure_bridge_config
+from .config import (
+    BridgeConfig,
+    load_bridge_config,
+    reconfigure_bridge_config,
+    reject_legacy_simulation,
+)
 
 
 class RadioConfigurationRequest(BaseModel):
@@ -41,6 +46,7 @@ class BridgeSupervisor:
 
     async def start(self) -> None:
         async with self._lock:
+            reject_legacy_simulation()
             self._start_unlocked()
 
     async def stop(self) -> None:
@@ -194,7 +200,6 @@ def _authorize_service_request(received_token: str | None) -> None:
 
 def _public_config(config: BridgeConfig) -> dict[str, object]:
     return {
-        "simulation_mode": config.simulation_mode,
         "frequency": config.frequency,
         "rtlsdr_device": config.rtl_sdr_device,
         "receiver_gain": config.receiver_gain,
@@ -216,6 +221,7 @@ def runtime_port() -> int:
 
 
 def main() -> None:
+    reject_legacy_simulation()
     import uvicorn
 
     uvicorn.run(app, host="0.0.0.0", port=runtime_port())  # nosec B104

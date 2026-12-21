@@ -1,0 +1,12 @@
+fastapi[standard]>=0.116.1
+piphi-runtime-kit-python[fastapi,mqtt]<1.0.0,>=0.11.1
+
+[dev]
+pytest>=8.3.0
+bandit>=1.9.4
+mypy>=1.18.2
+pip-audit>=2.9.0
+piphi-runtime-testkit-python<1.0.0,>=0.2.0
+pytest<9.0,>=8.3
+pytest-cov>=7.0.0
+ruff>=0.13.0

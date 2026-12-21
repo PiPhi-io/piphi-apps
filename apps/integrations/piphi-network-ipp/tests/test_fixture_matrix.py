@@ -18,7 +18,7 @@ from piphi_network_ipp import state
 from piphi_network_ipp.client import normalize_printer
 from piphi_network_ipp.main import app
 
-from .helpers import FakeClient, ipp_fixture
+from .helpers import RUNTIME_HEADERS, FakeClient, ipp_fixture
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ipp"
 IPP_FAILURE_TYPES = (
@@ -86,7 +86,7 @@ async def test_supported_but_unknown_fixture_counters_remain_exposed(
     monkeypatch.setattr(state, "client_factory", lambda _config: FakeClient([snapshot]))
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         configured = await client.post(
             "/config",
             json={"id": "sparse", "uri": "ipp://printer.local:631/ipp/print"},
@@ -121,7 +121,7 @@ async def test_fixture_without_uuid_is_rejected_without_creating_runtime_state(
 
     monkeypatch.setattr(state, "client_factory", lambda _config: FixtureClient())
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         response = await client.post(
             "/config",
             json={"id": "missing-uuid", "uri": "ipp://printer.local:631/ipp/print"},
@@ -150,7 +150,7 @@ async def test_supported_counter_becomes_unknown_when_a_later_response_omits_val
     )
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         configured = await client.post(
             "/config",
             json={"id": "changing", "uri": "ipp://printer.local:631/ipp/print"},
@@ -189,7 +189,7 @@ async def test_update_error_matrix_preserves_last_good_fixture_state(
     )
 
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         configured = await client.post(
             "/config",
             json={"id": "error-matrix", "uri": "ipp://printer.local:631/ipp/print"},
@@ -227,7 +227,7 @@ async def test_configuration_error_matrix_creates_no_partial_entry(
         lambda _config: FakeClient([failure_type("fixture failure")]),
     )
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         response = await client.post(
             "/config",
             json={"id": "failed-config", "uri": "ipp://printer.local:631/ipp/print"},
@@ -248,7 +248,7 @@ async def test_diagnostics_snapshot_is_structured_and_contains_no_credentials(
         lambda _config: FakeClient([ipp_fixture("full.json")]),
     )
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://runtime", headers=RUNTIME_HEADERS) as client:
         configured = await client.post(
             "/config",
             json={

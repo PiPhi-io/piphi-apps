@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 
 from ..state import automations, commands
 
@@ -47,11 +46,15 @@ async def command(payload: dict[str, Any], request: Request):
                 "message": f"This runtime does not support capability {unsupported_capability}",
             },
         )
-    result = await dispatch_automation_action_from_fastapi(
-        automations,
-        request,
+    # The SDK indexes receipts by command and key; refresh receipts include state.
+    owner = request.state.container_id
+    key = (request.headers.get("X-PiPhi-Idempotency-Key") or "").strip()
+    key = key or str(payload.get("idempotency_key") or "").strip()
+    result = await automations.dispatch(
         {
             **payload,
+            "idempotency_key": f"{len(owner)}:{owner}:{key}" if key else None,
+            "container_id": owner,
             "command": command_name,
             "args": payload.get("params") or payload.get("args") or {},
             "device_id": device_id,

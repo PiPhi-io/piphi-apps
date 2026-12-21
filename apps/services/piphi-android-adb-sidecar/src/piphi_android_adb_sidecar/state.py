@@ -9,10 +9,16 @@ from typing import Any
 from fastapi import HTTPException
 from piphi_runtime_kit_python import (
     AutomationRegistry,
+    ConfigSyncCoordinator,
+    RuntimeConfig,
+    RuntimeConfigSnapshot,
+    RuntimeConfigSyncResponse,
     SQLiteAutomationIdempotencyStore,
     build_local_event_record,
     build_runtime_identity,
     create_runtime_starter,
+    resolve_config_id,
+    validate_typed_configs,
 )
 
 from .contract import CAPABILITIES, COMMANDS
@@ -47,6 +53,10 @@ automations = AutomationRegistry(
 capabilities = CAPABILITIES
 commands = COMMANDS
 controllers: dict[str, AdbController] = {}
+_lifecycle_lock = asyncio.Lock()
+_removed_generation: int | None = None
+# A failed rollback can leave a second endpoint owned by the same config.
+_pending_cleanup: dict[str, AdbController] = {}
 session_factory: Callable[[DeviceConfig], AdbSession] = AdbSession
 
 
@@ -83,34 +93,110 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    async with _lifecycle_lock:
+        await _apply_config(config)
+
+
+def _owned_ids() -> list[str]:
+    return sorted(controllers.keys() | _pending_cleanup.keys() | set(registry.ids()))
+
+
+async def runtime_state_payload(
+    *, refresh: bool, refresh_request_id: str | None
+) -> dict[str, Any]:
+    async with _lifecycle_lock:
+        payload = await starter.state.response(
+            refresh=refresh, refresh_request_id=refresh_request_id
+        )
+        owners = _owned_ids()
+        payload["owned_config_ids"] = owners
+        payload["summary"] = {
+            "active_config_count": len(owners),
+            "recent_event_count": len(registry.recent_events),
+        }
+        return payload
+
+
+async def apply_snapshot(
+    snapshot: RuntimeConfigSnapshot, coordinator: ConfigSyncCoordinator
+) -> RuntimeConfigSyncResponse:
+    """Serialize the kit's generation check, reconciliation, commit and response."""
+    global _removed_generation
+    async with _lifecycle_lock:
+        owners = _owned_ids()
+        by_id: dict[str, DeviceConfig] = {}
+        if snapshot.configs:
+            # The kit accepts equal generations. An explicit removal supersedes
+            # that generation; a replay must not recreate the removed lease.
+            if coordinator.is_stale(snapshot) or (
+                _removed_generation is not None
+                and (snapshot.generation is None or snapshot.generation <= _removed_generation)
+            ):
+                return coordinator.build_stale_response(snapshot=snapshot, active_config_ids=owners)
+            if len(snapshot.configs) > 1:
+                raise ValueError("adb_sidecar_supports_one_target")
+            # The coordinator diffs on .id; the registry uses the effective config_id.
+            [config] = validate_typed_configs(snapshot.configs, DeviceConfig)
+            config_id = resolve_config_id(config)
+            by_id[config_id] = config
+            snapshot = snapshot.model_copy(
+                update={"configs": [config.model_copy(update={"id": config_id})]}
+            )
+
+        async def apply_original(item: RuntimeConfig) -> None:
+            await _apply_config(by_id[item.id])
+
+        response = await coordinator.apply_snapshot(
+            snapshot=snapshot,
+            active_config_ids=owners,
+            apply_config=apply_original,
+            remove_config=_remove_config,
+            get_active_config_ids=_owned_ids,
+        )
+        if response.status == "synced":
+            _removed_generation = None if snapshot.configs else response.generation
+        return response
+
+
+async def _apply_config(config: DeviceConfig) -> None:
     entry = make_entry(config)
     config_id = str(entry["config_id"])
-    if controllers and config_id not in controllers:
+    if set(_owned_ids()) - {config_id}:
         raise ValueError("adb_sidecar_supports_one_target")
-    for active_id, controller in controllers.items():
-        if active_id != config_id and (
-            controller.config.host,
-            controller.config.port,
-        ) == (config.host, config.port):
-            raise ValueError("adb_endpoint_already_configured")
+    previous = controllers.get(config_id)
+    if config_id in _pending_cleanup or (previous and previous._closed):
+        raise ValueError("adb_cleanup_pending")
     candidate = AdbController(
         config=config,
         entry=entry,
         session=session_factory(config),
     )
-    opened = await candidate.open()
-    previous = controllers.get(config_id)
-    if not opened:
-        await candidate.close()
+    shared = previous is not None and (
+        previous.config.host, previous.config.port
+    ) == (config.host, config.port)
+    try:
         if previous is not None:
-            raise ValueError("adb_reconfiguration_failed_previous_session_preserved")
-        raise ValueError("adb_target_not_ready")
+            await previous.pause()
+        if not shared:
+            _pending_cleanup[config_id] = candidate
+        if not await candidate.open():
+            if previous is not None:
+                raise ValueError("adb_reconfiguration_failed_previous_session_preserved")
+            raise ValueError("adb_target_not_ready")
+        if previous is not None:
+            await previous.close(disconnect=not shared)
+    except BaseException as error:
+        if previous is not None:
+            previous._paused = False
+        try:
+            await _cleanup_candidate(config_id)
+        except Exception:
+            # Preserve caller cancellation; the candidate remains owned for retry.
+            if not isinstance(error, asyncio.CancelledError):
+                raise
+        raise
+    _pending_cleanup.pop(config_id, None)
     controllers[config_id] = candidate
-    if previous is not None:
-        if previous.session.endpoint == candidate.session.endpoint:
-            await previous.retire()
-        else:
-            await previous.close()
     registry.set(config_id, entry)
     registry.update_state(
         config_id,
@@ -124,13 +210,40 @@ async def apply_config(config: DeviceConfig) -> None:
     )
 
 
-async def remove_config(config_id: str) -> bool:
-    controller = controllers.pop(config_id, None)
+async def _cleanup_candidate(config_id: str) -> bool:
+    candidate = _pending_cleanup.get(config_id)
+    if candidate is None:
+        return False
+    await candidate.close()
+    del _pending_cleanup[config_id]
+    return True
+
+
+async def _close_owned(config_id: str) -> bool:
+    controller = controllers.get(config_id)
     if controller is not None:
         await controller.close()
+        del controllers[config_id]
+    cleaned = await _cleanup_candidate(config_id)
+    return cleaned or controller is not None
+
+
+async def remove_config(config_id: str) -> bool:
+    global _removed_generation
+    async with _lifecycle_lock:
+        # A scoped ID cannot prove ownership of a legacy raw ID or a sibling.
+        if set(_owned_ids()) - {config_id}:
+            raise HTTPException(status_code=409, detail="adb_config_ownership_conflict")
+        removed = await _remove_config(config_id)
+        _removed_generation = config_sync.get_current_generation()
+        return removed
+
+
+async def _remove_config(config_id: str) -> bool:
+    closed = await _close_owned(config_id)
     entry = registry.remove(config_id)
     if entry is None:
-        return False
+        return closed
     append_runtime_event(
         "runtime.config.removed",
         entry,
@@ -140,10 +253,9 @@ async def remove_config(config_id: str) -> bool:
 
 
 async def shutdown_controllers() -> None:
-    active = list(controllers.values())
-    controllers.clear()
-    for controller in active:
-        await controller.close()
+    async with _lifecycle_lock:
+        for config_id in controllers.keys() | _pending_cleanup.keys():
+            await _close_owned(config_id)
 
 
 class AdbController:
@@ -166,9 +278,14 @@ class AdbController:
         self.transport_error_count = 0
         self.last_operation_duration_ms = 0.0
         self._closed = False
+        self._paused = False
+        self._executing = 0
+        self._idle = asyncio.Event()
+        self._idle.set()
         self._recovery_task: asyncio.Task[None] | None = None
 
     async def open(self) -> bool:
+        self._require_active()
         self.lifecycle = "connecting"
         try:
             await self.session.open()
@@ -192,41 +309,59 @@ class AdbController:
         self._publish_state()
         return True
 
-    async def close(self) -> None:
-        self._closed = True
-        task, self._recovery_task = self._recovery_task, None
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        await self.session.queue.run_exclusive(self.session.close)
-        self.lifecycle = "stopped"
+    @property
+    def active(self) -> bool:
+        return not self._closed and not self._paused
 
-    async def retire(self) -> None:
-        """Stop an replaced controller without disconnecting its live endpoint."""
-        self._closed = True
-        task, self._recovery_task = self._recovery_task, None
+    def _require_active(self) -> None:
+        if not self.active:
+            raise AdbOfflineError("adb_controller_inactive")
+
+    async def pause(self) -> None:
+        self._paused = True
+        task = self._recovery_task
         if task is not None:
             task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        self.session.connected = False
-        self.session.authorized = False
+            await asyncio.gather(task, return_exceptions=True)
+            self._recovery_task = None
+        await self._idle.wait()
+        await self.session.queue.drain()
+
+    async def close(self, *, disconnect: bool = True) -> None:
+        self._closed = True
+        self.lifecycle = "stopping"
+        await self.pause()
+        if disconnect:
+            await self.session.queue.run_exclusive(self.session.close)
+        else:
+            self.session.connected = False
+            self.session.authorized = False
         self.lifecycle = "stopped"
 
     async def reconnect(self) -> bool:
+        self._require_active()
+
         async def operation() -> bool:
+            self._require_active()
             self.reconnect_count += 1
+            self.lifecycle = "connecting"
             await self.session.close()
             return await self.open()
 
         return await self.session.queue.submit(operation)
 
     async def execute(self, request: Request) -> dict[str, Any]:
+        self._require_active()
+        self._executing += 1
+        self._idle.clear()
+        try:
+            return await self._execute(request)
+        finally:
+            self._executing -= 1
+            if not self._executing:
+                self._idle.set()
+
+    async def _execute(self, request: Request) -> dict[str, Any]:
         if not self.session.target_id or request.target.target_id != self.session.target_id:
             raise ValueError("unknown_target_lease")
         started_at = time.monotonic()
@@ -327,7 +462,7 @@ class AdbController:
         self._publish_state()
 
     def _schedule_recovery(self) -> None:
-        if self._closed or (
+        if not self.active or (
             self._recovery_task is not None and not self._recovery_task.done()
         ):
             return
@@ -342,7 +477,8 @@ class AdbController:
                 return
 
     def _publish_state(self) -> None:
-        if registry.get(str(self.entry["config_id"])) is not None:
+        config_id = str(self.entry["config_id"])
+        if self.active and controllers.get(config_id) is self and registry.get(config_id) is not None:
             registry.update_state(
                 str(self.entry["config_id"]),
                 self.state(),
@@ -357,6 +493,10 @@ def get_controller(config_id: str | None = None) -> AdbController:
         controller = next(iter(controllers.values()))
     else:
         controller = None
+    if (controller is not None and not controller.active) or (
+        controller is None and _pending_cleanup and (not config_id or config_id in _pending_cleanup)
+    ):
+        raise HTTPException(status_code=503, detail="adb_controller_inactive")
     if controller is None:
         raise HTTPException(
             status_code=404,
@@ -370,7 +510,7 @@ def get_controller_by_target(target_id: str) -> AdbController | None:
         (
             controller
             for controller in controllers.values()
-            if controller.session.target_id == target_id
+            if controller.active and controller.session.target_id == target_id
         ),
         None,
     )

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+import asyncio
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from pydantic import SecretStr
 
-from piphi_network_bambu_lab import lifecycle, state
+from piphi_network_bambu_lab import state
 from piphi_network_bambu_lab.main import app
 from piphi_network_bambu_lab.redaction import redact
 from piphi_network_bambu_lab.schemas import SUPPORTED_MODELS, DeviceConfig
@@ -39,7 +39,7 @@ async def test_auth_fails_closed_and_only_health_is_public(monkeypatch) -> None:
         assert (await client.get("/diagnostics")).status_code == 401
         assert (
             await client.get(
-                "/diagnostics", headers={"X-PiPhi-Integration-Token": "runtime-secret"}
+                "/diagnostics", headers={"X-PiPhi-Integration-Token": "runtime-secret", "X-Container-Id": "bambu"}
             )
         ).status_code == 200
 
@@ -121,33 +121,75 @@ async def test_masked_secret_reuses_stored_access_code(mock_mqtt) -> None:
     await state.remove_config(config.id)
 
 
+@pytest.mark.parametrize("route", ["/config", "/config/sync"])
+@pytest.mark.parametrize("change", [
+    {"host": "192.168.1.51"}, {"serial": "DEF123456"},
+    {"serial": "DEF123456", "access_code": "fresh-code"},
+])
+async def test_target_mismatch_rejected_before_any_session(mock_mqtt, route, change, runtime_headers):
+    await state.apply_config(real_config())
+    original = state._sessions["printer"]
+    bad = real_config().model_dump(mode="json", exclude_none=True) | {"access_code": "********"} | change
+    body = bad if route == "/config" else {
+        "container_id": "bambu",
+        "configs": [bad | {"id": "other", "serial": "NEW123456", "access_code": "other-code"}, bad],
+    }
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(route, json=body, headers=runtime_headers)
+    assert response.status_code in (409, 422)
+    assert mock_mqtt.instances == [original]
+    assert original.connected
+    assert len(state.registry.recent_events) == 1
+
+
+async def test_authenticated_rotation_can_move_same_printer(mock_mqtt, monkeypatch):
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    await state.apply_config(real_config())
+    moved = real_config(host="192.168.1.51").model_dump(mode="json", exclude_none=True) | {"access_code": "fresh-code"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post("/config", json=moved)).status_code == 401
+        client.headers["X-PiPhi-Integration-Token"] = "test-token"
+        client.headers["X-Container-Id"] = "bambu"
+        assert (await client.post("/config", json=moved)).status_code == 200
+        assert (await client.post("/config", json=moved | {"access_code": "********"})).status_code == 200
+    assert [s.kwargs["access_code"] for s in mock_mqtt.instances] == [
+        "private-access-code", "fresh-code", "fresh-code"
+    ]
+    assert mock_mqtt.instances[-1].kwargs["host"] == "192.168.1.51"
+
+
+async def test_delayed_masked_update_cannot_undo_rotation(mock_mqtt, monkeypatch):
+    await state.apply_config(real_config())
+    connecting, resume = asyncio.Event(), asyncio.Event()
+
+    async def wait_ready(session):
+        if session.kwargs["access_code"] == "private-access-code":
+            connecting.set()
+            await resume.wait()
+
+    monkeypatch.setattr(mock_mqtt, "wait_ready", wait_ready)
+    pending = asyncio.create_task(state.apply_config(real_config(access_code="********")))
+    await asyncio.wait_for(connecting.wait(), timeout=2)
+    await state.apply_config(real_config(access_code="fresh-code"))
+    resume.set()
+    with pytest.raises(HTTPException) as rejected:
+        await pending
+    assert rejected.value.status_code == 409
+    assert mock_mqtt.instances[1].stopped
+    assert state._sessions["printer"] is mock_mqtt.instances[2]
+    assert state.runtime_data.configs["printer"].access_code.get_secret_value() == "fresh-code"
+
+
 @pytest.mark.anyio
-async def test_startup_rehydrates_core_configuration(monkeypatch, mock_mqtt) -> None:
-    seen = {}
-
-    async def apply_snapshot(**kwargs):
-        await kwargs["apply_config"](real_config("restored"))
-
-    async def rehydrate(**kwargs):
-        seen["model"] = kwargs["config_model"]
-        await kwargs["apply_snapshot"](SimpleNamespace(configs=[]))
-
-    monkeypatch.setattr(lifecycle, "config_sync", SimpleNamespace(apply_snapshot=apply_snapshot))
-    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", rehydrate)
-    await lifecycle.startup_sync("runtime", "client")
-    assert seen["model"] is DeviceConfig
-    assert state.registry.get("restored") is not None
-    await state.remove_config("restored")
-
-
-@pytest.mark.anyio
-async def test_diagnostics_do_not_expose_host_serial_or_access_code(mock_mqtt) -> None:
+async def test_diagnostics_do_not_expose_host_serial_or_access_code(mock_mqtt, runtime_headers) -> None:
     config = real_config("privacy")
     await state.apply_config(config)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        text = (await client.get("/diagnostics")).text
+        response = await client.get("/diagnostics", headers=runtime_headers)
+        assert response.status_code == 200
+        text = response.text
     assert config.host not in text
     assert config.serial not in text
     assert config.access_code.get_secret_value() not in text

@@ -1,59 +1,86 @@
 from __future__ import annotations
 
+import json
+import os
 import secrets
-from typing import Any
+from collections.abc import Iterable
 
 from fastapi import HTTPException, Request
-from piphi_runtime_kit_python import RuntimeAuthHeaders, extract_runtime_auth_headers
+from piphi_runtime_kit_python import (
+    DEFAULT_RUNTIME_CONTAINER_ID_ENV_NAME,
+    DEFAULT_RUNTIME_INTERNAL_TOKEN_ENV_NAME,
+    RUNTIME_CONTAINER_ID_HEADER_NAME,
+    RUNTIME_INTERNAL_TOKEN_HEADER_NAME,
+    RuntimeConfigSnapshot,
+)
+from pydantic import AliasChoices, Field
 
 
-def authorize_runtime_request(
-    request: Request,
-    *,
-    runtime_context: Any,
-    allow_bootstrap: bool = False,
-    payload_container_id: Any | None = None,
-) -> RuntimeAuthHeaders:
-    """Authenticate once, then reject incomplete, cross-scope, or takeover requests."""
-    parsed = extract_runtime_auth_headers(request.headers)
-    received_container_id = str(parsed.container_id or "").strip()
-    received_token = str(parsed.internal_token or "").strip()
-    payload_scope = str(payload_container_id or "").strip()
-    if not received_container_id or not received_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Complete runtime authentication is required",
-        )
-    if payload_scope and not secrets.compare_digest(
-        payload_scope,
-        received_container_id,
-    ):
-        raise HTTPException(
-            status_code=401,
-            detail="Runtime container scope does not match payload",
-        )
+class ScopedSnapshot(RuntimeConfigSnapshot):
+    container_id: str = Field(validation_alias=AliasChoices("container_id", "containerId"))
 
-    expected_container_id, expected_token = runtime_context.auth.resolve()
-    if expected_container_id or expected_token:
-        if not expected_container_id or not expected_token:
-            raise HTTPException(
-                status_code=503,
-                detail="Runtime authentication is incomplete",
-            )
-        if not (
-            secrets.compare_digest(received_container_id, expected_container_id)
-            and secrets.compare_digest(received_token, expected_token)
-        ):
-            raise HTTPException(status_code=401, detail="Invalid runtime authentication")
-        return parsed
 
-    if not allow_bootstrap:
-        raise HTTPException(
-            status_code=503,
-            detail="Runtime authentication is not configured",
-        )
-    runtime_context.auth.update(
-        container_id=received_container_id,
-        internal_token=received_token,
+def managed_credentials() -> tuple[str, str]:
+    return (
+        os.getenv(DEFAULT_RUNTIME_CONTAINER_ID_ENV_NAME, "").strip(),
+        os.getenv(DEFAULT_RUNTIME_INTERNAL_TOKEN_ENV_NAME, "").strip(),
     )
-    return parsed
+
+
+def _single_header(request: Request, name: str) -> str:
+    values = request.headers.getlist(name)
+    if len(values) != 1 or not values[0].strip() or "," in values[0]:
+        raise HTTPException(401, "Complete runtime authentication is required")
+    return values[0].strip()
+
+
+def _check_pairs(pairs: Iterable[tuple[str, object]], container: str) -> None:
+    seen = set()
+    for key, value in pairs:
+        if key in ("container_id", "containerId"):
+            if key in seen or value != container:
+                raise HTTPException(401, "Runtime container scope does not match payload")
+            seen.add(key)
+
+
+def scoped_json(raw: bytes, container: str):
+    # Validate each object before decoding collapses duplicate keys or aliases.
+    def checked_object(pairs):
+        _check_pairs(pairs, container)
+        return dict(pairs)
+
+    return json.loads(raw, object_pairs_hook=checked_object)
+
+
+async def authorize_runtime_request(request: Request) -> None:
+    container = _single_header(request, RUNTIME_CONTAINER_ID_HEADER_NAME)
+    token = _single_header(request, RUNTIME_INTERNAL_TOKEN_HEADER_NAME)
+    expected, secret = managed_credentials()
+    if not expected or not secret:
+        raise HTTPException(503, "Runtime authentication is not configured")
+    if not secrets.compare_digest(token.encode(), secret.encode()) or container != expected:
+        raise HTTPException(401, "Invalid runtime authentication")
+    _check_pairs(request.query_params.multi_items(), expected)
+    if request.method == "POST":
+        try:
+            scoped_json(await request.body(), expected)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            # FastAPI handles malformed bodies via the sanitized validation handler.
+            pass
+
+
+def check_snapshot_scope(snapshot: RuntimeConfigSnapshot) -> None:
+    container, token = managed_credentials()
+    if not container or not token or snapshot.container_id != container:
+        raise HTTPException(401, "Invalid runtime snapshot scope")
+
+    def check_nested(value):
+        if isinstance(value, dict):
+            _check_pairs(value.items(), container)
+            for child in value.values():
+                check_nested(child)
+        elif isinstance(value, list):
+            for child in value:
+                check_nested(child)
+
+    check_nested(snapshot.model_dump(exclude_unset=True))

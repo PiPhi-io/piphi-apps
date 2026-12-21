@@ -50,9 +50,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
         "required": ["gateway_url", "api_token", "consumer_id", "selected_device_handles", "receivers"],
         "properties": {
             "gateway_url": {"type": "string", "format": "uri", "title": "BLE gateway URL"},
-            "api_token": {"type": "string", "format": "password", "title": "Gateway bearer token"},
-            "consumer_id": {"type": "string", "title": "Consumer ID"},
-            "selected_device_handles": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string", "pattern": "^ble_[0-9a-f]{32}$"}},
+            "api_token": {"type": "string", "format": "password", "title": "Gateway bearer token", "pattern": "^(?!.*,)[!-~]{16,256}$"},
+            "consumer_id": {"type": "string", "title": "Consumer ID", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"},
+            "selected_device_handles": {"type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": True, "items": {"type": "string", "pattern": "^ble_[0-9a-f]{32}$"}},
             "receivers": {"type": "array", "items": {"type": "object", "required": ["receiver_id", "area_id", "area_name"]}},
             "alias": {
                 "type": "string",

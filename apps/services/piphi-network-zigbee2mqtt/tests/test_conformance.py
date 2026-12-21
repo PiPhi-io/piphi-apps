@@ -15,10 +15,12 @@ FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformanc
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(provider_headers) -> None:
     sidecar_store.current_config = None
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=provider_headers
+    ) as client:
         for fixture in FIXTURES["cases"]:
             payload = fixture.get("body")
             headers = None
@@ -27,7 +29,7 @@ async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
                     config_id=str(payload.get("id", "demo-device")),
                     extra=payload,
                 )
-                headers = build_runtime_headers()
+                headers = build_runtime_headers(internal_token="offline-provider")
             response = await client.request(
                 fixture["method"],
                 fixture["path"],

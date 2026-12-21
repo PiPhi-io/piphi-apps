@@ -11,8 +11,12 @@ integration. Its job is to give PiPhi a stable local API for:
 - supporting Linux container use and Windows/macOS proxy use
 
 It never creates PiPhi Zigbee device entities; `piphi-network-zigbee` owns
-device and endpoint identity. In production only `/health` is public. Every
-other route requires the Core-negotiated sidecar bearer token.
+device and endpoint identity. In production only `/health` is public. Core
+uses the provider's `PIPHI_INTEGRATION_INTERNAL_TOKEN` for control-plane calls.
+The separate `PIPHI_ZIGBEE2MQTT_SIDECAR_TOKEN` grants the Zigbee parent only
+`GET /v1/snapshot`, `GET /v1/devices` and the two managed MQTT POST routes:
+`/v1/mqtt/messages` (device state, availability and bridge state/info/health)
+and `/v1/mqtt/publish` (single-level device names with `/get` or `/set`).
 
 ## Run locally
 
@@ -36,9 +40,7 @@ The runtime listens on port `8720` by default and exposes the common PiPhi runti
 - `GET /contract`
 - `GET /entities`
 - `GET /events`
-- `POST /events/device/{config_id}/example`
-- `POST /telemetry/example`
-- `POST /telemetry/device/{config_id}/example`
+- Legacy event and telemetry example POSTs return HTTP 410 (`ok: false`) without publishing data.
 - `POST /command`
 
 Bridge-specific routes:
@@ -195,6 +197,40 @@ sidecar records active commissioning in its private volume and sends an
 explicit close on timeout, failure, replacement, shutdown, and restart
 recovery. Install-code commissioning is not implemented or advertised.
 
+### Device removal: offline transaction checks only
+
+The `settings.py` image digest matches `ghcr.io/koenkk/zigbee2mqtt:2.14.3`.
+The [tagged bridge implementation](https://github.com/Koenkk/zigbee2mqtt/blob/3c841fdfd66c92239921ef84fde8f039c64e1662/lib/extension/bridge.ts)
+uses `deviceRemove` → `removeEntity`; `force` selects database removal instead
+of `removeFromNetwork`. [getResponse](https://github.com/Koenkk/zigbee2mqtt/blob/3c841fdfd66c92239921ef84fde8f039c64e1662/lib/util/utils.ts)
+echoes a top-level `transaction`. Errors carry empty `data`, including errors
+after a network operation may already have run.
+
+`tests/mqtt_peer.py::simulate_device_remove` exercises the reservation ledger
+with a test-only in-memory peer. It does not use the runtime MQTT client:
+that client rejects removal even with an injected peer. The test request contains the canonical IEEE `id`
+and transaction. A non-retained `bridge/response/device/remove` reply must
+match that transaction. `bridge_ok` additionally requires the same IEEE and
+`block`, `force`, `keep_config`, `clear_cache` all false. It records what the
+bridge reported, not independent evidence of physical departure. Neither
+publish acceptance nor missing inventory qualifies. The generic MQTT gateway
+reserves these request and response topics.
+
+The SQLite reservation commits before dispatch. A crash, missing response,
+or lost receipt can leave `pending`; reopening the ledger never resends.
+`bridge_error` also blocks a replacement attempt. A binding change prevents
+dispatch or acceptance of a late success. Run `pytest tests/test_bridge_transactions.py`
+to exercise these boundaries without hardware.
+
+**Live handoff remains blocked.** Core must provide a trusted original
+bridge/network identity, binding ID, IEEE and monotonic enrollment generation
+captured before local forget, plus an authorized operation ID. The service
+needs an authoritative check serialized against re-enrollment, reviewed
+resolution of ambiguous outcomes and review of broker permissions. A
+coordinator lease generation, current friendly name or retained device list
+cannot supply that enrollment history. The simulation callback is not that
+authority. There is no removal route or startup retry.
+
 ## Production Apply Flow
 
 Use `/v1/apply` once PiPhi has selected the coordinator and MQTT settings. It
@@ -237,8 +273,13 @@ Restart policies:
 - `always`: restart after every apply
 - `never`: write config but leave process state alone
 
-Apply is transactional: failed supervisor or MQTT postconditions restore the
-previous private configuration before releasing the coordinator claim.
+Failed supervisor or MQTT postconditions roll back changed configuration.
+An existing claim stays fenced. Only an unused provisional reservation can
+be discarded on failure; an attempted restart may already have taken effect.
+Deconfiguration revokes the matching provider binding, including its MQTT
+journal and commissioning window. Deconfiguration, provider shutdown, and
+planned or Core-delegated stops do not prove that the coordinator stopped.
+The persistent claim remains until a confirmed matching stop or fenced stale repair.
 
 For `mqtts://`, system trust remains the default. Custom CA and mTLS use mounted
 absolute paths (`mqtt.ca`, `mqtt.cert`, `mqtt.key` or the corresponding
@@ -307,8 +348,8 @@ Windows/macOS:
 ## Docker Build
 
 ```bash
-docker build -t ghcr.io/piphi-io/zigbee2mqtt-sidecar:0.1.27 .
-docker run --rm -p 8720:8720 ghcr.io/piphi-io/zigbee2mqtt-sidecar:0.1.27
+docker build -t ghcr.io/piphi-io/zigbee2mqtt-sidecar:0.1.28 .
+docker run --rm -p 8720:8720 ghcr.io/piphi-io/zigbee2mqtt-sidecar:0.1.28
 ```
 
 For Linux, deploy through Core's managed-runtime helper contract. Running the

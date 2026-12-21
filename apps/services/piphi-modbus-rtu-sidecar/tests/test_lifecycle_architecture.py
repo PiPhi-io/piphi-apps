@@ -3,12 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable
 import hashlib
 import hmac
+import os
+import posixpath
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from piphi_runtime_kit_python import RuntimeConfigSnapshot
 
 from piphi_modbus_rtu_sidecar import lifecycle, state
 from piphi_modbus_rtu_sidecar.main import app
@@ -37,9 +37,14 @@ async def test_shutdown_closes_every_bus_when_one_session_close_fails(
         assert first.close_calls == 1
         assert second.close_calls == 1
         assert all(controller.port_open is False for controller in active)
-        assert state.controllers == {}
+        assert state.controllers == {"failing-close": active[0]}
+        assert active[0].retiring
         assert "error=OSError" in caplog.text
         assert "private adapter detail" not in caplog.text
+        first.close_error = None
+        await state.shutdown_controllers()
+        assert first.close_calls == 2 and second.close_calls == 1
+        assert state.controllers == {}
     finally:
         first.close_error = None
         for config_id in config_ids:
@@ -75,36 +80,37 @@ async def test_reconfigure_opens_candidate_before_releasing_working_session(
 
 @pytest.mark.anyio
 async def test_startup_rehydrates_authoritative_core_snapshot(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch, tmp_path, scripted_session_factory, sidecar_config, bearer_headers,
 ) -> None:
     """Restart restoration uses the same apply/remove lifecycle as live config."""
-    captured: dict[str, object] = {}
+    monkeypatch.setattr(state, "session_factory", scripted_session_factory)
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "sidecar-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "core")
+    path = tmp_path / "snapshot.json"
+    monkeypatch.setenv("PIPHI_CONFIG_SNAPSHOT_PATH", str(path))
+    config = sidecar_config("cached").model_dump_json(exclude_none=True)
+    path.write_text('{"container_id":"sidecar-container","configs":[' + config + ']}')
+    runtime_context = SimpleNamespace(auth=SimpleNamespace(resolve=lambda: ("sidecar-container", "core")))
 
-    async def fake_rehydrate_runtime_configs(**kwargs) -> None:
-        captured.update(kwargs)
+    def core(request):
+        assert not scripted_session_factory.events
+        assert request.headers["X-Container-Id"] == "sidecar-container"
+        assert request.headers["X-PiPhi-Integration-Token"] == "core"
+        assert "Authorization" not in request.headers
+        return httpx.Response(200, json=[{
+            "container_id": "sidecar-container",
+            "config_data": sidecar_config("current").model_dump(mode="json", exclude_none=True)
+        }])
 
-    apply_snapshot = AsyncMock(return_value={"ok": True})
-    monkeypatch.setattr(
-        lifecycle, "rehydrate_runtime_configs", fake_rehydrate_runtime_configs
-    )
-    monkeypatch.setattr(
-        lifecycle, "config_sync", SimpleNamespace(apply_snapshot=apply_snapshot)
-    )
-
-    runtime_context = object()
-    client = object()
-    await lifecycle.startup_sync(runtime_context, client)
-    snapshot = RuntimeConfigSnapshot(container_id="sidecar-container", configs=[])
-    await captured["apply_snapshot"](snapshot)  # type: ignore[operator]
-
-    assert captured["runtime_context"] is runtime_context
-    assert captured["client"] is client
-    assert captured["config_model"] is DeviceConfig
-    call = apply_snapshot.await_args.kwargs
-    assert call["snapshot"] is snapshot
-    assert call["apply_config"] is state.apply_config
-    assert call["remove_config"] is state.remove_config
-    assert call["get_active_config_ids"]() == state.registry.ids()
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(core)) as client:
+            await lifecycle.startup_sync(runtime_context, client)
+        assert "cached" not in state.controllers
+        assert state.get_controller("current").config.container_id == "sidecar-container"
+        assert scripted_session_factory.events == [("open", "current")]
+    finally:
+        for config_id in ("cached", "current"):
+            await state.remove_config(config_id)
 
 
 @pytest.mark.anyio
@@ -163,6 +169,8 @@ async def test_failed_initial_config_leaves_no_ghost_bus_or_operational_surface(
     sidecar_config: Callable[..., DeviceConfig],
 ) -> None:
     """A failed probe is absent from both lifecycle ownership and the HTTP API."""
+    # The production adapter mount is POSIX even on Windows test hosts.
+    monkeypatch.setattr(state, "os", SimpleNamespace(path=posixpath, getenv=os.getenv))
     monkeypatch.setattr(state, "session_factory", scripted_session_factory)
     monkeypatch.setenv("PIPHI_MODBUS_SIDECAR_TOKEN", "internal")
     monkeypatch.setenv("PIPHI_ENV", "production")

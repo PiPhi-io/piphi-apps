@@ -20,6 +20,7 @@ from piphi_runtime_kit_python import (
 
 from .contract import CAPABILITIES, COMMANDS
 from .diy import read_switch_state
+from .runtime_auth import installed_id, managed_credentials
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -43,10 +44,32 @@ automations = AutomationRegistry(
 capabilities = CAPABILITIES
 commands = COMMANDS
 refresh_locks: dict[str, asyncio.Lock] = {}
+_session_integration = ""
+
+
+def owner_changed() -> bool:
+    # A running SDK lifespan owns the registry until shutdown and a new restore.
+    return runtime.process_state.core_http_client is not None and (
+        installed_id() != _session_integration
+        or managed_credentials() != (runtime.auth.container_id, runtime.auth.internal_token)
+    )
+
+
+def reset_runtime_state() -> None:
+    global _session_integration
+    _session_integration = installed_id()
+    refresh_locks.clear()
+    registry.entries.clear()
+    registry.state_snapshots.clear()
+    registry.recent_events.clear()
+    runtime.process_state.current_generation = None
+    runtime.auth.container_id = runtime.auth.internal_token = ""
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
-    identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
+    identity = build_runtime_identity(
+        config, integration_id=installed_id() or config.integration_id or INTEGRATION_ID
+    )
     config_id = str(config.config_id or config.id)
     return {
         **identity,
@@ -83,6 +106,8 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    if owner_changed():
+        raise HTTPException(503, "Runtime identity changed; restart required")
     entry = make_entry(config)
     registry.set(entry["config_id"], entry)
     registry.update_state(
@@ -98,6 +123,14 @@ async def apply_config(config: DeviceConfig) -> None:
     )
     if config.diy_device_id:
         await refresh_entry(entry)
+    config_id = entry["config_id"]
+    if registry.get(config_id) is not entry:
+        raise HTTPException(409, "Configuration was superseded during refresh")
+    if owner_changed():
+        # Discard only our provisional entry, without emitting a removal event.
+        registry.remove(config_id)
+        refresh_locks.pop(config_id, None)
+        raise HTTPException(503, "Runtime identity changed; restart required")
     append_runtime_event(
         "runtime.config.applied",
         entry,
@@ -107,12 +140,23 @@ async def apply_config(config: DeviceConfig) -> None:
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     config_id = str(entry["config_id"])
+    obsolete = {"connected": False, "available": False, "stale": True}
+
+    def current() -> bool:
+        return registry.get(config_id) is entry and not owner_changed()
+
+    if not current():
+        return obsolete
     async with refresh_locks.setdefault(config_id, asyncio.Lock()):
+        if not current():
+            return obsolete
         config = DeviceConfig.model_validate(entry["config"])
         previous_status = str(entry.get("status") or "initializing")
         try:
             is_on = await read_switch_state(config.host, config.diy_device_id)
-        except (httpx.HTTPError, ValueError, TypeError, TimeoutError) as exc:
+        except (httpx.HTTPError, ValueError, TypeError, OSError) as exc:
+            if not current():
+                return obsolete
             logger.warning(
                 "sonoff_diy_read_failed config_id=%s error=%s",
                 config_id,
@@ -134,6 +178,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
             if previous_status not in {"initializing", "unavailable"}:
                 append_runtime_event("device.unavailable", entry, {"reason": state["reason"]})
             return state
+        if not current():
+            return obsolete
         metrics = {
             "connected": True,
             "available": True,
@@ -169,6 +215,8 @@ async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
 async def poll_diy_devices() -> None:
     while True:
         await asyncio.sleep(5)
+        if owner_changed():
+            return
         now = time.monotonic()
         for entry in list(registry.entries.values()):
             if entry.get("next_poll_at", 0) > now:

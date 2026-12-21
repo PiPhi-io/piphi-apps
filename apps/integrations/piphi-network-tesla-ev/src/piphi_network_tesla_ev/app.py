@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,12 +28,14 @@ from piphi_runtime_kit_python.fastapi import (
     sync_runtime_auth_from_fastapi_request,
 )
 
-from .fake_fleet import FakeFleetTransport, SCENARIO
 from .oauth import OAuthError, OAuthFlowStore, OAuthSettings, TeslaOAuthClient, revocation_url
 from .persistence import CredentialStore, RuntimeStore
 from .security import install_log_scrubbing, redact
-from .service import RequestBudgetExceeded, TeslaService
-from .tesla import TeslaAPIError, TeslaClient, telemetry_metrics
+from .service import RemovalNotRecorded, RequestBudgetExceeded, TeslaService
+from .tesla import TeslaAPIError, TeslaClient, telemetry_batches
+
+if "PIPHI_TESLA_FAKE_FLEET" in os.environ:
+    raise RuntimeError("PIPHI_TESLA_FAKE_FLEET is unsupported; refusing to start")
 
 INTEGRATION_ID = "piphi-network-tesla-ev"
 INTEGRATION_NAME = "PiPhi Network Tesla EV"
@@ -43,6 +46,13 @@ MANIFEST_PATH = PACKAGE_ROOT / "manifest.json" if (PACKAGE_ROOT / "manifest.json
 BEHAVIORS_PATH = PACKAGE_ROOT / "behaviors.json" if (PACKAGE_ROOT / "behaviors.json").exists() else SOURCE_ROOT / "behaviors.json"
 DATA_ROOT = Path(os.getenv("PIPHI_TESLA_DATA_DIR", "/var/lib/piphi/tesla-ev"))
 DATA_ROOT.mkdir(parents=True, exist_ok=True)
+
+service = TeslaService(
+    credentials=CredentialStore(DATA_ROOT / "credentials.json"),
+    runtime_store=RuntimeStore(DATA_ROOT / "runtime.json"),
+    client_factory=TeslaClient,
+    oauth_factory=TeslaOAuthClient,
+)
 
 starter = create_runtime_starter(
     integration_id=INTEGRATION_ID,
@@ -58,24 +68,6 @@ automation_registry = AutomationRegistry(
     )
 )
 
-_fake_transport = FakeFleetTransport() if os.getenv("PIPHI_TESLA_FAKE_FLEET") == SCENARIO else None
-
-
-def _client_factory(token: str, region: str) -> TeslaClient:
-    return TeslaClient(token, region, transport=_fake_transport)
-
-
-def _oauth_factory(settings: OAuthSettings) -> TeslaOAuthClient:
-    return TeslaOAuthClient(settings, transport=_fake_transport)
-
-
-service = TeslaService(
-    credentials=CredentialStore(DATA_ROOT / "credentials.json"),
-    runtime_store=RuntimeStore(DATA_ROOT / "runtime.json"),
-    client_factory=_client_factory,
-    oauth_factory=_oauth_factory,
-    clock=_fake_transport.clock if _fake_transport else None,
-)
 oauth_flows = OAuthFlowStore(clock=service.clock.monotonic)
 
 SUPPORTED_COMMANDS = {"refresh", "wake_up"}
@@ -91,11 +83,45 @@ def _string(value: Any) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+def _check_payload_owner(payload: dict[str, Any]) -> None:
+    for name, aliases in (
+        ("PIPHI_CONTAINER_ID", ("container_id", "containerId")),
+        ("PIPHI_INTEGRATION_ID", ("integration_id", "integrationId")),
+    ):
+        expected = os.getenv(name, "").strip()
+        if expected and any(payload[key] != expected for key in aliases if key in payload):
+            raise ValueError("Conflicting Tesla runtime owner")
+
+
 def _config_id(payload: dict[str, Any]) -> str:
+    _check_payload_owner(payload)
     value = _string(payload.get("configId")) or _string(payload.get("config_id")) or _string(payload.get("id"))
     if not value:
         raise ValueError("Missing configId")
+    if any(payload[key] != value for key in ("id", "configId", "config_id") if key in payload):
+        raise ValueError("Conflicting Tesla configuration ID")
     return value
+
+
+def _removal_target(payload: dict[str, Any]) -> str:
+    config_id = _config_id(payload)
+    if "config" in payload:
+        nested = payload["config"]
+        if not isinstance(nested, dict) or _config_id(nested) != config_id:
+            raise ValueError("Invalid nested Tesla configuration")
+    return config_id
+
+
+def _remove_config(config_id: str) -> bool:
+    try:
+        return service.remove(config_id)
+    except RemovalNotRecorded:
+        raise HTTPException(503, "Durable removal not confirmed; repair storage and retry before restart") from None
+    except OSError:
+        raise HTTPException(503, "Tesla account removal unavailable; retry") from None
+    finally:
+        if config_id not in service.configs:
+            registry.remove(config_id)
 
 
 def _failure(exc: Exception) -> tuple[str, bool, int]:
@@ -133,17 +159,18 @@ for _config in service.configs:
 
 
 async def _telemetry(config_id: str, device_id: str, state: dict[str, Any]) -> None:
-    metrics, units = telemetry_metrics(state)
-    schedule_telemetry_delivery(
-        process_state=runtime.process_state,
-        telemetry_client=telemetry,
-        auth_context=runtime.auth,
-        config_id=config_id,
-        device_id=device_id,
-        container_id=None,
-        metrics=metrics,
-        units=units,
-    )
+    for timestamp, metrics, units in telemetry_batches(state):
+        schedule_telemetry_delivery(
+            process_state=runtime.process_state,
+            telemetry_client=telemetry,
+            auth_context=runtime.auth,
+            config_id=config_id,
+            device_id=device_id,
+            container_id=None,
+            metrics=metrics,
+            units=units,
+            timestamp=timestamp,
+        )
 
 
 def _target(payload: dict[str, Any]) -> tuple[str, str]:
@@ -198,6 +225,7 @@ async def execute_action(action: AutomationActionRequest) -> AutomationActionRes
             "deviceId": device_id,
             "actionId": action_id,
             "status": "succeeded",
+            **({"refreshOutcome": state["dataQuality"]} if action.command == "refresh" else {}),
             "state": redact(state),
         }
     )
@@ -207,14 +235,32 @@ for _command in sorted(SUPPORTED_COMMANDS):
     automation_registry.action(_command)(execute_action)
 
 
-async def refresh_all_state() -> None:
+async def refresh_all_state() -> dict[str, Any]:
+    observations = []
+    incomplete = set()
     for config_id, config in list(service.configs.items()):
         for device_id in list(config["vehicles"]):
             try:
-                await service.refresh(config_id, device_id)
+                state = await service.refresh(config_id, device_id)
             except Exception:
-                pass
+                incomplete.add("failed")
+            else:
+                if state["observedAt"]:
+                    observations.append(state["observedAt"])
+                else:
+                    incomplete.add(state["dataQuality"])
         _sync_registry(config_id)
+    if incomplete or not observations:
+        if observations:
+            status = "partial"
+        elif "failed" in incomplete or len(incomplete) > 1:
+            status = "failed"
+        else:
+            status = next(iter(incomplete), "unavailable")
+        return {"performed": False, "status": status, "source": "vehicle_data_cached",
+                "error": "No complete set of timestamped Fleet readings was obtained."}
+    return {"performed": True, "status": "refreshed", "source": "vehicle_data_cached",
+            "observed_at": max(observations, key=datetime.fromisoformat)}
 
 
 starter.state.provide(refresh_all_state, source=INTEGRATION_ID)
@@ -229,11 +275,17 @@ def create_app() -> FastAPI:
         if request.url.path in {"/health", "/oauth/callback"}:
             return await call_next(request)
         expected = os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "").strip()
-        if not expected:
+        container_id = os.getenv("PIPHI_CONTAINER_ID", "").strip()
+        if not expected or (os.getenv("PIPHI_RUNTIME_MODE") == "managed" and not container_id):
             return JSONResponse(status_code=503, content={"detail": "runtime authentication is not configured"})
-        supplied = request.headers.get("X-PiPhi-Integration-Token", "")
-        if not hmac.compare_digest(supplied, expected):
-            return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+        supplied = request.headers.getlist("X-PiPhi-Integration-Token")
+        if (
+            not service.owner_matches()
+            or len(supplied) != 1
+            or not hmac.compare_digest(supplied[0].encode(), expected.encode())
+            or (container_id and request.headers.getlist("X-Container-Id") != [container_id])
+        ):
+            return JSONResponse(status_code=401, content={"detail": "invalid runtime authentication"})
         return await call_next(request)
 
     @application.exception_handler(ValueError)
@@ -248,7 +300,7 @@ def create_app() -> FastAPI:
 
     @application.get("/health")
     async def health() -> Any:
-        return starter.health_response(metadata={"active_configs": len(service.configs), "qualification_mode": "simulator" if _fake_transport else "production"})
+        return starter.health_response(metadata={"active_configs": len(service.configs), "qualification_mode": "production"})
 
     @application.get("/manifest.json")
     async def manifest() -> dict[str, Any]:
@@ -281,14 +333,14 @@ def create_app() -> FastAPI:
     @application.get("/oauth/callback")
     async def oauth_callback(state: str = Query(...), code: str = Query(...)) -> dict[str, Any]:
         flow = oauth_flows.consume_state(state)
-        tokens = await _oauth_factory(OAuthSettings.from_env()).exchange_code(code, flow)
+        tokens = await service.oauth_factory(OAuthSettings.from_env()).exchange_code(code, flow)
         session = oauth_flows.complete(flow, tokens)
         return {"ok": True, "oauth_session": session, "next": "/config"}
 
     @application.post("/config")
     async def configure(payload: dict[str, Any], request: Request) -> Any:
-        sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
         config_id = _config_id(payload)
+        sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
         session = _string(payload.get("oauth_session"))
         if session:
             tokens, reauth_target = oauth_flows.consume_session(session)
@@ -310,14 +362,27 @@ def create_app() -> FastAPI:
     @application.post("/configs/sync")
     @application.post("/config/sync")
     async def sync_configs(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+        _check_payload_owner(payload)
+        rows = payload.get("configs")
+        if not isinstance(rows, list):
+            raise ValueError("configs must be a list")
+        snapshot: dict[str, dict[str, Any]] = {}
+        for raw in rows:
+            if not isinstance(raw, dict):
+                raise ValueError("Each Tesla configuration must be an object")
+            config_id = _config_id(raw)
+            if config_id in snapshot:
+                raise ValueError("Duplicate Tesla configuration ID")
+            service.validate_snapshot_entry(config_id, raw)
+            snapshot[config_id] = raw
+
+        if service.unclaimed_accounts() and (not snapshot or set(snapshot) != set(service.configs)):
+            raise HTTPException(503, "Tesla ownership unresolved; recover the matching runtime state")
         sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
-        active = set(service.configs)
+        active = set(service.configs) | set(service.pending_removals)
         applied: list[str] = []
         skipped: list[str] = []
-        for raw in payload.get("configs", []) if isinstance(payload.get("configs"), list) else []:
-            if not isinstance(raw, dict):
-                continue
-            config_id = _config_id(raw)
+        for config_id, raw in snapshot.items():
             if config_id not in service.configs:
                 skipped.append(config_id)
                 continue
@@ -325,39 +390,34 @@ def create_app() -> FastAPI:
             _sync_registry(config_id)
             applied.append(config_id)
             active.discard(config_id)
-        removed = [config_id for config_id in active if service.remove(config_id)]
-        for config_id in removed:
-            registry.remove(config_id)
+        removed = [config_id for config_id in active if _remove_config(config_id)]
         return {"ok": True, "generation": payload.get("generation"), "applied_config_ids": applied, "removed_config_ids": removed, "skipped_config_ids": skipped}
 
     @application.post("/deconfigure")
     async def deconfigure(payload: dict[str, Any]) -> Any:
-        config_id = _config_id(payload)
-        removed = service.remove(config_id)
-        registry.remove(config_id)
+        config_id = _removal_target(payload)
+        removed = _remove_config(config_id)
         return build_config_remove_response(config_id=config_id, removed=removed)
 
     @application.post("/deconfigure/{config_id}")
     async def deconfigure_path(config_id: str) -> Any:
-        removed = service.remove(config_id)
-        registry.remove(config_id)
+        removed = _remove_config(config_id)
         return build_config_remove_response(config_id=config_id, removed=removed)
 
     @application.post("/oauth/revoke")
     async def revoke(payload: dict[str, Any]) -> dict[str, Any]:
-        config_id = _config_id(payload)
+        config_id = _removal_target(payload)
         settings = OAuthSettings.from_env()
         return_to = _string(payload.get("return_url")) or "https://piphi.io"
-        removed = service.remove(config_id)
-        registry.remove(config_id)
+        removed = _remove_config(config_id)
         return {"ok": removed, "local_credentials_removed": removed, "provider_revocation_url": revocation_url(settings, return_to)}
 
     @application.get("/state")
     async def state(refresh: bool = Query(False), refresh_request_id: str | None = Query(None)) -> dict[str, Any]:
-        if refresh:
-            await refresh_all_state()
+        receipt = await refresh_all_state() if refresh else None
         return {
-            "ok": True,
+            "ok": receipt is None or receipt["performed"],
+            **({"refresh": {"request_id": refresh_request_id, **receipt}} if receipt else {}),
             "refresh_request_id": refresh_request_id,
             "summary": {"activeConfigCount": len(service.configs)},
             "entries": {
@@ -409,7 +469,7 @@ def create_app() -> FastAPI:
                     }
                     for config in service.configs.values()
                 ],
-                "qualification": {"simulator": bool(_fake_transport), "live_account": False},
+                "qualification": {"simulator": False, "live_account": False},
             }
         )
 

@@ -51,6 +51,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
             "gateway_token": {
                 "type": "string",
                 "format": "password",
+                "pattern": "^(?!.*,)[!-~]{16,256}$",
                 "title": "Gateway token",
                 "description": "Bearer token; never returned in state or diagnostics"
             },
@@ -62,6 +63,7 @@ CONFIG_SCHEMA: dict[str, Any] = {
             },
             "device_handle": {
                 "type": "string",
+                "pattern": "^ble_[0-9a-f]{32}$",
                 "title": "Approved device handle",
                 "description": "Opaque handle selected with explicit consent in the BLE gateway"
             },

@@ -122,12 +122,12 @@ def test_config_requires_literal_ipv4_and_distinct_instances() -> None:
 
 
 @pytest.mark.anyio
-async def test_config_poll_negotiates_runtime_entity_capabilities(fake_bacnet_reader) -> None:
+async def test_config_poll_negotiates_runtime_entity_capabilities(fake_bacnet_reader, runtime_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         response = await client.post(
             "/config",
-            json=config().model_dump(mode="json"),
+            json=config(container_id="container").model_dump(mode="json"),
         )
         assert response.status_code == 200
         for _ in range(20):

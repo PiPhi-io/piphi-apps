@@ -30,6 +30,7 @@ COMMANDS: dict[str, dict[str, Any]] = {
 }
 
 CONFIG_SCHEMA: dict[str, Any] = {
+    "identity_fields": ["config_id"],
     "schema": {
         "title": "OpenEPaperLink access point",
         "type": "object",
@@ -54,6 +55,6 @@ CONFIG_SCHEMA: dict[str, Any] = {
 AP_ENTITY_TEMPLATE: dict[str, Any] = {
     "entity_type": "access_point",
     "capabilities": ["connected", "ap_tag_count", "ap_pending_transfer_count", "refresh"],
-    "available_commands": [{"id": "refresh", "label": "Refresh", "kind": "action"}],
+    "available_commands": [{"id": "refresh", "label": "Refresh", "kind": "action", "args_schema": {}}],
     "dashboard": {"allowed_widgets": ["tile", "stat", "button"], "default_widget": "tile"},
 }

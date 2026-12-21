@@ -1,5 +1,6 @@
 {
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "aqara-open-api",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["scoped-cloud-credentials", "authenticated-provider-callbacks"], "notes": "Cloud credentials, push callbacks and secret persistence need backend-specific qualification; existing proxies are retained.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "Aqara exposes cloud development services; the pinned PiPhi implementation uses HTTP rather than Aqara device USB or host radio APIs. Evidence: https://opendoc.aqara.com/en/docs/CloudDevelopment/QuickStart/Introduction.html; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-aqara; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Validate cloud-region authentication, callback reachability and protected tokens.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Validate cloud-region authentication, callback reachability and protected tokens.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Validate cloud-region authentication, callback reachability and protected tokens.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "Aqara (Open API)",
@@ -59,6 +60,12 @@
         "label": "Account or device credentials",
         "reason": "Stores the Aqara application and account credentials needed to access selected devices.",
         "required": true
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Saves device configurations, refreshed Aqara account tokens and automation replay receipts to resume monitoring without repeating actions after restart.",
+        "required": true
       }
     ],
     "compatibility": [
@@ -90,6 +97,11 @@
     "windows",
     "macos"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -100,6 +112,7 @@
         "cap_drop": ["ALL"],
         "volumes": [
           {
+            "host": "piphi-aqara-open-api-data",
             "container": "/var/lib/piphi/aqara",
             "mode": "rw"
           }
@@ -107,7 +120,7 @@
         "ports": [
           {
             "container": 3671,
-            "host": 3671
+            "protocol": "tcp"
           }
         ],
         "environment": {
@@ -572,8 +585,8 @@
       "kind": "sensor",
       "unit": "%",
       "dashboard": {
-        "allowed_widgets": ["fan", "tile", "stat"],
-        "default_widget": "fan"
+        "allowed_widgets": ["stat", "tile"],
+        "default_widget": "stat"
       }
     },
     "filter_life_percent": {
@@ -613,15 +626,15 @@
     },
     "fan_mode": {
       "kind": "sensor",
-      "dashboard": {"allowed_widgets": ["fan", "tile", "stat"], "default_widget": "fan"}
+      "dashboard": {"allowed_widgets": ["tile", "stat"], "default_widget": "tile"}
     },
     "swing_mode": {
       "kind": "sensor",
-      "dashboard": {"allowed_widgets": ["fan", "thermostat", "tile"], "default_widget": "fan"}
+      "dashboard": {"allowed_widgets": ["tile", "stat"], "default_widget": "tile"}
     },
     "airflow_direction": {
       "kind": "sensor",
-      "dashboard": {"allowed_widgets": ["fan", "thermostat", "tile"], "default_widget": "fan"}
+      "dashboard": {"allowed_widgets": ["tile", "stat"], "default_widget": "tile"}
     },
     "cover_movement_state": {
       "kind": "sensor",

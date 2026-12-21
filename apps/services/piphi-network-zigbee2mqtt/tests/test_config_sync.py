@@ -7,17 +7,27 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from mqtt_peer import DeterministicMqttModule
 
 from piphi_network_zigbee2mqtt import state
 from piphi_network_zigbee2mqtt.coordinator_claims import (
     CoordinatorClaimStore,
     stable_coordinator_identity,
 )
+from piphi_network_zigbee2mqtt.mqtt_gateway import ManagedMqttGateway
 from piphi_network_zigbee2mqtt.routes.config import _runtime_config_payloads
 from piphi_network_zigbee2mqtt.schemas import DeviceConfig
 from piphi_network_zigbee2mqtt.state import apply_config, sidecar_store
 
 _EVIDENCE_SECRET = "managed-config-sync-test-secret-that-is-at-least-32-bytes"
+
+
+@pytest.fixture(autouse=True)
+def offline_gateway(monkeypatch):
+    gateway = ManagedMqttGateway(mqtt_module=DeterministicMqttModule())
+    monkeypatch.setattr(state, "mqtt_gateway", gateway)
+    yield
+    gateway.stop()
 
 
 def _managed_config_evidence(identity: str) -> dict[str, object]:

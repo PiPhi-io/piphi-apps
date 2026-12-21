@@ -58,6 +58,6 @@ CONFIG_SCHEMA: dict[str, Any] = {
 ENTITY_TEMPLATE: dict[str, Any] = {
     "entity_type": "camera",
     "capabilities": list(CAPABILITIES),
-    "available_commands": [{"id": "refresh", "label": "Refresh", "kind": "action"}],
+    "available_commands": [{"id": "refresh", "label": "Refresh", "kind": "action", "args_schema": {}}],
     "dashboard": {"allowed_widgets": ["tile", "stat", "button"], "default_widget": "tile"},
 }

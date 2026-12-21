@@ -34,7 +34,10 @@ async def test_oauth_and_provider_identities_do_not_escape_surfaces(
         DeviceConfig(id="privacy", oauth_subject=subject, access_token=token)
     )
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
+    ) as client:
         payloads = [
             state.registry.entries,
             (await client.get("/state")).json(),

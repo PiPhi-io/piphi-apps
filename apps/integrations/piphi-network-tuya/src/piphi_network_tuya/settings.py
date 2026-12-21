@@ -46,6 +46,11 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def runtime_port() -> int:
+    if os.getenv("PIPHI_RUNTIME_MODE") == "managed":
+        port = int(os.getenv("PORT", str(DEFAULT_RUNTIME_PORT)))
+        if not 1 <= port <= 65535:
+            raise ValueError("PORT must be between 1 and 65535")
+        return port
     raw_value = (
         os.getenv("PIPHI_RUNTIME_PORT")
         or os.getenv("PORT")

@@ -102,6 +102,12 @@ the configured registry, and record the immutable digest. Widget and binary
 packages use reviewed release commands and attach checksummed archives to the
 namespaced GitHub release.
 
+For an interrupted PiPhi-managed OCI release, `resume_digest` requires the
+version tag to resolve to that digest and an existing GitHub build attestation
+from `release-app.yml` on `main` for the exact digest and checkout commit.
+If the push completed before attestation failed, resume is blocked; use a fresh
+build instead. The namespaced GitHub release tag must still be absent.
+
 ## Registry-neutral image publishing
 
 The primary target is split into a registry host and repository namespace:

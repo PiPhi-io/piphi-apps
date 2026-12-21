@@ -120,7 +120,7 @@ async def test_core_restart_rehydrates_even_while_ap_is_offline(
 
     monkeypatch.setattr(state, "snapshot_fetcher", online)
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
-    config = DeviceConfig(id="restart-test", host="192.168.1.2")
+    config = DeviceConfig(id="restart-test", host="192.168.1.2", container_id="oepl-container")
     await state.apply_config(config)
     original_tag_ids = list(state.registry.get("restart-test")["tag_ids"])
     persisted_json = Path(os.environ["PIPHI_STATE_SNAPSHOT_PATH"]).read_text()
@@ -135,14 +135,16 @@ async def test_core_restart_rehydrates_even_while_ap_is_offline(
 
     monkeypatch.setattr(state, "snapshot_fetcher", offline)
 
-    async def fake_rehydrate(**kwargs) -> None:
-        core_snapshot = RuntimeConfigSnapshot(
-            container_id="restart-container", generation=7
-        ).model_copy(update={"configs": [config]})
-        await kwargs["apply_snapshot"](core_snapshot)
-
-    monkeypatch.setattr(lifecycle, "rehydrate_runtime_configs", fake_rehydrate)
-    await lifecycle.startup_sync("runtime", "client")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "fixture")
+    state.runtime.auth.update(container_id="oepl-container", internal_token="fixture")
+    Path(os.environ["PIPHI_CONFIG_SNAPSHOT_PATH"]).write_text(json.dumps({
+        "container_id": "oepl-container", "generation": 7,
+        "configs": [{"id": config.id, "host": config.host}],
+    }))
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(503))
+    ) as core:
+        await lifecycle.startup_sync(state.runtime, core)
     entry = state.registry.get("restart-test")
     restored = state.registry.state_snapshots["restart-test"]["state"]
     assert entry["tag_ids"] == original_tag_ids
@@ -206,10 +208,11 @@ async def test_persistence_failure_rolls_back_reconfiguration(
         raise OSError("disk unavailable")
 
     monkeypatch.setattr(state, "state_saver", fail_save)
-    with pytest.raises(OSError, match="disk unavailable"):
+    with pytest.raises(OSError, match="Snapshot write failed") as error:
         await state.apply_config(
             DeviceConfig(id="persist-rollback", host="192.168.1.2", alias="new")
         )
+    assert str(error.value.__cause__) == "disk unavailable"
     assert state.registry.get("persist-rollback")["alias"] == "old"
     assert len(state.registry.recent_events) == event_count
 

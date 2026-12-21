@@ -47,7 +47,7 @@
       "body": {
         "id": "demo-device",
         "alias": "Demo Device",
-        "simulation_mode": true
+        "token": "test-token"
       },
       "required_any_keys": [
         [

@@ -7,6 +7,8 @@ from urllib.parse import quote
 
 import httpx
 
+from .destination import check_capability, gateway_url
+
 MAX_DATA_ITEMS = 32
 MAX_DATA_BYTES = 512
 MAX_OBSERVATIONS = 256
@@ -125,8 +127,11 @@ class BleGatewayClient:
     """Authenticated async client for the PiPhi BLE gateway v1 consumer API."""
 
     def __init__(self, base_url: str, token: str, *, timeout_seconds: float = 10.0, transport: httpx.AsyncBaseTransport | None = None):
+        check_capability(token)
         self._client = httpx.AsyncClient(
-            base_url=base_url.rstrip("/"),
+            base_url=gateway_url(base_url),
+            trust_env=False,
+            follow_redirects=False,
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             timeout=httpx.Timeout(timeout_seconds),
             transport=transport,
@@ -178,7 +183,7 @@ class BleGatewayClient:
             raise CursorGap("observation cursor gap")
         if response.status_code in (401, 403):
             raise GatewayError("gateway authentication failed")
-        if response.is_error:
+        if not response.is_success:
             raise GatewayError(f"gateway returned HTTP {response.status_code}")
         if response.status_code == 204 or not response.content:
             return {}

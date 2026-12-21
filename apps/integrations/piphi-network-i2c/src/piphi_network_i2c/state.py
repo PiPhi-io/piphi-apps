@@ -41,7 +41,7 @@ MANIFEST_PATH = PACKAGE_MANIFEST_PATH if PACKAGE_MANIFEST_PATH.exists() else Pat
 MANIFEST = json.loads(MANIFEST_PATH.read_text())
 UI_CONFIG_SCHEMA = {
     "fields": [
-        {"name": "adapter", "label": "Adapter", "type": "select", "required": True, "options": ["mock"], "default": "mock"},
+        {"name": "adapter", "label": "Adapter", "type": "select", "required": True, "options": []},
         {"name": "adapter_id", "label": "Opaque adapter ID", "type": "text", "required": False},
         {"name": "bus", "label": "I2C Bus", "type": "number", "required": True, "default": 1},
         {"name": "address", "label": "Address", "type": "text", "required": False, "placeholder": "0x76"},
@@ -53,7 +53,7 @@ UI_CONFIG_SCHEMA = {
 
 
 class I2CSensorRuntimeConfig(RuntimeConfig):
-    adapter: Literal["mock"] = "mock"
+    adapter: Literal["mock"]
     adapter_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[a-z0-9_-]+$")
     bus: int = Field(default=1, ge=0, le=255, strict=True)
     address: str | int | None = None
@@ -100,13 +100,6 @@ def typed_snapshot_configs(snapshot: RuntimeConfigSnapshot) -> list[I2CSensorRun
     )
 
 
-def primary_config() -> I2CSensorRuntimeConfig:
-    entry = registry.primary_entry()
-    if entry is None:
-        return I2CSensorRuntimeConfig(id="i2c-dev", adapter="mock", sensor_model="bme280")
-    return I2CSensorRuntimeConfig.model_validate(entry["config"])
-
-
 def get_entry_or_404(config_id: str) -> dict[str, Any]:
     entry = registry.get(config_id)
     if entry is None:
@@ -125,7 +118,6 @@ def entry_for_config(config: I2CSensorRuntimeConfig) -> dict[str, Any]:
         "generic": 0x76,
     }
     address = sensor_config.address or default_addresses[sensor_config.sensor_model]
-    model = "bme280" if sensor_config.adapter == "mock" and sensor_config.sensor_model == "auto" else sensor_config.sensor_model
     device = {
         "id": config.device_id or f"i2c-{adapter_uid}-{address:02x}",
         "name": config.alias or "I2C Sensor",
@@ -134,7 +126,7 @@ def entry_for_config(config: I2CSensorRuntimeConfig) -> dict[str, Any]:
         "adapter": sensor_config.adapter,
         "bus": sensor_config.bus,
         "address": f"0x{address:02X}",
-        "model": model,
+        "model": sensor_config.sensor_model,
     }
     identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
     device_id = config.device_id or device.get("device_id") or identity["device_id"]
@@ -416,6 +408,6 @@ def diagnostics_payload() -> dict[str, Any]:
         "runtime_version": INTEGRATION_VERSION,
         "physical_qualification": "not_deployable",
         "adapter_operations": _operation_stats,
-        "supported_models": ["bme680", "bme280", "bmp280", "generic"],
+        "supported_models": [],
         "hardware": hardware_diagnostics(),
     }

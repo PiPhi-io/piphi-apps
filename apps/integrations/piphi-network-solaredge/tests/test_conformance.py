@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as dt
 import json
 from pathlib import Path
 from typing import Any
@@ -17,9 +18,12 @@ FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformanc
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "test-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-runtime-token")
+    monkeypatch.setattr("solar_edge.state.config_store.path", tmp_path / "configs.json")
     monkeypatch.setattr(service_module, "schedule_telemetry_delivery", lambda **_kwargs: None)
-    solaredge_service.client_factory = FakeSolarEdgeClient
+    monkeypatch.setattr(solaredge_service, "client_factory", FakeSolarEdgeClient)
     transport = httpx.ASGITransport(app=app)
     headers = dict(build_runtime_auth_headers(container_id="test-container", internal_token="test-runtime-token"))
     try:
@@ -49,7 +53,7 @@ class FakeSolarEdgeClient:
     async def read(self, *, include_summary: bool) -> SolarEdgeReading:
         return SolarEdgeReading(
             site_id=1234567, site_name="Home solar", site_status="Active",
-            last_update="2026-09-01 12:00:00", unit="kW",
+            last_update=dt.datetime.now(dt.timezone.utc).isoformat(), unit="kW",
             production_power_w=4200.0, consumption_power_w=1800.0,
             grid_power_w=-2400.0, battery_power_w=None, battery_soc_percent=None,
             today_energy_kwh=18.2, month_energy_kwh=410.0,

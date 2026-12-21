@@ -36,6 +36,7 @@ class DefaultFakeClient:
 
 @pytest.fixture(autouse=True)
 def configure_test_environment(monkeypatch):
+    monkeypatch.delenv("MIDEA_SIMULATION_MODE", raising=False)
     monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
 
     async def connect(**_kwargs):

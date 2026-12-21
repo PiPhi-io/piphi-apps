@@ -62,12 +62,14 @@ async def test_routes_fail_closed_except_health(monkeypatch: pytest.MonkeyPatch)
             assert (await client.get(path)).status_code == 401, path
         assert (await client.post("/config", json={})).status_code == 401
         assert (await client.post("/command", json={})).status_code == 401
-        headers = {"X-PiPhi-Integration-Token": "expected-token"}
+        headers = {"X-PiPhi-Integration-Token": "expected-token", "X-Container-Id": "unit"}
+        assert (await client.get("/state", headers=[*headers.items(), *headers.items()])).status_code == 401
+        assert (await client.get("/state", headers={"X-PiPhi-Integration-Token": "wrong"})).status_code == 401
         assert (await client.get("/diagnostics", headers=headers)).status_code == 200
 
 
 @pytest.mark.anyio
-async def test_diagnostics_do_not_expose_config_values(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_diagnostics_do_not_expose_config_values(monkeypatch: pytest.MonkeyPatch, runtime_headers) -> None:
     async def fake_fetch(*_args, **_kwargs):
         return TariffRates(12.5, None, "2026-11-28T12:30:00+00:00", "2026-11-28T12:00:00+00:00", fetched_at="2026-11-28T12:15:00+00:00")
 
@@ -75,7 +77,7 @@ async def test_diagnostics_do_not_expose_config_values(monkeypatch: pytest.Monke
     await state.apply_config(DeviceConfig(id="diagnostic-id", alias="private alias", product_code="AGILE-FLEX-22-11-25", tariff_code="E-1R-AGILE-FLEX-22-11-25-A"))
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        rendered = (await client.get("/diagnostics")).text
+        rendered = (await client.get("/diagnostics", headers=runtime_headers)).text
     assert "diagnostic-id" in rendered
     assert "private alias" not in rendered
     assert "AGILE-FLEX" not in rendered

@@ -22,7 +22,7 @@ def _route_path(path: str) -> str:
 
 
 def test_only_health_is_public_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("PIPHI_ALLOW_UNAUTHENTICATED", raising=False)
+    monkeypatch.setenv("PIPHI_ALLOW_UNAUTHENTICATED", "true")
     monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
     app = create_app()
     client = TestClient(app)
@@ -56,6 +56,27 @@ def test_runtime_token_is_checked_before_route_handling(
         "/contract",
         headers={"X-PiPhi-Integration-Token": "pfsense-runtime-token"},
     ).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("x-piphi-integration-token", "fake-runtime-token"),
+        ("X-PiPhi-Integration-Token", "other"),
+        ("Authorization", "Bearer other"),
+    ],
+)
+def test_ambiguous_credentials_rejected_before_dispatch(runtime_headers, extra):
+    client = TestClient(create_app())
+    response = client.post("/command", headers=[*runtime_headers.items(), extra])
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("header", ["X-Container-Id", "X-PiPhi-Idempotency-Key"])
+def test_duplicate_runtime_identity_rejected_before_dispatch(runtime_headers, header):
+    client = TestClient(create_app())
+    headers = [*runtime_headers.items(), (header, "one"), (header, "other")]
+    assert client.post("/command", headers=headers).status_code == 400
 
 
 @pytest.mark.anyio

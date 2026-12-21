@@ -6,29 +6,29 @@ from fastapi import FastAPI
 from piphi_runtime_kit_python import runtime_lifespan
 
 from . import runtime as runtime_module
+from .settings import reject_legacy_switches
 
 CORE_REQUEST_TIMEOUT_SECONDS = 10.0
 
 
 async def startup_sync(_runtime_context, core_http_client) -> None:
-    try:
-        persisted = runtime_module.config_store.load()
-        for raw_config in persisted.values():
+    reject_legacy_switches()
+    persisted = runtime_module.config_store.load()
+    runtime_module.config_sync.mark_generation(runtime_module.config_store.generation)
+    for config_id in persisted:
+        # Another entry for this account may already have rotated its tokens.
+        raw_config = runtime_module.config_store.load()[config_id]
+        try:
             await runtime_module.apply_config(runtime_module.AqaraCloudConfig.model_validate(raw_config))
-        if persisted:
-            runtime_module.logger.info(
-                "aqara_startup_restore_complete loaded=%s source=local",
-                len(persisted),
+        except Exception as exc:
+            runtime_module.logger.warning(
+                "aqara_startup_local_restore_failed error_type=%s",
+                type(exc).__name__,
             )
-    except Exception as exc:
-        runtime_module.logger.warning(
-            "aqara_startup_local_restore_failed error_type=%s",
-            type(exc).__name__,
-        )
     result = await runtime_module.starter.rehydrate_configs(
         client=core_http_client,
-        apply_snapshot=runtime_module.apply_runtime_config_snapshot,
-        config_model=runtime_module.AqaraCloudConfig,
+        apply_snapshot=runtime_module.apply_startup_snapshot,
+        config_model=runtime_module.RuntimeConfig,
         snapshot_model=runtime_module.RuntimeConfigSnapshot,
         timeout_seconds=CORE_REQUEST_TIMEOUT_SECONDS,
     )
@@ -70,6 +70,7 @@ async def shutdown_sync(_runtime_context) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    reject_legacy_switches()
     del app
     async with runtime_lifespan(
         runtime_module.runtime,

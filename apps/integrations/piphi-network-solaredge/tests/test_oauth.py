@@ -34,11 +34,11 @@ async def test_authorization_state_callback_exchange_rotation_and_revocation_con
         "client_id": ["client"], "scope": ["SITE_DATA DEVICE_DATA"],
         "redirect_uri": ["https://core.example/oauth/callback"], "state": [state],
     }
-    completed = await oauth.complete(state=state, code="one-use-code", site_id=1234567)
+    completed = await oauth.complete(state=state, code="one-use-code", site_id=1234567, container_id="container-one")
     assert completed.site_id == 1234567
     assert completed.tokens.expires_at == NOW + dt.timedelta(hours=2)
     with pytest.raises(SolarEdgeAuthenticationError):
-        await oauth.complete(state=state, code="replayed", site_id=1234567)
+        await oauth.complete(state=state, code="replayed", site_id=1234567, container_id="container-one")
     await oauth.revoke("access")
     bodies = [__import__("json").loads(item.content) for item in requests]
     assert bodies[0]["grant_type"] == "authorization_code"
@@ -56,7 +56,10 @@ async def test_expired_or_unknown_oauth_state_fails_before_network() -> None:
         http_client=http, clock=clock,
     )
     _, state = oauth.begin(config_id="config", container_id="container")
+    with pytest.raises(SolarEdgeAuthenticationError):
+        await oauth.complete(state=state, code="code", site_id=1, container_id="other")
+    _, state = oauth.begin(config_id="config", container_id="container")
     clock.advance(seconds=601)
     with pytest.raises(SolarEdgeAuthenticationError):
-        await oauth.complete(state=state, code="code", site_id=1)
+        await oauth.complete(state=state, code="code", site_id=1, container_id="container")
     await http.aclose()

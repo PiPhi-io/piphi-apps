@@ -15,6 +15,13 @@ from piphi_network_shelly.shelly_client import ShellySnapshot
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "ha"
 
 
+@pytest.fixture
+def managed_headers(monkeypatch):
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "shelly-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-secret")
+    return {"X-Container-Id": "shelly-container", "X-PiPhi-Integration-Token": "runtime-secret"}
+
+
 def load_ha_fixture(name: str = "2pm_gen3") -> ShellySnapshot:
     data = json.loads((FIXTURE_DIR / f"{name}.json").read_text())
     return ShellySnapshot(
@@ -42,6 +49,7 @@ class FakeShellyClient:
         self.snapshot_count = 0
         self.writes: list[tuple[int, bool]] = []
         self.fail_snapshot = False
+        self.fail_readback = False
         self.unexpected_snapshot_failures = 0
         self.fail_write = False
         self.preserve_write_state = False
@@ -60,17 +68,23 @@ class FakeShellyClient:
             raise RuntimeError("snapshot failed")
         return deepcopy(self.current)
 
-    async def set_switch(self, channel: int, on: bool) -> None:
+    async def set_switch(
+        self, channel: int, on: bool, *, expected_mac: str, on_dispatch: Callable[[], None]
+    ) -> ShellySnapshot:
+        on_dispatch()
         self.writes.append((channel, on))
+        if self.fail_readback:
+            self.fail_snapshot = True
         if self.fail_write:
             raise TimeoutError("write outcome unknown")
         if self.preserve_write_state:
-            return
+            return await self.snapshot()
         status = deepcopy(self.current.status)
         status[f"switch:{channel}"]["output"] = on
         self.current = ShellySnapshot(
             self.current.device_info, self.current.config, status, self.current.methods
         )
+        return await self.snapshot()
 
     async def close(self) -> None:
         self.closed = True

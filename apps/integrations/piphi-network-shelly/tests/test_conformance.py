@@ -182,6 +182,7 @@ async def test_restorable_profile_rehydrates_from_authenticated_core(
                 container_id=CONTAINER_ID,
                 integration_id="piphi-network-shelly",
                 config_data=config,
+                extra={"config_id": CONFIG_ID},
             )
         ]
     )
@@ -246,7 +247,7 @@ async def test_command_replay_rejections_and_unknown_write_outcome(
         missing = await harness.command(wrong_target)
         assert_command_failure(missing.json, retryable=False)
 
-        fake_clients[0].fail_snapshot = True
+        fake_clients[0].fail_readback = True
         uncertain = await harness.command(
             switch_command(on=True, key="uncertain-switch-write")
         )
@@ -257,6 +258,7 @@ async def test_command_replay_rejections_and_unknown_write_outcome(
         )
 
         fake_clients[0].fail_snapshot = False
+        fake_clients[0].fail_readback = False
         writes_before_restart = len(fake_clients[0].writes)
         first_after_write, replay_after_restart = await harness.command_restart_replay(
             switch_command(on=False, key="restart-persistent-switch")
@@ -347,6 +349,8 @@ async def test_outbound_core_contracts_and_cross_contract_consistency(
 
 @pytest.mark.anyio
 async def test_production_routes_fail_closed_without_runtime_auth(monkeypatch) -> None:
+    monkeypatch.delenv("PIPHI_CONTAINER_ID", raising=False)
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
     monkeypatch.setenv("PIPHI_ENV", "production")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -356,9 +360,9 @@ async def test_production_routes_fail_closed_without_runtime_auth(monkeypatch) -
 
 
 @pytest.mark.anyio
-async def test_manual_discovery_diagnostics_events_and_negative_commands() -> None:
+async def test_manual_discovery_diagnostics_events_and_negative_commands(managed_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=managed_headers) as client:
         discovered = await client.post(
             "/discover", json={"inputs": {"host": "192.168.1.50", "port": 80}}
         )

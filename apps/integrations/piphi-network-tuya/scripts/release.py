@@ -13,6 +13,7 @@ SETTINGS_PATH = ROOT / "src" / "piphi_network_tuya" / "settings.py"
 MANIFEST_PATH = ROOT / "src" / "manifest.json"
 EXPERIENCE_PATH = ROOT / "experiences" / "devices" / "package.source.json"
 APP_PATH = ROOT / "piphi-app.json"
+NATIVE_BUILD_PATH = ROOT / "native-build.json"
 
 PYPROJECT_VERSION_RE = re.compile(r'(?m)^(version\s*=\s*")([^"]+)(")$')
 SETTINGS_VERSION_RE = re.compile(r'(?m)^(INTEGRATION_VERSION\s*=\s*")([^"]+)(")$')
@@ -165,6 +166,7 @@ def main() -> None:
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     experience = json.loads(EXPERIENCE_PATH.read_text(encoding="utf-8"))
     app = json.loads(APP_PATH.read_text(encoding="utf-8"))
+    native = json.loads(NATIVE_BUILD_PATH.read_text(encoding="utf-8"))
 
     current_match = PYPROJECT_VERSION_RE.search(pyproject_text)
     if current_match is None:
@@ -215,6 +217,9 @@ def main() -> None:
     if not isinstance(package, dict):
         raise ValueError("piphi-app package metadata is missing")
     package["version"] = next_version_str
+    if native.get("package_id") != package["id"] or not isinstance(native.get("package_version"), str):
+        raise ValueError("Missing or mismatched Tuya native build metadata")
+    native["package_version"] = next_version_str
 
     PYPROJECT_PATH.write_text(pyproject_text, encoding="utf-8")
     SETTINGS_PATH.write_text(settings_text, encoding="utf-8")
@@ -223,6 +228,9 @@ def main() -> None:
         json.dumps(experience, indent=2) + "\n", encoding="utf-8"
     )
     APP_PATH.write_text(json.dumps(app, indent=2) + "\n", encoding="utf-8")
+    NATIVE_BUILD_PATH.write_text(
+        json.dumps(native, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
 
     print(next_version_str)
 

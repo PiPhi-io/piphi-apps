@@ -43,6 +43,26 @@ class PfSenseError(RuntimeError):
         self.retry_after_seconds = retry_after_seconds
 
 
+def require_service_acceptance(
+    result: object, service_name: str, *, service_id: int | None = None
+) -> dict[str, Any]:
+    if (
+        not isinstance(result, dict)
+        or result.get("status") is not True
+        or result.get("success", True) is not True
+        or result.get("error")
+        or str(result.get("name")).casefold() != service_name.casefold()
+        or (
+            service_id is not None
+            and (type(result.get("id")) is not int or result["id"] != service_id)
+        )
+    ):
+        raise PfSenseError(
+            "service_action_unconfirmed", remediation="verify_service_status"
+        )
+    return result
+
+
 @dataclass(slots=True)
 class PfSenseSnapshot:
     system: dict[str, Any]
@@ -90,6 +110,8 @@ class PfRestV2Client:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        # model_copy(update=...) bypasses Pydantic validators.
+        config.reject_simulation()
         verify: bool | str = config.ca_bundle_path or config.verify_tls
         self._collect_dhcp_leases = config.collect_dhcp_leases
         self._collect_vpn_status = config.collect_vpn_status
@@ -284,25 +306,27 @@ class PfRestV2Client:
 
     async def _service_action(self, service_name: str, action: str) -> dict[str, Any]:
         services = await self._get_list("/api/v2/status/services")
-        match = next(
-            (
-                service
-                for service in services
-                if str(service.get("name") or "").casefold() == service_name.casefold()
-            ),
-            None,
-        )
-        if match is None:
+        matches = [
+            service
+            for service in services
+            if str(service.get("name") or "").casefold() == service_name.casefold()
+        ]
+        if len(matches) != 1:
             raise PfSenseError(f"pfSense service is not available: {service_name}")
-        service_id = match.get("id")
-        if not isinstance(service_id, int):
+        service_id = matches[0].get("id")
+        if (
+            type(service_id) is not int
+            or service_id < 0
+            or sum(row.get("id") == service_id for row in services) != 1
+        ):
             raise PfSenseError(
                 f"pfSense returned no usable service ID for {service_name}"
             )
-        return await self._post_object(
+        result = await self._post_object(
             "/api/v2/status/service",
             {"id": service_id, "action": action},
         )
+        return require_service_acceptance(result, service_name, service_id=service_id)
 
     async def _get_object(self, path: str) -> dict[str, Any]:
         data = await self._get(path)
@@ -325,9 +349,26 @@ class PfRestV2Client:
         return [_structured_log_record(item) for item in data[:MAX_LOG_ROWS]]
 
     async def _post_object(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        data = await self._request("POST", path, payload=payload)
+        remediation = (
+            "verify_service_status"
+            if path == "/api/v2/status/service"
+            else "verify_outcome"
+        )
+        try:
+            data = await self._request("POST", path, payload=payload)
+        except PfSenseError as exc:
+            # A lost reply does not establish that the appliance skipped the write.
+            if exc.reason in {
+                "authentication_failed",
+                "permission_denied",
+                "request_rejected",
+                "endpoint_or_version_unsupported",
+                "tls_validation_failed",
+            }:
+                raise
+            raise PfSenseError(exc.reason, remediation=remediation) from exc
         if not isinstance(data, dict):
-            raise PfSenseError(f"pfSense returned an invalid object for {path}")
+            raise PfSenseError("invalid_write_response", remediation=remediation)
         return data
 
     async def _get(self, path: str) -> Any:
@@ -412,6 +453,22 @@ class PfRestV2Client:
             raise PfSenseError("invalid_json_response") from exc
         if not isinstance(decoded, dict) or "data" not in decoded:
             raise PfSenseError("invalid_api_envelope")
+        code = decoded.get("code", 200)
+        if (
+            decoded.get("status", "ok") != "ok"
+            or (
+                path == "/api/v2/status/service"
+                and (
+                    "status" not in decoded
+                    or decoded.get("response_id", "SUCCESS") != "SUCCESS"
+                )
+            )
+            or type(code) is not int
+            or not 200 <= code < 300
+            or decoded.get("success", True) is not True
+            or decoded.get("error")
+        ):
+            raise PfSenseError("api_success_unconfirmed")
         return decoded["data"]
 
 

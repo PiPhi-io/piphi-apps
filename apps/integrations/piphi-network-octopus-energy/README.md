@@ -4,6 +4,18 @@ Generated PiPhi integration runtime.
 
 ## Run locally
 
+Provision `PIPHI_INTEGRATION_ID` with Core's installed integration UUID before
+startup. Restart to change runtime identity. Provision `PIPHI_INTEGRATION_INTERNAL_TOKEN` and `PIPHI_CONTAINER_ID`. Send
+their values as `X-PiPhi-Integration-Token` and `X-Container-Id` on every route
+except `/health`. Supplied config and command scopes must agree with this identity.
+Refresh receipts use a v3 namespace scoped to the installed integration UUID
+and container in the existing SQLite ledger. Legacy and container-only v2
+receipts remain on disk but cannot satisfy a refresh.
+Unset `PIPHI_OCTOPUS_FAKE_API` before startup;
+any presence is rejected. On upgrade, version 1 snapshots retain configuration
+only because their rates have no source marker. Rates return after a successful
+provider refresh. Version 2 snapshots restore last-good rates as stale.
+
 ```bash
 pdm install -G dev
 pdm run uvicorn piphi_network_octopus_energy.main:app --reload --port 4212
@@ -72,6 +84,7 @@ requests are rejected at the configuration boundary.
 ```bash
 docker build -t ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0 .
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e PIPHI_INTEGRATION_INTERNAL_TOKEN -e PIPHI_CONTAINER_ID -e PIPHI_INTEGRATION_ID \
   --tmpfs /tmp:rw,noexec,nosuid,size=16m \
   -v piphi-octopus-energy-data:/var/lib/piphi/octopus -p 4212:4212 \
   ghcr.io/piphi-io/piphi-network-octopus-energy:0.2.0

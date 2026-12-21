@@ -40,8 +40,11 @@ def test_release_rejects_registry_drift(release_tree):
         validate_release(release_tree)
 
 
-def test_release_rejects_modified_widget_bundle(release_tree):
-    path = release_tree / "widgets/recently-added/dist/widget.js"
+@pytest.mark.parametrize(
+    "slug", ["recently-added", "continue-watching", "library-search", "plex-server-overview"]
+)
+def test_release_rejects_modified_widget_bundle(release_tree, slug):
+    path = release_tree / "widgets" / slug / "dist/widget.js"
     path.write_bytes(path.read_bytes() + b"\n// modified")
-    with pytest.raises(ValueError, match="integrity mismatch"):
+    with pytest.raises(ValueError, match=f"Widget integrity mismatch: {slug}$"):
         validate_release(release_tree)

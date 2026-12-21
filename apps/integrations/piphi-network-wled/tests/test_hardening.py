@@ -180,7 +180,8 @@ async def test_ambiguous_timeout_is_confirmed_only_by_readback(fake_client, monk
     entry["client"].segment = applied_then_slow
     try:
         result = await state.execute_command(entry, segment_id, "set_brightness", {"brightness": 73})
-        assert result["outcome"] == "confirmed_after_ambiguous_write"
+        assert result["outcome"] == "confirmed"
+        assert result["recovered_after_ambiguous_write"] is True
         assert result["state"]["segments"]["0"]["brightness"] == 73
 
         async def never_applied(_segment_id: int, **_kwargs: Any) -> None:

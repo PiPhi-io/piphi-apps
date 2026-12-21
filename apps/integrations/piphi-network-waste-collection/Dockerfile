@@ -17,5 +17,5 @@ USER 65532:65532
 VOLUME ["/app/data"]
 EXPOSE 4205
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4205/health', timeout=3).read()"]
-CMD ["pdm", "run", "python", "-m", "uvicorn", "piphi_network_waste_collection.main:app", "--host", "0.0.0.0", "--port", "4205"]
+  CMD ["pdm", "run", "python", "-c", "import json, urllib.request; from piphi_network_waste_collection.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["pdm", "run", "python", "-m", "piphi_network_waste_collection.main"]

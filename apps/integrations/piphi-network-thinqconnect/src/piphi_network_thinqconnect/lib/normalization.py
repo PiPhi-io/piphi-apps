@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from piphi_network_thinqconnect.lib.observation import TIME_METADATA
 from piphi_network_thinqconnect.lib.refrigerator import (
     REFRIGERATOR_DEVICE_TYPES,
     normalize_refrigerator_state,
@@ -409,17 +410,19 @@ def _append_command(
     )
 
 
-def _iter_scalars(value: Any, *, path: str = "") -> Iterable[tuple[str, Any]]:
+def _iter_scalars(value: Any, *, path: str = "", readings_only: bool = False) -> Iterable[tuple[str, Any]]:
     if isinstance(value, dict):
         for key, nested_value in value.items():
+            if readings_only and key in TIME_METADATA:
+                continue
             nested_key = slugify_token(key)
             next_path = f"{path}_{nested_key}".strip("_")
-            yield from _iter_scalars(nested_value, path=next_path)
+            yield from _iter_scalars(nested_value, path=next_path, readings_only=readings_only)
         return
     if isinstance(value, list):
         for index, nested_value in enumerate(value):
             next_path = f"{path}_{index}".strip("_")
-            yield from _iter_scalars(nested_value, path=next_path)
+            yield from _iter_scalars(nested_value, path=next_path, readings_only=readings_only)
         return
     yield path or "value", value
 
@@ -450,7 +453,10 @@ def _infer_unit(metric_name: str) -> str | None:
 def _extract_metrics(raw_status: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     metrics: dict[str, Any] = {}
     units: dict[str, str] = {}
-    for path, value in _iter_scalars(raw_status):
+    for path, value in _iter_scalars(raw_status, readings_only=True):
+        # Envelope time and canonical boolean switch have dedicated parsers.
+        if path in {"timestamp", "switch"}:
+            continue
         if isinstance(value, bool):
             continue
         if not isinstance(value, (int, float)):
@@ -1142,7 +1148,7 @@ def build_command_catalog(
             else "consequential"
         )
         definition["qualification"] = (
-            "not_applicable" if command_id == "refresh" else "simulator_only_unverified"
+            "not_applicable" if command_id == "refresh" else "blocked_unverified"
         )
     return deduped_commands, filtered_command_map
 
@@ -1279,6 +1285,16 @@ def derive_dashboard(device_class: str, capabilities: list[str]) -> dict[str, An
     }
 
 
+def _switch_state(status: dict[str, Any]) -> bool | None:
+    for key in ("is_on", "switch", "power", "operation"):
+        value = status.get(key)
+        if isinstance(value, bool):
+            return value
+        if value in ("ON", "OFF"):
+            return value == "ON"
+    return None
+
+
 def normalize_device_snapshot(
     *,
     raw_device: dict[str, Any],
@@ -1409,9 +1425,7 @@ def normalize_device_snapshot(
             "operation_state": status.get("operation_state") or status.get("operationState"),
             "job_state": status.get("current_state") or status.get("run_state"),
             "mode": status.get("mode") or status.get("current_mode"),
-            "is_on": status.get("is_on")
-            if isinstance(status.get("is_on"), bool)
-            else status.get("power") == "ON" or status.get("operation") == "ON",
+            "is_on": _switch_state(status),
         },
         "raw": {
             "device": raw_device,

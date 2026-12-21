@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
@@ -13,6 +14,12 @@ from piphi_network_android_tv.adb_sidecar_client import (
     AdbSidecarProtocolError,
 )
 from piphi_network_android_tv.schemas import DeviceConfig
+
+
+@pytest.fixture(autouse=True)
+def standalone_client(monkeypatch):
+    # These wire fixtures exercise standalone IDs; managed IDs use the ASGI pair.
+    monkeypatch.delenv("PIPHI_CONTAINER_ID", raising=False)
 
 
 def adb_config() -> DeviceConfig:
@@ -48,6 +55,44 @@ def snapshot_payload() -> dict[str, object]:
         "last_error_code": None,
         "config_id": "living-room-adb",
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["pending", "accepted", "snapshot", "cleanup-error"])
+async def test_cancelled_configuration_retires_accepted_target(phase):
+    blocked = asyncio.Event()
+    retired = []
+
+    class PendingResponse(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            blocked.set()
+            await asyncio.Event().wait()
+            yield b"{}"
+
+    async def handler(request):
+        if request.url.path == "/config":
+            if phase == "pending":
+                blocked.set()
+                await asyncio.Event().wait()
+            if phase == "accepted":
+                return httpx.Response(200, stream=PendingResponse())
+            return httpx.Response(200, json={"ok": True})
+        if request.url.path == "/v1/adb/snapshot":
+            return httpx.Response(200, stream=PendingResponse())
+        assert request.url.path == "/deconfigure"
+        retired.append(json.loads(request.content))
+        if phase == "cleanup-error":
+            raise httpx.RemoteProtocolError("synthetic failure")
+        return httpx.Response(200, json={"removed": True})
+
+    async with httpx.AsyncClient(base_url="http://sidecar", transport=httpx.MockTransport(handler)) as http:
+        client = AdbSidecarClient(token="internal-token", client=http)
+        task = asyncio.create_task(client.configure(adb_config()))
+        await asyncio.wait_for(blocked.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert retired == ([] if phase == "pending" else [{"config_id": "living-room-adb"}])
 
 
 @pytest.mark.anyio
@@ -110,7 +155,9 @@ async def test_configure_refresh_key_and_remove_use_only_opaque_target() -> None
             )
         if request.url.path == "/deconfigure":
             assert json.loads(request.content) == {"config_id": "living-room-adb"}
-            return httpx.Response(200, json={"removed": True})
+            return httpx.Response(200, json={
+                "status": "deconfigured", "config_id": "living-room-adb", "removed": True,
+            })
         raise AssertionError(f"unexpected request: {request.method} {request.url}")
 
     http = httpx.AsyncClient(
@@ -225,7 +272,9 @@ async def test_key_reacquires_changed_lease_before_single_execute() -> None:
 
 
 @pytest.mark.anyio
-async def test_client_fails_closed_for_missing_auth_and_unknown_lease() -> None:
+async def test_client_fails_closed_for_missing_auth_and_unknown_lease(monkeypatch) -> None:
+    monkeypatch.delenv("PIPHI_ANDROID_ADB_SIDECAR_TOKEN", raising=False)
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", raising=False)
     client = AdbSidecarClient(
         token="",
         client=httpx.AsyncClient(

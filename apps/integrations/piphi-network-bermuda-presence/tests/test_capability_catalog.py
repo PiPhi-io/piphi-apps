@@ -126,7 +126,7 @@ async def test_config_apply_emits_the_implemented_behavior_event(monkeypatch) ->
                 json={
                     "id": config_id,
                     "gateway_url": "http://127.0.0.1:9",
-                    "api_token": "test-token",
+                    "api_token": "test-consumer-capability",
                     "consumer_id": config_id,
                     "selected_device_handles": ["ble_00000000000000000000000000000001"],
                     "receivers": [{"receiver_id": "r1", "area_id": "lab", "area_name": "Lab"}],

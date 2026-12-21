@@ -30,5 +30,5 @@ USER 10001:10001
 VOLUME ["/var/lib/piphi"]
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["python", "-c", "import json, urllib.request; json.load(urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3))"]
-CMD ["uvicorn", "piphi_network_kaiterra_api.main:app", "--host", "0.0.0.0", "--port", "8090", "--no-access-log"]
+  CMD ["python", "-c", "import json, urllib.request; from piphi_network_kaiterra_api.settings import runtime_port; json.load(urllib.request.urlopen(f'http://127.0.0.1:{runtime_port()}/health', timeout=3))"]
+CMD ["python", "-m", "piphi_network_kaiterra_api.main"]

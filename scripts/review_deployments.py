@@ -20,6 +20,8 @@ from deployment_options import validate_deployment_options, validate_deployment_
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = ROOT / "docs/deployment-decisions.json"
 BASELINE = ROOT / "docs/deployment-baseline.json"
+# UTF-8/LF digest recorded in deployment-review.json before explicit runtime kinds.
+OMITTED_KIND_BASELINE_SHA256 = "dee0c450067f2be3f91e40dc2e467da5fbb0e942bf26b66b1212fbae717dcb04"
 CATEGORIES = {"native-preferred", "docker-preferred", "either", "hardware-dependent", "implementation-blocked"}
 EXTRA_INPUTS = {
     "piphi-network-android-tv": ["src/piphi_network_android_tv/state.py", "tests/test_install_contract.py"],
@@ -264,7 +266,21 @@ def preference_source_evidence(baseline):
     return evidence
 
 
+def matches_omitted_kind_baseline(original, record):
+    """Prove the exact historical record and every field except the new kind."""
+    historical = dict(original)
+    del historical["kind"]
+    if semantic_sha(historical) != record["preserved_manifest_sha256"]:
+        return False
+    text = BASELINE.read_text(encoding="utf-8")
+    if sha(text.encode()) != OMITTED_KIND_BASELINE_SHA256:
+        return False
+    return record in json.loads(text)["packages"].values()
+
+
 def verify_preserved(manifest, record, *, expected_options=None):
+    if record.get("kind") not in ("integration", "platform_service") or manifest.get("kind") != record["kind"]:
+        raise ValueError(f"Missing or mismatched manifest kind: {record['manifest']}")
     original = dict(manifest)
     original.pop("deployment_review", None)
     if record["existing_options"] is None:
@@ -276,7 +292,10 @@ def verify_preserved(manifest, record, *, expected_options=None):
         if original.get("deployment_options") != expected_options:
             raise ValueError("Unreviewed existing execution-option change")
         original["deployment_options"] = record["existing_options"]
-    if semantic_sha(original) != record["preserved_manifest_sha256"]:
+    if (
+        semantic_sha(original) != record["preserved_manifest_sha256"]
+        and not matches_omitted_kind_baseline(original, record)
+    ):
         raise ValueError(f"Unreviewed non-deployment change: {record['manifest']}")
 
 
@@ -337,6 +356,8 @@ def reviewed_package_records(policy, baseline):
         manifest = json.loads(source[original["manifest"]])
         if manifest.get("id") != original["id"]:
             raise ValueError("Package review cannot replace a package identity")
+        if manifest.get("kind") != original["kind"]:
+            raise ValueError("Package review requires the pinned manifest kind")
         preserved = dict(manifest)
         preserved.pop("deployment_review", None)
         records[folder] = {

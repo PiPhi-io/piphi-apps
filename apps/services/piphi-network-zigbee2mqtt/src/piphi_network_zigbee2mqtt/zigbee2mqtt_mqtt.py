@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 import uuid
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -18,6 +19,8 @@ from .bridge_models import (
     Zigbee2MqttDevice,
 )
 from .broker_health import parse_mqtt_endpoint
+from .commissioning import RemovalIntent
+from .settings import validate_transport
 
 
 class Zigbee2MqttMqttError(RuntimeError):
@@ -155,6 +158,7 @@ class Zigbee2MqttMqttClient:
         return await asyncio.to_thread(self._read_json_topic_sync, topic=topic)
 
     def _read_json_topic_sync(self, *, topic: str) -> Any:
+        validate_transport()
         mqtt_module = self._mqtt_module or _load_paho_mqtt()
         client_id = f"piphi-z2m-read-{uuid.uuid4()}"
         response_event = threading.Event()
@@ -203,9 +207,19 @@ class Zigbee2MqttMqttClient:
         request_topic: str,
         response_topic: str,
         payload: dict[str, Any],
+        removal: RemovalIntent | None = None,
+        still_current: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
+        validate_transport()
+        if removal is not None or any(
+            f"/bridge/{direction}/device/remove" in topic.lower()
+            for topic in (request_topic, response_topic)
+            for direction in ("request", "response")
+        ):
+            raise Zigbee2MqttMqttError("Device removal is offline only")
         mqtt_module = self._mqtt_module or _load_paho_mqtt()
         transaction = str(uuid.uuid4())
+        attempted = False
         request_payload = {**payload, "transaction": transaction}
         response_event = threading.Event()
         response_payload: dict[str, Any] = {}
@@ -225,23 +239,39 @@ class Zigbee2MqttMqttClient:
             client.subscribe(response_topic)
 
         def on_subscribe(client, _userdata, _mid, _reason_codes=None, _properties=None):
+            nonlocal attempted
+            # A reconnect can deliver another SUBACK after an ambiguous publish.
+            if attempted or response_event.is_set():
+                return
+            if not _reason_codes or any(_reason_code_failed(code) for code in _reason_codes):
+                error.append("mqtt_subscription_failed")
+                response_event.set()
+                return
+            if still_current is not None and not still_current():
+                error.append("stale_binding")
+                response_event.set()
+                return
+            attempted = True
             client.publish(request_topic, json.dumps(request_payload, separators=(",", ":")))
 
         def on_message(_client, _userdata, message):
+            if (
+                not attempted or response_event.is_set()
+                or message.topic != response_topic or message.retain
+            ):
+                return
             try:
                 decoded = json.loads(message.payload.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                error.append(f"invalid_json_response:{exc}")
-                response_event.set()
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 return
-            if not isinstance(decoded, dict):
-                error.append("unexpected_response_shape")
-                response_event.set()
+            if (
+                not isinstance(decoded, dict)
+                or decoded.get("transaction") != transaction
+                or decoded.get("status") not in ("ok", "error")
+                or not isinstance(decoded.get("data"), dict)
+            ):
                 return
-            response_transaction = _response_transaction(decoded)
-            if response_transaction and response_transaction != transaction:
-                return
-            response_payload.update(decoded)
+            response_payload["value"] = decoded
             response_event.set()
 
         client.on_connect = on_connect
@@ -277,14 +307,7 @@ def resolve_mqtt_settings(
 
 
 def _load_paho_mqtt():
-    import os
-
-    if os.getenv("PIPHI_ZIGBEE2MQTT_TRANSPORT", "").lower() == "fake":
-        if os.getenv("PIPHI_ENV", "").lower() == "production":
-            raise Zigbee2MqttMqttError("The deterministic MQTT transport is forbidden in production.")
-        from .simulation import DeterministicMqttModule
-
-        return DeterministicMqttModule()
+    validate_transport()
     try:
         import paho.mqtt.client as mqtt
     except ImportError as exc:

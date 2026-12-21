@@ -4,22 +4,18 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python import (
-    RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
-    validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
 from ..schemas import DeviceConfig
-from ..runtime_auth import authorize_runtime_request
+from ..runtime_auth import ScopedSnapshot
 from ..security import safe_error_code
 from ..state import (
     apply_config,
-    config_sync,
+    reconcile_snapshot,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
@@ -27,10 +23,7 @@ router = APIRouter(tags=["config"])
 
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    authorize_runtime_request(
-        request, allow_bootstrap=True, payload_container_id=payload.container_id
-    )
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    payload = payload.model_copy(update={"container_id": request.state.container_id})
     try:
         await apply_config(payload)
     except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as exc:
@@ -49,38 +42,35 @@ async def configure(payload: DeviceConfig, request: Request):
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    authorize_runtime_request(
-        request, allow_bootstrap=True, payload_container_id=snapshot.container_id
-    )
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
-    return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
-        active_config_ids=registry.ids(),
-        apply_config=apply_config,
-        remove_config=remove_config,
-        get_active_config_ids=registry.ids,
-    )
+async def sync_config(snapshot: ScopedSnapshot):
+    return await reconcile_snapshot(snapshot.bind_configs())
 
 
 @router.post("/deconfigure")
-async def deconfigure(payload: dict[str, Any], request: Request):
-    authorize_runtime_request(request)
-    config_id = payload.get("config_id") or payload.get("configId")
-    if not config_id:
+async def deconfigure(payload: dict[str, Any]):
+    if "config_id" not in payload and "configId" not in payload:
         return {"ok": False, "reason": "missing config_id"}
-    removed = await remove_config(str(config_id))
-    return build_config_remove_response(
-        config_id=str(config_id),
-        removed=removed,
-        metadata={"remaining_configs": registry.ids()},
-    )
+    return await _remove_matching(payload.get("config_id", payload.get("configId")), payload)
 
 
 @router.post("/deconfigure/{config_id}")
 async def deconfigure_by_path(config_id: str, request: Request):
-    authorize_runtime_request(request)
+    # Runtime authentication already checked raw JSON and duplicate keys.
+    payload = await request.json() if await request.body() else {}
+    return await _remove_matching(config_id, payload)
+
+
+async def _remove_matching(config_id: object, payload: object):
+    if not isinstance(config_id, str) or not config_id or config_id != config_id.strip():
+        raise HTTPException(422, "Invalid configuration identity")
+    # Only the request and Core's config envelope carry target aliases.
+    # Point, composite and other nested provider IDs are independent.
+    if not isinstance(payload, dict) or not isinstance(payload.get("config", {}), dict):
+        raise HTTPException(422, "Invalid configuration envelope")
+    for envelope in (payload, payload.get("config", {})):
+        for key in ("id", "config_id", "configId"):
+            if key in envelope and envelope[key] != config_id:
+                raise HTTPException(422, "Conflicting configuration identity")
     removed = await remove_config(config_id)
     return build_config_remove_response(
         config_id=config_id,

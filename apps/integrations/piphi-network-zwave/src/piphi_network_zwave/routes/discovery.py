@@ -14,7 +14,9 @@ router = APIRouter(tags=["discovery"])
 async def discover(payload: IntegrationDiscoveryRequest | None = None):
     del payload
     try:
-        snapshot = await state.client_factory().snapshot()
+        async with state.controller_lock():
+            snapshot = await state.client_factory().snapshot()
+            state.check_controller(snapshot)
     except SidecarError:
         return build_discovery_response([])
     controller = snapshot.get("controller") if isinstance(snapshot.get("controller"), dict) else {}

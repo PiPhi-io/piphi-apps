@@ -6,7 +6,7 @@ import test from "node:test";
 
 import type { EventMessage } from "@matter-server/ws-client";
 
-import { MatterJsBackend, toPublicMatterEvent } from "../src/matterjs-backend.js";
+import { managedServerEnvironment, MatterJsBackend, toPublicMatterEvent } from "../src/matterjs-backend.js";
 import type { MatterSettings } from "../src/settings.js";
 
 async function disconnectedBackend(): Promise<MatterJsBackend> {
@@ -24,6 +24,14 @@ async function disconnectedBackend(): Promise<MatterJsBackend> {
   };
   return new MatterJsBackend(settings);
 }
+
+test("managed environment keeps OS and BLE settings without PiPhi credentials", () => {
+  const env = managedServerEnvironment({
+    PATH: "bin", NOBLE_BINDINGS: "dbus", PIPHI_INTEGRATION_INTERNAL_TOKEN: "core", PIPHI_MATTER_SIDECAR_TOKEN: "service",
+    PIPHI_SERVICE_BINDINGS: "private", NODE_OPTIONS: "unrelated", OTHER_SECRET: "private",
+  });
+  assert.deepEqual(env, { PATH: "bin", NOBLE_BINDINGS: "dbus", NODE_ENV: "production" });
+});
 
 test("disconnected backend operations consistently fail closed", async () => {
   const backend = await disconnectedBackend();
@@ -60,8 +68,8 @@ test("disconnected backend operations consistently fail closed", async () => {
     /Unsupported Matter command: unlock/,
   );
   await assert.rejects(
-    backend.invoke("1234", 1, "toggle", { unexpected: true }),
-    /toggle does not accept arguments/,
+    backend.invoke("1234", 1, "turn_on", { unexpected: true }),
+    /turn_on does not accept arguments/,
   );
 
   const listener = () => undefined;

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -12,10 +14,6 @@ from piphi_runtime_kit_python import (
     SQLiteAutomationIdempotencyStore,
     build_event_ingest_response,
 )
-from piphi_runtime_kit_python.fastapi import (
-    dispatch_automation_action_from_fastapi,
-    sync_runtime_auth_from_fastapi_request,
-)
 
 from ..state import (
     append_runtime_event,
@@ -23,7 +21,6 @@ from ..state import (
     refresh_all_entries,
     refresh_entry,
     registry,
-    runtime,
 )
 
 router = APIRouter(tags=["commands"])
@@ -51,10 +48,6 @@ SUPPORTED_CAPABILITIES = {
 }
 
 
-def _payload_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
 def _structured_error(status_code: int, code: str, message: str) -> None:
     raise HTTPException(
         status_code=status_code,
@@ -62,14 +55,59 @@ def _structured_error(status_code: int, code: str, message: str) -> None:
     )
 
 
-def _target_value(payload: dict[str, Any], key: str) -> str:
-    target = _payload_dict(payload.get("target"))
-    return str(target.get(key) or "").strip()
+def _resolve_target(payload: dict[str, Any], command: str) -> dict[str, Any] | None:
+    target = payload.get("target", {})
+    if not isinstance(target, dict):
+        _structured_error(400, "invalid_target", "Expected a target object")
+    fields = {
+        "config_id": "config_id", "configId": "config_id",
+        "device_id": "device_id", "deviceId": "device_id",
+        "entity_id": "device_id", "entityId": "device_id",
+        "station_id": "station_id", "stationId": "station_id",
+    }
+    selectors = [
+        (field, source[key])
+        for source in (payload, target)
+        for key, field in fields.items() if source.get(key) is not None
+    ]
+    if command == "sync_cloud":
+        if "target" not in payload and not fields.keys() & payload.keys():
+            if not registry.entries:
+                _structured_error(404, "no_stations", "No configured stations")
+            return None
+        # Core sends a paired target. Never broaden a partial target into a bulk read.
+        if not (target.get("config_id") or target.get("configId")) or not (
+            target.get("device_id") or target.get("deviceId")
+        ):
+            _structured_error(400, "invalid_target", "Cloud sync requires a config and device pair")
+    if not selectors:
+        _structured_error(400, "missing_target", "Specify one configured station")
+    matches = [
+        entry for entry in registry.entries.values()
+        if all(entry[field] == value for field, value in selectors)
+    ]
+    if len(matches) != 1:
+        _structured_error(404, "unknown_target", "Unknown or ambiguous WeatherXM station")
+    return matches[0]
 
 
 def _resolve_command_name(payload: dict[str, Any]) -> str:
     raw_command = str(payload.get("command") or payload.get("capability_id") or "").strip()
     return COMMAND_ALIASES.get(raw_command, raw_command)
+
+
+def _scoped_key(request: Request, payload: dict[str, Any], entry: dict[str, Any] | None) -> str | None:
+    # The kit scopes a ledger key by command only. A replay must never return
+    # another station's result, including after the sync membership changes.
+    key = request.headers.get("X-PiPhi-Idempotency-Key", "").strip() or str(
+        payload.get("idempotency_key") or ""
+    ).strip()
+    if not key:
+        return None
+    entries = [entry] if entry else registry.entries.values()
+    stations = sorted((item["config_id"], item["device_id"], item["station_id"]) for item in entries)
+    scope = json.dumps([request.state.container_id, "single" if entry else "all", stations, key])
+    return hashlib.sha256(scope.encode()).hexdigest()
 
 
 def _validate_capabilities(payload: dict[str, Any]) -> None:
@@ -92,23 +130,32 @@ async def _execute_registered_command(
     action_request: AutomationActionRequest,
 ) -> AutomationActionResult:
     extras = action_request.model_extra or {}
-    device_id = str(action_request.device_id or "demo-device")
-    config_id = str(action_request.config_id or device_id)
-    entry = registry.get(config_id) or {
-        "device_id": device_id,
-        "config_id": config_id,
-    }
+    device_id = action_request.device_id
+    config_id = action_request.config_id
+    entry = registry.get(config_id) if config_id else None
     try:
-        refreshed_state = None
-        if action_request.command == "sync_cloud":
+        if action_request.command == "sync_cloud" and config_id is None:
             refreshed_state = await refresh_all_entries()
-        elif action_request.command == "refresh" and registry.get(config_id):
+            results = refreshed_state
+        elif entry and entry["device_id"] == device_id and entry["station_id"] == extras.get("station_id"):
             refreshed_state = await refresh_entry(entry)
-    except Exception as exc:
+            results = [refreshed_state]
+        else:
+            return AutomationActionResult.failure("Station changed", metadata={"status_code": 404})
+    except Exception:
         return AutomationActionResult.failure(
-            str(exc),
+            "WeatherXM refresh failed",
             retryable=True,
             metadata={"status_code": 503},
+        )
+    if not results or any(result.get("available") is not True for result in results):
+        return AutomationActionResult.failure(
+            "WeatherXM readings unavailable or stale", retryable=True, metadata={"status_code": 503}
+        )
+    if entry is None:
+        return AutomationActionResult.success(
+            {"ok": True, "command": action_request.command, "state": refreshed_state,
+             "contract_version": extras.get("contract_version")}
         )
     target = extras.get("target") if isinstance(extras.get("target"), dict) else {}
     event = append_runtime_event(
@@ -120,7 +167,7 @@ async def _execute_registered_command(
             "entity_id": action_request.entity_id,
             "args": action_request.args,
             "target": target,
-            "refreshed": refreshed_state is not None,
+            "refreshed": True,
         },
     )
     response = build_event_ingest_response(event)
@@ -146,7 +193,6 @@ for _command_name in sorted(commands):
 
 @router.post("/command")
 async def command(payload: dict[str, Any], request: Request):
-    sync_runtime_auth_from_fastapi_request(runtime, request)
     command_name = _resolve_command_name(payload)
     if not command_name:
         _structured_error(400, "missing_command", "Missing command")
@@ -154,19 +200,19 @@ async def command(payload: dict[str, Any], request: Request):
         _structured_error(400, "unsupported_command", f"Unsupported command: {command_name}")
     _validate_capabilities(payload)
 
-    device_id = str(payload.get("device_id") or _target_value(payload, "device_id") or "demo-device")
-    config_id = str(payload.get("config_id") or _target_value(payload, "config_id") or device_id)
+    entry = _resolve_target(payload, command_name)
     params = payload.get("params") or payload.get("args") or {}
     if not isinstance(params, dict):
         _structured_error(400, "invalid_params", "Command params must be an object")
-    result = await dispatch_automation_action_from_fastapi(
-        automation_registry,
-        request,
+    result = await automation_registry.dispatch(
         {
             **payload,
+            "idempotency_key": _scoped_key(request, payload, entry),
             "command": command_name,
-            "config_id": config_id,
-            "device_id": device_id,
+            "container_id": request.state.container_id,
+            "config_id": entry["config_id"] if entry else None,
+            "device_id": entry["device_id"] if entry else None,
+            "station_id": entry["station_id"] if entry else None,
             "args": params,
         },
     )

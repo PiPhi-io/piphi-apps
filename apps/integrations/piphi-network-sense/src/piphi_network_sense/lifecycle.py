@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from piphi_runtime_kit_python import RuntimeConfig, rehydrate_runtime_configs, runtime_lifespan
 
 from .schemas import DeviceConfig
-from .state import apply_config, config_sync, registry, remove_config, runtime, sense_service
+from .state import apply_config, config_sync, registry, remove_config, runtime, runtime_authorized, sense_service
 
 
 async def _apply_rehydrated_config(config: RuntimeConfig) -> None:
@@ -15,6 +15,10 @@ async def _apply_rehydrated_config(config: RuntimeConfig) -> None:
 
 
 async def startup_sync(runtime_context, client) -> None:
+    # The SDK applies the mounted snapshot before checking Core request auth.
+    if not runtime_authorized(runtime_context):
+        return
+
     async def apply_snapshot(snapshot) -> None:
         await config_sync.apply_snapshot(
             snapshot=snapshot,

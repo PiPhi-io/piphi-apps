@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 import struct
 from pathlib import Path
 
@@ -36,6 +37,11 @@ class FakeWriter:
         return None
 
 
+async def loopback_result(host, port, **kwargs):
+    assert host == "127.0.0.1"
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port))]
+
+
 @pytest.mark.anyio
 async def test_reads_only_configured_holding_register(
     monkeypatch: pytest.MonkeyPatch,
@@ -49,6 +55,7 @@ async def test_reads_only_configured_holding_register(
         assert (host, port) == ("127.0.0.1", 1502)
         return reader, writer
 
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", loopback_result)
     monkeypatch.setattr(asyncio, "open_connection", connect)
     reading = await read_holding_register("127.0.0.1:1502", 42, 7)
     assert (reading.address, reading.value) == (42, 0x1234)
@@ -68,6 +75,7 @@ async def test_modbus_exception_is_not_a_reading(
     async def connect(_host: str, _port: int):
         return reader, writer
 
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", loopback_result)
     monkeypatch.setattr(asyncio, "open_connection", connect)
     with pytest.raises(ValueError, match="rejected"):
         await read_holding_register("127.0.0.1", 0)
@@ -94,6 +102,24 @@ async def test_invalid_address_and_unit_never_connect(
         await read_holding_register("127.0.0.1", 65536)
     with pytest.raises(ValueError, match="Unit"):
         await read_holding_register("127.0.0.1", 0, 0)
+
+
+@pytest.mark.anyio
+async def test_register_apply_refreshes_without_reacquiring_target(monkeypatch):
+    config = DeviceConfig(id="register-apply", host="127.0.0.1", register_address=42)
+    calls = []
+
+    async def read(host, address, unit):
+        calls.append((host, address, unit))
+        return HoldingRegister(address, 1234)
+
+    monkeypatch.setattr(state, "read_holding_register", read)
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **kwargs: None)
+    try:
+        await state.apply_config(config)
+        assert calls == [("127.0.0.1", 42, 1)]
+    finally:
+        await state.remove_config(config.id)
 
 
 @pytest.mark.anyio
@@ -130,10 +156,10 @@ async def test_runtime_publishes_real_register_value_and_fails_closed(
 
 
 @pytest.mark.anyio
-async def test_unconfigured_runtime_has_no_demo_entity() -> None:
+async def test_unconfigured_runtime_has_no_demo_entity(core_headers) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver", headers=core_headers
     ) as client:
         entities = (await client.get("/entities")).json()["entities"]
         assert all(entity["id"] != "demo-device" for entity in entities)

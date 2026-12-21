@@ -1,3 +1,15 @@
+import { PassThrough } from "node:stream";
+export class SerialPeer extends PassThrough {
+    isOpen = false;
+    open(callback) {
+        this.isOpen = true;
+        callback(null);
+    }
+    close(callback) {
+        this.isOpen = false;
+        callback(null);
+    }
+}
 function buildSentence(body) {
     const checksum = [...body]
         .reduce((accumulator, character) => accumulator ^ character.charCodeAt(0), 0)

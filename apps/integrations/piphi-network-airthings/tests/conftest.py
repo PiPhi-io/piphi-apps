@@ -73,7 +73,9 @@ def fake_cloud_client() -> FakeAirthingsCloudClient:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _reset_runtime(fake_cloud_client: FakeAirthingsCloudClient) -> AsyncIterator[None]:
+async def _reset_runtime(fake_cloud_client: FakeAirthingsCloudClient, monkeypatch) -> AsyncIterator[None]:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container-1")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "runtime-token-1")
     del fake_cloud_client
     await reset_runtime_state()
     yield

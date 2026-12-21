@@ -2,44 +2,40 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from piphi_runtime_kit_python import (
     RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
-    validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
+from ..runtime_auth import scoped_config, scoped_snapshot
 from ..schemas import DeviceConfig
 from ..state import (
     apply_config,
     config_sync,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
 
 
 @router.post("/config")
-async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+async def configure(payload: DeviceConfig):
+    payload = scoped_config(payload)
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
         container_id=payload.container_id,
-        metadata={"host": payload.host, "alias": payload.alias},
+        metadata={"host": getattr(payload, "host", None), "alias": payload.alias},
     )
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
+async def sync_config(snapshot: RuntimeConfigSnapshot):
     return await config_sync.apply_snapshot(
-        snapshot=snapshot.model_copy(update={"configs": typed_configs}),
+        snapshot=scoped_snapshot(snapshot),
         active_config_ids=registry.ids(),
         apply_config=apply_config,
         remove_config=remove_config,

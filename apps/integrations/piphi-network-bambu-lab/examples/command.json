@@ -3,7 +3,7 @@
   "command": "refresh",
   "target": {
     "config_id": "bambu-printer",
-    "device_id": "bambu-printer",
+    "device_id": "piphi-network-bambu-lab:ced0bc7ce1d0bba40ed3",
     "entity_id": null
   },
   "params": {},

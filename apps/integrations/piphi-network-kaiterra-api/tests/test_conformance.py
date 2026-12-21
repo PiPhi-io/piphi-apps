@@ -1,18 +1,17 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from datetime import UTC, datetime
-
 from conftest import RUNTIME_HEADERS
+
 from piphi_network_kaiterra_api import state
 from piphi_network_kaiterra_api.kaiterra import KaiterraDeviceMetadata, KaiterraReading
 from piphi_network_kaiterra_api.main import app
-
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformance.json").read_text())
 
@@ -28,7 +27,7 @@ async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
             return KaiterraReading(
                 metrics={"co2_ppm": 500, "connected": True},
                 units={"co2_ppm": "ppm"}, latest_timestamp=now.isoformat(),
-                latency_ms=1, observed_at=now,
+                latency_ms=1, observed_at=now, metric_times={"co2_ppm": now},
             )
 
         async def device_metadata(self, _udid):

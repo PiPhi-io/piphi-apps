@@ -4,19 +4,17 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 from piphi_runtime_kit_python import (
-    RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
+from ..runtime_auth import ScopedSnapshot
 from ..schemas import DeviceConfig
 from ..state import (
     apply_config,
     apply_runtime_config_snapshot,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
@@ -24,7 +22,9 @@ router = APIRouter(tags=["config"])
 
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    payload = payload.model_copy(update={
+        "container_id": request.state.container_id, "integration_id": request.state.integration_id
+    })
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
@@ -34,14 +34,14 @@ async def configure(payload: DeviceConfig, request: Request):
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    return await apply_runtime_config_snapshot(snapshot)
+async def sync_config(snapshot: ScopedSnapshot, request: Request):
+    return await apply_runtime_config_snapshot(snapshot.bind_configs(request.state.integration_id))
 
 
 @router.post("/deconfigure")
 async def deconfigure(payload: dict[str, Any]):
-    config_id = payload.get("config_id") or payload.get("configId")
+    item = payload.get("config", payload)
+    config_id = item.get("config_id") or item.get("configId") or item.get("id")
     if not config_id:
         return {"ok": False, "reason": "missing config_id"}
     removed = await remove_config(str(config_id))

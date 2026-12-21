@@ -161,6 +161,20 @@ def test_refrigerator_behaviors_cover_reviewed_safe_state_surface() -> None:
     }.issubset(condition_fields)
 
 
+def test_discovery_and_ui_require_pat_without_simulation_switch() -> None:
+    import asyncio
+
+    from piphi_network_thinqconnect.contract.ui_schema.router import get_ui_schema
+
+    schema = asyncio.run(get_ui_schema())["schema"]
+    assert "simulation_mode" not in schema["properties"]
+    assert "access_token" in schema["required"]
+    for platform in _load_json("src/manifest.json")["runtime"].values():
+        inputs = {field["name"]: field for field in platform["discovery"]["inputs"]}
+        assert "simulation_mode" not in inputs
+        assert inputs["access_token"]["required"] is True
+
+
 def test_push_opt_in_is_declared_by_runtime_and_manifest() -> None:
     manifest = _load_json("src/manifest.json")
     platform_inputs = [

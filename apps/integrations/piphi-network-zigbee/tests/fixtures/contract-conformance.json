@@ -81,7 +81,7 @@
         "contract_version": "automation.runtime.command.v1",
         "command": "refresh",
         "target": {
-          "device_id": "demo-device",
+          "device_id": "0x00158d0000000000",
           "config_id": "living-room-motion"
         },
         "params": {},

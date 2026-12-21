@@ -11,7 +11,9 @@ Connects a homeowner's Steam account to PiPhi using Valve's documented Steam Web
 
 The Web API key stays inside the integration runtime and is sent only to `https://api.steampowered.com` using the `x-webapi-key` header. It is excluded from state, telemetry, events, diagnostics, and logs.
 
-Every route except `/health` requires the PiPhi runtime token. Polls and manual
+Startup requires `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`.
+Every route except `/health` requires exactly one matching `X-Container-Id`
+and `X-PiPhi-Integration-Token` header. Polls and manual
 refreshes are serialized per account. Outages preserve last-good values as stale,
 rate limits honor bounded `Retry-After`, and authentication failures expose a
 deduplicated reauthentication-required transition without returning provider data.

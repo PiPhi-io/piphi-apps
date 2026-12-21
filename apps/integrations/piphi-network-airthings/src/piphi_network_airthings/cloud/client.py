@@ -5,6 +5,7 @@ import base64
 import hashlib
 import ipaddress
 import logging
+import math
 import os
 import random
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ DEFAULT_HTTP_TIMEOUT_SECONDS = 15.0
 DEFAULT_RETRY_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY_SECONDS = 1.0
 MAX_RETRY_DELAY_SECONDS = 60.0
+# Keep provider backoff hints within the runtime's one-hour polling cap.
+MAX_RATE_LIMIT_BACKOFF_SECONDS = 3600.0
 TOKEN_EXPIRY_SAFETY_SECONDS = 120
 MAX_DEVICE_RECORDS = 500
 MAX_ACCOUNT_RECORDS = 100
@@ -83,7 +86,7 @@ def _retry_after_seconds(value: str | None) -> float | None:
     if not value:
         return None
     try:
-        return max(float(value), 0.0)
+        delay = float(value)
     except ValueError:
         try:
             parsed = parsedate_to_datetime(value)
@@ -91,7 +94,10 @@ def _retry_after_seconds(value: str | None) -> float | None:
             return None
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
-        return max((parsed.astimezone(UTC) - datetime.now(tz=UTC)).total_seconds(), 0.0)
+        delay = (parsed - datetime.now(tz=UTC)).total_seconds()
+    if not math.isfinite(delay):
+        return None
+    return min(max(delay, 0.0), MAX_RATE_LIMIT_BACKOFF_SECONDS)
 
 
 def _quota_remaining(response: httpx.Response) -> int | None:

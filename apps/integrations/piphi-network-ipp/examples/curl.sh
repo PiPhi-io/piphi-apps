@@ -3,7 +3,7 @@ set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://127.0.0.1:8090}"
 TOKEN="${PIPHI_INTEGRATION_INTERNAL_TOKEN:?set PIPHI_INTEGRATION_INTERNAL_TOKEN}"
-AUTH=(-H "X-PiPhi-Integration-Token: $TOKEN")
+AUTH=(-H "X-Container-Id: ${PIPHI_CONTAINER_ID:?set PIPHI_CONTAINER_ID}" -H "X-PiPhi-Integration-Token: $TOKEN")
 
 curl -sS "$BASE_URL/health"
 curl -sS "${AUTH[@]}" "$BASE_URL/diagnostics"

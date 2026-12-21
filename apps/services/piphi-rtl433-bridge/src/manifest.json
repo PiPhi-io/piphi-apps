@@ -283,6 +283,12 @@
         "label": "Direct radio hardware access",
         "reason": "Receives radio samples from the selected local RTL-SDR adapter.",
         "required": true
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Restores the selected RTL-SDR receiver, frequency, gain and enabled decoder protocols after a restart.",
+        "required": true
       }
     ],
     "compatibility": [

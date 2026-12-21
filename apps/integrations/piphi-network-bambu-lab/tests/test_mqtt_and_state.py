@@ -3,14 +3,20 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from piphi_network_bambu_lab import state
+from piphi_network_bambu_lab.contract import CONFIG_SCHEMA
+from piphi_network_bambu_lab.main import app
 from piphi_network_bambu_lab.mqtt_client import MAX_REPORT_BYTES, PrinterMqttSession
 from piphi_network_bambu_lab.schemas import DeviceConfig
-from piphi_network_bambu_lab.simulator import SimulatedPrinterSession
+
+ROOT = Path(__file__).parents[1]
+PRINTER = json.loads((ROOT / "examples/config.json").read_text())
 
 
 def test_config_requires_private_lan_and_explicit_developer_mode() -> None:
@@ -72,32 +78,104 @@ def test_paho_session_sets_tls_and_serial_check_before_connect(monkeypatch) -> N
     assert calls == [("connect", ("192.168.1.50", 8883)), ("loop",)]
 
 
-def test_simulated_transport_is_deterministic_and_explicit() -> None:
-    first: list[dict] = []
-    second: list[dict] = []
-    one = SimulatedPrinterSession(on_report=first.append, on_offline=lambda: None)
-    two = SimulatedPrinterSession(on_report=second.append, on_offline=lambda: None)
-    one.connected = two.connected = True
-    one.emit_once()
-    two.emit_once()
-    assert first == second
+async def test_refresh_window_spans_rotation_reconnect_and_uncertain_publish(monkeypatch):
+    from unittest.mock import Mock
+
+    now = 10
+    monkeypatch.setattr("piphi_network_bambu_lab.mqtt_client.monotonic", lambda: now)
+    peer = Mock()
+    peer.publish.return_value.rc = 4
+
+    def start(session):
+        session._client = peer
+        session._handle_connect(peer, None, None, 0, None)
+
+    monkeypatch.setattr(PrinterMqttSession, "start", start)
+    config = DeviceConfig.model_validate(PRINTER | {"serial": "ROTATE001"})
+    await state.apply_config(config)
+    now += 299
+    await state.apply_config(DeviceConfig.model_validate(
+        PRINTER | {"serial": config.serial, "host": "192.168.1.51", "access_code": "new-code"}
+    ))
+    state._sessions[config.id]._handle_connect(peer, None, None, 0, None)
+    assert state.request_refresh(config.id) is False
+    assert peer.publish.call_count == 1
+    peer.publish.return_value.rc = 0
+    now += 1
+    assert state.request_refresh(config.id) is True
+    assert peer.publish.call_count == 2
+
+
+def test_simultaneous_refreshes_share_one_attempt():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from unittest.mock import Mock
+
+    peer = Mock()
+    peer.publish.return_value.rc = 0
+    barrier = Barrier(4)
+
+    def attempt(_):
+        session = PrinterMqttSession(host="192.168.1.50", serial="RACING001",
+            access_code="test-code", on_report=lambda _: None, on_offline=lambda: None)
+        session._client = peer
+        session.connected = True
+        barrier.wait(timeout=3)
+        return session.request_full_status()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(attempt, range(4))).count(True) == 1
+    assert peer.publish.call_count == 1
+
+
+async def test_example_targets_match_runtime_entities(mock_mqtt, runtime_headers):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        client.headers.update(runtime_headers)
+        assert (await client.post("/config", json=PRINTER)).status_code == 200
+        entity = (await client.get("/entities")).json()["entities"][0]
+        assert json.loads((ROOT / "examples/entity-response.json").read_text())["entities"] == [entity]
+        command = json.loads((ROOT / "examples/command.json").read_text())
+        for key in ("config_id", "device_id"):
+            assert command["target"][key] == entity[key]
+        receipt = (await client.post("/command", json=command)).json()
+        assert receipt["ok"] and receipt["requested"] and receipt["reason"] is None
+
+
+def test_setup_only_offers_real_printers() -> None:
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    assert "simulation_mode" not in manifest["config"]["editable_fields"]
+    assert "simulation_mode" not in CONFIG_SCHEMA["schema"]["properties"]
+    assert "simulation_mode" not in DeviceConfig.model_json_schema()["properties"]
+    with pytest.raises(ValueError):
+        DeviceConfig.model_validate({"id": "legacy", "simulation_mode": True})
 
 
 @pytest.mark.anyio
 async def test_real_report_and_disconnect_update_state_without_secrets(mock_mqtt, monkeypatch) -> None:
     sent = []
-    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **kwargs: sent.append(kwargs))
+    delivered = asyncio.Event()
+
+    def capture(**kwargs):
+        sent.append(kwargs)
+        delivered.set()
+
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", capture)
     config = DeviceConfig.model_validate({"id": "report-test", "host": "192.168.1.50", "serial": "ABC123456", "model": "P1S", "access_code": "secretcode", "developer_mode_acknowledged": True})
     try:
         await state.apply_config(config)
         assert state.current_state(config.id)["connected"] is False
         assert "secretcode" not in str(state.registry.entries)
         assert "ABC123456" not in str(state.registry.entries)
-        await state.record_report(config.id, {"print": {"command": "push_status", "gcode_state": "RUNNING", "mc_percent": 62, "gcode_file": "private-file.3mf"}})
+        mock_mqtt.instances[0].kwargs["on_report"]({
+            "print": {"command": "push_status", "gcode_state": "RUNNING",
+                      "mc_percent": 62, "gcode_file": "private-file.3mf"}
+        })
+        await asyncio.wait_for(delivered.wait(), timeout=1)
         assert state.current_state(config.id)["print_progress_percent"] == 62
         assert state.current_state(config.id)["connected"] is True
         assert "private-file.3mf" not in str(state.registry.state_snapshots)
         assert sent[-1]["metrics"]["print_progress_percent"] == 62
+        assert sent[-1]["metrics"]["simulation_mode"] is False
         await state.mark_offline(config.id)
         assert state.current_state(config.id)["connected"] is False
         assert state.current_state(config.id)["stale"] is True
@@ -107,22 +185,46 @@ async def test_real_report_and_disconnect_update_state_without_secrets(mock_mqtt
 
 
 @pytest.mark.anyio
-async def test_opt_in_simulator_drives_real_normalization_without_credentials(monkeypatch) -> None:
-    sent = []
-    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **kwargs: sent.append(kwargs))
-    config = DeviceConfig.model_validate({"id": "simulator-test", "simulation_mode": True})
+@pytest.mark.parametrize("value", [True, 0, 1, "false", "true", None, [], {}])
+@pytest.mark.parametrize("route", ["/config", "/config/sync"])
+async def test_legacy_selection_fails_before_effects(mock_mqtt, route, value, runtime_headers):
+    bad = dict(PRINTER, simulation_mode=value)
+    body = bad if route == "/config" else {
+        "container_id": "bambu",
+        "configs": [dict(PRINTER, id="first", serial="OTHER12345"), bad],
+    }
+    auth = state.runtime.auth.resolve()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(route, json=body, headers=runtime_headers)
+    assert response.status_code == 422
+    assert PRINTER["access_code"] not in response.text
+    assert state.runtime.auth.resolve() == auth
+    assert not mock_mqtt.instances
+    assert not state.registry.entries
+    assert not state.registry.recent_events
+
+
+async def test_invalid_sync_envelope_cannot_remove_active_printer(mock_mqtt, runtime_headers):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        client.headers.update(runtime_headers)
+        response = await client.post("/config", json=dict(PRINTER, simulation_mode=False))
+        assert response.status_code == 200
+        response = await client.post("/config/sync", json={
+            "container_id": "bambu", "simulation_mode": True,
+            "configs": [], "deleted_config_ids": [PRINTER["id"]],
+        })
+    assert response.status_code == 422
+    assert state.registry.ids() == [PRINTER["id"]]
+    assert mock_mqtt.instances[0].connected
+
+
+async def test_explicit_false_still_requires_real_printer_and_uses_mqtt(mock_mqtt):
     with pytest.raises(ValueError):
-        DeviceConfig.model_validate({"id": "simulator-test", "simulation_mode": True, "access_code": "real-secret"})
-    try:
-        await state.apply_config(config)
-        await asyncio.sleep(0.05)
-        snapshot = state.current_state(config.id)
-        assert snapshot["connected"] is True
-        assert snapshot["simulation_mode"] is True
-        assert snapshot["print_status"] == "RUNNING"
-        assert snapshot["print_progress_percent"] == 32
-        assert state.request_refresh(config.id) is True
-        await asyncio.sleep(0.05)
-        assert sent[-1]["metrics"]["simulation_mode"] is True
-    finally:
-        await state.remove_config(config.id)
+        DeviceConfig.model_validate({"id": "legacy", "simulation_mode": False})
+    config = DeviceConfig.model_validate(dict(PRINTER, simulation_mode=False))
+    await state.apply_config(config)
+    assert mock_mqtt.instances[0].kwargs["serial"] == PRINTER["serial"]
+    assert state.current_state(config.id)["simulation_mode"] is False
+    with pytest.raises(ValueError):
+        await state.apply_config(config.model_copy(update={"simulation_mode": True}))
+    assert len(mock_mqtt.instances) == 1

@@ -11,7 +11,6 @@ os.environ.setdefault(
     "PIPHI_AUTOMATION_LEDGER_PATH",
     str(Path(tempfile.gettempdir()) / f"piphi-awair-automation-actions-{os.getpid()}.sqlite3"),
 )
-os.environ.setdefault("PIPHI_ALLOW_UNAUTHENTICATED", "true")
 
 if str(SRC_PATH) not in sys.path:
     sys.path.insert(0, str(SRC_PATH))

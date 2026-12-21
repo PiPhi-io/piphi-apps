@@ -30,8 +30,7 @@ WORKDIR /app
 
 RUN groupadd --system --gid 10001 piphi \
     && useradd --system --uid 10001 --gid piphi --home-dir /nonexistent --shell /usr/sbin/nologin piphi \
-    && mkdir -p /var/lib/piphi \
-    && chown piphi:piphi /var/lib/piphi
+    && install -d -o 10001 -g 10001 -m 0700 /var/lib/piphi
 
 COPY pyproject.toml pdm.lock README.md /app/
 COPY src /app/src
@@ -46,6 +45,6 @@ VOLUME ["/var/lib/piphi"]
 EXPOSE 3669
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import json, urllib.request; json.load(urllib.request.urlopen('http://127.0.0.1:3669/health', timeout=3))" || exit 1
+  CMD python -c "import json, os, urllib.request; port=int(os.getenv('PORT', os.getenv('PIPHI_RUNTIME_PORT', '3669'))); json.load(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{port}/health', timeout=3))" || exit 1
 
 CMD ["python", "-m", "piphi_network_airthings.app"]

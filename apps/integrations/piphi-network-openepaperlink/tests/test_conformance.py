@@ -17,7 +17,7 @@ async def test_authenticated_runtime_contract(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(state, "snapshot_fetcher", fake_fetch)
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
-    headers = {"X-PiPhi-Integration-Token": "runtime-secret"}
+    headers = {"X-PiPhi-Integration-Token": "runtime-secret", "X-Container-Id": "oepl-container"}
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://runtime") as client:
         assert (await client.get("/health")).status_code == 200
@@ -41,6 +41,7 @@ async def test_authenticated_runtime_contract(monkeypatch: pytest.MonkeyPatch) -
                 "contract_version": "automation.runtime.command.v1",
                 "command": "refresh",
                 "device_id": ap_entity["device_id"],
+                "entity_id": ap_entity["id"],
                 "config_id": "ap-one",
                 "params": {},
                 "capability": "device.refresh",

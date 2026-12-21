@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .lifespan import lifespan
-from .runtime import router, runtime
+from .runtime import router
 from .runtime_auth import authorize_runtime_request
 
 
@@ -41,21 +41,8 @@ async def sanitized_validation_error(
 async def runtime_auth_boundary(request: Request, call_next):
     if request.url.path == "/health":
         return await call_next(request)
-    allow_bootstrap = request.url.path in {
-        "/config",
-        "/config/sync",
-        "/configs/sync",
-        "/contract",
-        "/discover",
-        "/ui",
-        "/ui-config",
-    }
     try:
-        authorize_runtime_request(
-            request,
-            runtime_context=runtime,
-            allow_bootstrap=allow_bootstrap,
-        )
+        await authorize_runtime_request(request)
     except HTTPException as exc:
         return JSONResponse(
             status_code=exc.status_code,
@@ -68,14 +55,21 @@ async def runtime_auth_boundary(request: Request, call_next):
 app.include_router(router)
 
 
+def runtime_host_from_environment() -> str:
+    if os.getenv("PIPHI_RUNTIME_MODE") == "managed" and os.getenv("PIPHI_RUNTIME_NETWORK_MODE") == "host":
+        return "127.0.0.1"
+    return "0.0.0.0"
+
+
 def runtime_port_from_environment() -> int:
-    raw_port = str(os.getenv("PIPHI_RUNTIME_PORT") or "3669").strip()
+    key = "PORT" if "PORT" in os.environ else "PIPHI_RUNTIME_PORT"
+    raw_port = os.getenv(key, "3669").strip()
     try:
         port = int(raw_port)
     except ValueError as exc:
-        raise ValueError("PIPHI_RUNTIME_PORT must be an integer between 1 and 65535.") from exc
+        raise ValueError(f"{key} must be an integer between 1 and 65535.") from exc
     if port < 1 or port > 65535:
-        raise ValueError("PIPHI_RUNTIME_PORT must be an integer between 1 and 65535.")
+        raise ValueError(f"{key} must be an integer between 1 and 65535.")
     return port
 
 
@@ -89,4 +83,6 @@ if __name__ == "__main__":
         "root": {"handlers": ["default"], "level": "INFO"},
     }
     multiprocessing.freeze_support()
-    uvicorn.run(app, host="0.0.0.0", port=runtime_port_from_environment(), log_config=config)
+    uvicorn.run(
+        app, host=runtime_host_from_environment(), port=runtime_port_from_environment(), log_config=config
+    )

@@ -119,9 +119,9 @@ async def apply_config(config: DeviceConfig) -> None:
 
 async def remove_config(config_id: str) -> bool:
     entry = registry.get(config_id)
+    removed = await android_tv_service.remove(config_id)
     if entry is None:
-        return False
-    await android_tv_service.remove(config_id)
+        return removed
     append_runtime_event(
         "runtime.config.removed",
         entry,
@@ -130,17 +130,33 @@ async def remove_config(config_id: str) -> bool:
     return True
 
 
+def command_entry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Check both Core target locations before replay and again at dispatch."""
+    target = payload.get("target", {})
+    if not isinstance(target, dict):
+        raise HTTPException(400, "Invalid command target")
+    config_id = payload.get("config_id", target.get("config_id"))
+    entry = registry.get(config_id) if isinstance(config_id, str) else None
+    if entry is None:
+        raise HTTPException(400, "Invalid command target")
+    for field in ("config_id", "device_id", "entity_id"):
+        expected = entry.get("device_id" if field == "entity_id" else field)
+        if (
+            not isinstance(expected, str) or not expected.strip()
+            or payload.get(field, target.get(field)) != expected
+            or target.get(field, expected) != expected
+        ):
+            raise HTTPException(400, "Invalid command target")
+    return entry
+
+
 def _register_automation_actions() -> None:
     for command_name, command_definition in commands.items():
         async def handler(request, *, _command_name=command_name):
-            target = getattr(request, "target", None)
-            target = target if isinstance(target, dict) else {}
-            device_id = str(request.device_id or target.get("device_id") or "demo-device")
-            config_id = str(request.config_id or target.get("config_id") or device_id)
-            entry = registry.get(config_id) or {
-                "device_id": device_id,
-                "config_id": config_id,
-            }
+            entry = command_entry(request.model_dump(exclude_unset=True))
+            device_id = entry["device_id"]
+            config_id = entry["config_id"]
+            target = getattr(request, "target", {})
             if _command_name == "refresh":
                 result = await android_tv_service.refresh(config_id)
             elif _command_name == "send_key":

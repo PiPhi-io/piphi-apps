@@ -28,9 +28,9 @@ to promote PiPhi marketplace quality.
 - A controlled clock proves state expiry, Retry-After, wake cooldown, bounded
   readiness, and durable budgets without sleeping or networking.
 - Property tests cover opaque identity, recursive redaction, and budget ceilings.
-- Release qualification runs the exact image with `--network none`, a read-only
-  root filesystem, and a persistent state volume. It remains simulator-only;
-  live Tesla account and vehicle qualification is explicitly unverified.
+- The legacy offline image lab requests an in-process simulator and now fails
+  at startup. Image restart persistence and live Tesla account and vehicle
+  qualification are unverified.
 
 ## Comparator items not inherited
 

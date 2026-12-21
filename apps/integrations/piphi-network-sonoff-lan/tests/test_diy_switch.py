@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -76,6 +79,56 @@ async def test_dns_rebinding_to_public_address_never_sends_request(
     monkeypatch.setattr(loop, "getaddrinfo", public_result)
     with pytest.raises(ValueError, match="outside the local network"):
         await read_switch_state("switch.local", "100000140e", transport=transport)
+
+
+@pytest.mark.anyio
+async def test_poll_survives_dns_failure_and_reads_new_switch_state(monkeypatch) -> None:
+    entry = state.make_entry(
+        DeviceConfig(id="dns-test", host="switch.local", diy_device_id="100000140e")
+    )
+    now = 0
+    ticks = 0
+    replies = iter(["on", "off"])
+
+    async def resolve(*args, **kwargs):
+        if ticks == 2:
+            raise socket.gaierror("offline")
+        return [(2, 1, 6, "", ("192.168.1.10", 8081))]
+
+    def respond(request):
+        assert request.url.path == "/zeroconf/info"
+        return httpx.Response(200, json={"error": 0, "data": {"switch": next(replies)}})
+
+    async def read(host, device_id):
+        return await read_switch_state(host, device_id, transport=httpx.MockTransport(respond))
+
+    async def tick(seconds):
+        nonlocal ticks, now
+        await asyncio.sleep(0)
+        ticks += 1
+        if ticks == 3:
+            failed = entry["latest_state"]
+            assert failed["stale"] is True and failed["switch_on"] is True
+            assert failed["available"] is False
+            assert entry["next_poll_at"] == now + 60
+        if ticks >= 4:
+            raise asyncio.CancelledError
+        now = entry.get("next_poll_at", 0)
+
+    monkeypatch.setattr(state, "asyncio", Mock(wraps=asyncio, sleep=tick))
+    monkeypatch.setattr(state, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolve)
+    monkeypatch.setattr(state, "read_switch_state", read)
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **kwargs: None)
+    state.registry.set(entry["config_id"], entry)
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(state.poll_diy_devices(), timeout=2)
+        assert entry["latest_state"]["switch_on"] is False
+        assert entry["latest_state"]["stale"] is False
+        assert entry["consecutive_failures"] == 0
+    finally:
+        await state.remove_config(entry["config_id"])
 
 
 @pytest.mark.anyio
@@ -153,9 +206,57 @@ async def test_refreshes_serialize_and_recovery_events_are_deduplicated(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("failed", [False, True])
+async def test_obsolete_refresh_cannot_publish_after_replacement(monkeypatch, failed):
+    old = DeviceConfig(id="reuse", host="old.local", diy_device_id="100000140e")
+    new = DeviceConfig(id="reuse", host="new.local", diy_device_id="100000140f")
+    entry = state.make_entry(old)
+    entry["status"] = "available" if failed else "unavailable"
+    state.registry.set("reuse", entry)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    reads = []
+    sent = []
+
+    async def read(host, device_id):
+        reads.append(device_id)
+        if device_id == old.diy_device_id:
+            entered.set()
+            await release.wait()
+            if failed:
+                raise TimeoutError
+            return True
+        return False
+
+    monkeypatch.setattr(state, "read_switch_state", read)
+    monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **kw: sent.append(kw))
+    active = asyncio.create_task(state.refresh_entry(entry))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        queued = asyncio.create_task(state.refresh_entry(entry))
+        await asyncio.sleep(0)
+        await state.remove_config("reuse")
+        await state.apply_config(new)
+        events = list(state.registry.recent_events)
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(active, queued), 2)
+        assert [item["metrics"]["switch_on"] for item in sent] == [False]
+        assert state.registry.state_snapshots["reuse"]["state"]["switch_on"] is False
+        assert reads == [old.diy_device_id, new.diy_device_id]
+        assert state.registry.recent_events == events
+        assert all(not result["connected"] for result in results)
+    finally:
+        release.set()
+        await state.remove_config("reuse")
+
+
+@pytest.mark.anyio
 async def test_unconfigured_runtime_has_no_demo_entity() -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
+    ) as client:
         assert all(
             item["id"] != "demo-device"
             for item in (await client.get("/entities")).json()["entities"]
@@ -166,7 +267,10 @@ async def test_unconfigured_runtime_has_no_demo_entity() -> None:
 @pytest.mark.anyio
 async def test_configuration_requires_diy_device_id() -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
+    ) as client:
         response = await client.post("/config", json={"id": "missing-diy-id", "host": "127.0.0.1"})
     assert response.status_code == 422
 

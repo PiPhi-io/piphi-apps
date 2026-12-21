@@ -3,13 +3,18 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
+from ..settings import reject_legacy_switches
 from .models import (
     AqaraAuthTokens,
     AqaraCloudCredentials,
@@ -39,6 +44,21 @@ MAX_RETRY_DELAY_SECONDS = 30.0
 MAX_PAGINATION_PAGES = 100
 
 
+def _retry_after_seconds(value: str, now: float) -> float:
+    value = value.strip()
+    if not value:
+        return 0.0
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    try:
+        deadline = parsedate_to_datetime(value)
+        if deadline.tzinfo is None:  # Obsolete asctime HTTP dates are UTC.
+            deadline = deadline.replace(tzinfo=UTC)
+        return max(0.0, deadline.timestamp() - now)
+    except (ValueError, OverflowError, OSError):
+        return 0.0
+
+
 class AqaraCloudError(RuntimeError):
     """Base error for Aqara cloud operations."""
 
@@ -53,6 +73,33 @@ class AqaraCloudRateLimitError(AqaraCloudError):
 
 class AqaraCloudRequestError(AqaraCloudError):
     """Raised for unexpected Aqara cloud request failures."""
+
+
+class AqaraWriteUncertain(AqaraCloudRequestError):
+    """A mutation may have taken effect. Do not retry it."""
+
+    def __init__(self) -> None:
+        super().__init__("Aqara write outcome uncertain; do not repeat the command.")
+
+
+def _provider_error(code: int | str, payload: dict[str, Any]) -> AqaraCloudError:
+    # Only fixed labels may reach diagnostics; provider text can echo request data.
+    match str(code):
+        case "401":
+            return AqaraCloudAuthError("Aqara accessToken invalid (401).")
+        case "403":
+            return AqaraCloudAuthError("Aqara permission denied (403).")
+        case "4001":
+            return AqaraCloudAuthError("Aqara invalid_grant (4001).")
+        case "5001":
+            return AqaraCloudRequestError("Aqara resource missing (5001).")
+
+    message = str(payload.get("message") or payload.get("msgDetails") or "").lower()
+    if any(marker in message for marker in (
+        "token", "auth", "permission", "invalid grant", "invalid_grant", "revoked", "expired credential",
+    )):
+        return AqaraCloudAuthError("Aqara authorization failed.")
+    return AqaraCloudRequestError("Aqara request failed.")
 
 
 class AqaraCloudClient:
@@ -71,7 +118,7 @@ class AqaraCloudClient:
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.retry_attempts = max(int(retry_attempts), 1)
-        self.retry_delay_seconds = max(float(retry_delay_seconds), 0.0)
+        self.retry_delay_seconds = max(0.0, float(retry_delay_seconds))
         self._http_client = http_client
         self._owns_http_client = http_client is None
         self._test_api_base_url = str(test_api_base_url or "").strip().rstrip("/") or None
@@ -141,29 +188,23 @@ class AqaraCloudClient:
         payload: dict[str, Any],
         include_access_token: bool,
     ) -> dict[str, Any]:
+        reject_legacy_switches()
         client = await self._client()
         url = f"{self._base_url(credentials)}/v3.0/open/api"
-        last_error: Exception | None = None
-        for attempt in range(1, self.retry_attempts + 1):
+        # A lost response may already have consumed a credential or applied a mutation.
+        attempts = self.retry_attempts if payload["intent"].startswith(("query.", "spec.query.")) else 1
+        for attempt in range(1, attempts + 1):
             headers = self._signed_headers(
                 credentials,
                 access_token=credentials.access_token if include_access_token else None,
             )
             try:
                 response = await client.post(url, headers=headers, json=payload)
-                if response.status_code == 429:
-                    if attempt >= self.retry_attempts:
-                        raise AqaraCloudRateLimitError("Aqara cloud API rate limit exceeded.")
-                    retry_after = _coerce_number(response.headers.get("Retry-After"))
-                    delay = min(float(retry_after or self.retry_delay_seconds * attempt), MAX_RETRY_DELAY_SECONDS)
-                    await self._sleeper(max(delay, 0.0))
-                    continue
-                if response.status_code >= 500:
-                    if attempt >= self.retry_attempts:
-                        break
-                    delay = min(self.retry_delay_seconds * attempt, MAX_RETRY_DELAY_SECONDS)
-                    await self._sleeper(delay)
-                    continue
+            except httpx.RequestError as exc:
+                response = None
+                transport_error = type(exc).__name__
+
+            if response is not None and response.status_code != 429 and response.status_code < 500:
                 if response.status_code in {401, 403}:
                     raise AqaraCloudAuthError(
                         f"Aqara cloud request was rejected with status {response.status_code}."
@@ -175,36 +216,26 @@ class AqaraCloudClient:
                 payload_json = response.json()
                 if not isinstance(payload_json, dict):
                     raise AqaraCloudRequestError("Aqara cloud returned a non-object response payload.")
-                code = int(payload_json.get("code") or 0)
-                if code != 0:
-                    message = str(payload_json.get("message") or payload_json.get("msgDetails") or "Aqara request failed")
-                    lowered = message.lower()
-                    if any(
-                        token in lowered
-                        for token in (
-                            "token",
-                            "auth",
-                            "permission",
-                            "unauthorized",
-                            "invalid grant",
-                            "invalid_grant",
-                            "revoked",
-                            "expired credential",
-                        )
-                    ):
-                        raise AqaraCloudAuthError(message)
-                    raise AqaraCloudRequestError(message)
+                code = payload_json.get("code")
+                if type(code) not in (int, str):
+                    raise AqaraCloudRequestError("Aqara cloud returned an invalid result code.")
+                if code not in (0, "0"):
+                    raise _provider_error(code, payload_json)
                 return payload_json
-            except httpx.RequestError as exc:
-                last_error = exc
-                if attempt >= self.retry_attempts:
+
+            # Await outside the handler so cancellation cannot chain a raw transport error.
+            minimum = 0.0
+            if response is None:
+                if attempt >= attempts:
+                    raise AqaraCloudRequestError(f"Aqara cloud request failed: {transport_error}")
+            else:
+                minimum = _retry_after_seconds(response.headers.get("Retry-After", ""), self._wall_clock())
+                if attempt >= attempts or minimum > MAX_RETRY_DELAY_SECONDS:
+                    if response.status_code == 429:
+                        raise AqaraCloudRateLimitError("Aqara cloud API rate limit exceeded.")
                     break
-                delay = min(self.retry_delay_seconds * attempt, MAX_RETRY_DELAY_SECONDS)
-                await self._sleeper(delay)
-        if last_error is not None:
-            raise AqaraCloudRequestError(
-                f"Aqara cloud request failed: {type(last_error).__name__}: {last_error}"
-            ) from last_error
+            delay = min(self.retry_delay_seconds * attempt, MAX_RETRY_DELAY_SECONDS)
+            await self._sleeper(max(delay, minimum))
         raise AqaraCloudRequestError(f"Aqara cloud request failed for payload intent={payload.get('intent')!r}")
 
     async def _request_intent(
@@ -373,6 +404,17 @@ class AqaraCloudClient:
         self._resource_cache[cache_key] = resources
         return resources
 
+    def _source_timestamp_ms(self, value: Any) -> int | None:
+        # Match runtime source-time validation before int() erases the wire format.
+        if isinstance(value, str):
+            text = value.strip()
+            if len(text) > 13 or not text.isascii() or not text.isdecimal():
+                return None
+            value = int(text)
+        if type(value) is not int or not 0 < value <= int(self._wall_clock() * 1000):
+            return None
+        return value
+
     async def resource_values(
         self,
         credentials: AqaraCloudCredentials,
@@ -403,11 +445,56 @@ class AqaraCloudClient:
                 AqaraResourceValue(
                     subject_id=subject_id,
                     resource_id=resource_id,
-                    value=str(item.get("value") or "").strip(),
-                    timestamp_ms=_coerce_int(item.get("timeStamp")),
+                    value=str(item["value"]).strip() if item.get("value") is not None else "",
+                    timestamp_ms=self._source_timestamp_ms(item.get("timeStamp")),
                 )
             )
         return values
+
+    @asynccontextmanager
+    async def _write_once(self, credentials: AqaraCloudCredentials, *, intent: str, data: Any) -> AsyncIterator[int]:
+        started = int(self._wall_clock() * 1000)
+        try:
+            await self._request_intent(credentials, intent=intent, data=data)
+            yield started
+        except AqaraWriteUncertain:
+            raise
+        except (AqaraCloudError, ValueError, TypeError, OverflowError):
+            # Includes auth failures: never hand a mutation to the token-refresh retry path.
+            raise AqaraWriteUncertain() from None
+
+    def _confirm_write(
+        self, started: int, rows: Any, target: dict[str, Any], requested: Any, *, timestamp: str,
+    ) -> None:
+        # Telemetry parsing tolerates padded identifiers and stringifies values.
+        # Neither is evidence for a write: compare the original wire fields.
+        if not isinstance(rows, list) or any(
+            isinstance(value, str) and (not value or value != value.strip()) for value in target.values()
+        ):
+            raise AqaraWriteUncertain()
+        matches = [
+            row for row in rows if isinstance(row, dict) and all(
+                type(row.get(key)) is type(value) and row[key] == value for key, value in target.items()
+            )
+        ]
+        if len(matches) != 1:
+            raise AqaraWriteUncertain()
+        observed = matches[0].get("value")
+        recorded = matches[0].get(timestamp)
+        # Resource integers can arrive as JSON integers or decimal text.
+        # Trait values retain their declared wire type (including booleans).
+        if "resourceId" in target and type(observed) is int:
+            observed = str(observed)
+        if (
+            type(recorded) is not int
+            or not started <= recorded <= int(self._wall_clock() * 1000)
+            or type(requested) not in (str, int, float, bool)
+            or (isinstance(requested, str) and (not requested or requested != requested.strip()))
+            or (isinstance(requested, float) and not math.isfinite(requested))
+            or type(observed) is not type(requested)
+            or observed != requested
+        ):
+            raise AqaraWriteUncertain()
 
     async def write_resource(
         self,
@@ -417,7 +504,7 @@ class AqaraCloudClient:
         resource_id: str,
         value: str,
     ) -> None:
-        await self._request_intent(
+        async with self._write_once(
             credentials,
             intent="write.resource.device",
             data=[
@@ -431,7 +518,14 @@ class AqaraCloudClient:
                     ],
                 }
             ],
-        )
+        ) as started:
+            rows = await self._request_intent(
+                credentials, intent="query.resource.value",
+                data={"resources": [{"subjectId": subject_id, "resourceIds": [resource_id]}]},
+            )
+            self._confirm_write(
+                started, rows, {"subjectId": subject_id, "resourceId": resource_id}, value, timestamp="timeStamp",
+            )
 
     async def trait_info(
         self,
@@ -542,13 +636,16 @@ class AqaraCloudClient:
         for item in data if isinstance(data, list) else []:
             if not isinstance(item, dict) or str(item.get("deviceId") or "").strip() != device_id:
                 continue
+            endpoint = _coerce_int(item.get("endpointId"))
+            if endpoint is None:
+                continue
             values.append(
                 AqaraTraitValue(
-                    endpoint_id=_coerce_int(item.get("endpointId")) or 0,
+                    endpoint_id=endpoint,
                     function_code=str(item.get("functionCode") or "").strip(),
                     trait_code=str(item.get("traitCode") or "").strip(),
                     value=item.get("value"),
-                    timestamp_ms=_coerce_int(item.get("time")),
+                    timestamp_ms=self._source_timestamp_ms(item.get("time")),
                 )
             )
         return values
@@ -563,21 +660,18 @@ class AqaraCloudClient:
         trait_code: str,
         value: Any,
     ) -> None:
-        await self._request_intent(
+        target = {
+            "deviceId": device_id, "endpointId": endpoint_id,
+            "functionCode": function_code, "traitCode": trait_code,
+        }
+        async with self._write_once(
             credentials,
             intent="spec.write.trait",
-            data={
-                "traits": [
-                    {
-                        "deviceId": device_id,
-                        "endpointId": endpoint_id,
-                        "functionCode": function_code,
-                        "traitCode": trait_code,
-                        "value": value,
-                    }
-                ]
-            },
-        )
+            data={"traits": [{**target, "value": value}]},
+        ) as started:
+            result = await self._request_intent(credentials, intent="spec.query.trait", data={"traits": [target]})
+            rows = result.get("data") if isinstance(result, dict) else None
+            self._confirm_write(started, rows, target, value, timestamp="time")
 
     async def subscribe_traits(
         self,
@@ -641,11 +735,13 @@ class AqaraCloudClient:
         *,
         scene_id: str,
     ) -> None:
-        await self._request_intent(
+        async with self._write_once(
             credentials,
             intent="config.scene.run",
             data={"sceneId": scene_id},
-        )
+        ):
+            # Scene acknowledgements carry no observable target state.
+            raise AqaraWriteUncertain()
 
     async def subscribe_resources(
         self,

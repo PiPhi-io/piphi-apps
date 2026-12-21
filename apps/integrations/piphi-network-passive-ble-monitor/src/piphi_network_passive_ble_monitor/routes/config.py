@@ -9,17 +9,13 @@ from piphi_runtime_kit_python import (
     build_config_remove_response,
     validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
 from ..schemas import DeviceConfig
-from ..gateway import GatewayError
 from ..state import (
     apply_config,
     apply_config_snapshot,
-    config_sync,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
@@ -27,11 +23,10 @@ router = APIRouter(tags=["config"])
 
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
-    try:
-        await apply_config(payload)
-    except GatewayError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    payload.container_id = request.headers["X-Container-Id"]
+    await apply_config(payload)
+    if ready := getattr(request.app.state, "polling_ready", None):
+        ready.set()
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
         container_id=payload.container_id,
@@ -41,9 +36,17 @@ async def configure(payload: DeviceConfig, request: Request):
 
 @router.post("/config/sync")
 async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
-    return await apply_config_snapshot(snapshot.model_copy(update={"configs": typed_configs}))
+    try:
+        typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
+    except ValueError:
+        raise HTTPException(422, "invalid configuration") from None
+    for config in typed_configs:
+        config.container_id = snapshot.container_id
+    result = await apply_config_snapshot(snapshot.model_copy(update={"configs": typed_configs, "internal_token": None}))
+    ready = getattr(request.app.state, "polling_ready", None)
+    if ready is not None and result.status == "synced" and result.applied:
+        ready.set()
+    return result
 
 
 @router.post("/deconfigure")

@@ -31,7 +31,6 @@ def write_config_atomic(yaml_text: str, config_path: str) -> ConfigWriteResult:
     temporary = target.with_suffix(f"{target.suffix}.tmp")
     _write_private(temporary, yaml_text.encode("utf-8"))
     temporary.replace(target)
-    os.chmod(target, 0o600)
     return ConfigWriteResult(
         config_path=str(target),
         config_hash=next_hash,
@@ -50,7 +49,9 @@ def rollback_config_write(result: ConfigWriteResult) -> None:
         backup = Path(result.backup_path)
         if not backup.is_file():
             raise OSError("Configuration rollback backup is missing.")
-        _write_private(target, backup.read_bytes())
+        temporary = target.with_suffix(f"{target.suffix}.tmp")
+        _write_private(temporary, backup.read_bytes())
+        temporary.replace(target)
     else:
         target.unlink(missing_ok=True)
 

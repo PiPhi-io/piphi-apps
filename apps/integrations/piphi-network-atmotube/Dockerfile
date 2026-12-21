@@ -7,7 +7,7 @@ ARG TARGETOS=linux
 ARG TARGETARCH
 RUN test -n "$TARGETARCH" && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -ldflags="-s -w -buildid=" -o /out/piphi-network-atmotube . && \
-    mkdir -p /out/state-dir
+    install -d -o 65532 -g 65532 -m 0700 /out/var/lib/piphi-atmotube
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG RELEASE_VERSION=0.1.7
@@ -19,9 +19,11 @@ LABEL org.opencontainers.image.title="PiPhi Atmotube integration" \
       org.opencontainers.image.source="$SOURCE_REPOSITORY" \
       org.opencontainers.image.licenses="NOASSERTION"
 COPY --from=build --chown=65532:65532 /out/piphi-network-atmotube /usr/local/bin/piphi-network-atmotube
-COPY --from=build --chown=65532:65532 /out/state-dir/ /var/lib/piphi-atmotube/
+COPY --from=build --chown=65532:65532 /out/var/lib/ /var/lib/
 ENV GIN_MODE=release
 USER 65532:65532
 VOLUME ["/var/lib/piphi-atmotube"]
 EXPOSE 2026
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["/usr/local/bin/piphi-network-atmotube", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/piphi-network-atmotube"]

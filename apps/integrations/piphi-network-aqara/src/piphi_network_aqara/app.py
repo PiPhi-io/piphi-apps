@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import multiprocessing
 import hmac
 import os
@@ -9,7 +8,12 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+
+from .settings import reject_legacy_switches, runtime_port
+
+reject_legacy_switches()
 
 from .lifespan import lifespan
 from .oauth import AqaraOAuthClient, AqaraOAuthError, AqaraOAuthSettings, oauth_flows
@@ -26,25 +30,6 @@ def set_oauth_transport(transport: httpx.AsyncBaseTransport | None) -> None:
     _oauth_transport = transport
 
 
-if os.getenv("PIPHI_AQARA_FAKE_API") == "release-qualification-v1":
-    from .fake_api import FakeAqaraTransport
-    from .runtime import set_cloud_client
-    from .cloud.client import AqaraCloudClient
-
-    _fixture_transport = FakeAqaraTransport()
-    _fixture_http_client = httpx.AsyncClient(transport=_fixture_transport)
-    set_cloud_client(
-        AqaraCloudClient(
-            http_client=_fixture_http_client,
-            test_api_base_url="https://fixture.invalid",
-            nonce_factory=lambda _size: "fixture-nonce",
-            wall_clock=_fixture_transport.clock.time,
-            sleeper=_fixture_transport.clock.sleep,
-        )
-    )
-    set_oauth_transport(_fixture_transport)
-
-
 @app.middleware("http")
 async def require_runtime_auth(
     request: Request,
@@ -58,7 +43,17 @@ async def require_runtime_auth(
     supplied = request.headers.get("X-PiPhi-Integration-Token", "")
     if not hmac.compare_digest(supplied, expected):
         return JSONResponse(status_code=401, content={"detail": "invalid runtime token"})
+    if os.getenv("PIPHI_RUNTIME_MODE") == "managed":
+        owner = os.getenv("PIPHI_CONTAINER_ID", "").strip()
+        if any(value != owner for value in request.headers.getlist("X-Container-Id")):
+            return JSONResponse(status_code=403, content={"detail": "runtime identity mismatch"})
     return await call_next(request)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(_request: Request, _exc: RequestValidationError) -> JSONResponse:
+    # FastAPI includes the invalid input (sometimes the full credential payload).
+    return JSONResponse(status_code=422, content={"detail": "Invalid request payload"})
 
 
 @app.exception_handler(AqaraOAuthError)
@@ -107,7 +102,7 @@ async def oauth_revoke(payload: dict[str, Any]) -> dict[str, Any]:
 app.include_router(router)
 
 
-if __name__ == "__main__":
+def main() -> None:
     import uvicorn
 
     config = {
@@ -117,4 +112,15 @@ if __name__ == "__main__":
         "root": {"handlers": ["default"], "level": "INFO"},
     }
     multiprocessing.freeze_support()
-    uvicorn.run(app, host="0.0.0.0", port=3671, log_config=config)
+    managed_host = (
+        os.getenv("PIPHI_RUNTIME_MODE") == "managed"
+        and os.getenv("PIPHI_RUNTIME_NETWORK_MODE") == "host"
+    )
+    uvicorn.run(
+        app, host="127.0.0.1" if managed_host else "0.0.0.0",
+        port=runtime_port(), log_config=config, access_log=False,
+    )
+
+
+if __name__ == "__main__":
+    main()

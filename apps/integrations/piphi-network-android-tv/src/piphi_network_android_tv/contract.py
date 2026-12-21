@@ -167,6 +167,7 @@ FALLBACK_ENTITY: dict[str, Any] = {
         {
             "id": "refresh",
             "label": "Refresh",
+            "args_schema": {},
             "kind": "action"
         },
         {

@@ -11,7 +11,6 @@ test("delivers normalized state through the Runtime TestKit Core contract", asyn
       eventEndpoint: `${core.baseUrl}/api/v2/events/ingest`,
       containerId: "matter-parent-container",
       token: "core-internal-token",
-      configId: "matter-config",
     });
     const delivery = await client.telemetry({
       id: "matter:fabric-test:node-17:1",
@@ -37,7 +36,10 @@ test("delivers normalized state through the Runtime TestKit Core contract", asyn
       available_commands: ["turn_on", "turn_off", "toggle"],
       state: { connected: true, switch_on: true },
       metadata: { controller_identity_hash: "fabric-test", node_id: "node-17", endpoint_id: 1, source: "matter_sidecar" },
-    }, { connected: true, switch_on: false });
+    }, { connected: true, switch_on: false }, {
+      integration_id: "44444444-4444-4444-8444-444444444444",
+      config_id: "55555555-5555-4555-8555-555555555555", container_id: "matter-parent-container",
+    });
     assert.equal(eventDelivery, "delivered");
     assert.equal(core.eventRequests.length, 1);
     assert.equal(core.eventRequests[0]?.body?.type, "device.state_changed");

@@ -3,16 +3,45 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
+
 from piphi_network_met_no import state
+from piphi_network_met_no.main import app
 from piphi_network_met_no.provider import FetchResult, ProviderError
 from piphi_network_met_no.schemas import DeviceConfig
 
 
-async def probe(fixture_path: Path, evidence_path: Path) -> None:
+async def check_refresh(replacement: bool) -> None:
+    headers = {"X-PiPhi-Integration-Token": "qualification", "X-Container-Id": "qualification", "X-PiPhi-Idempotency-Key": "forecast-replay-1"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/command", headers=headers, json={
+            "contract_version": "automation.runtime.command.v1", "command": "refresh",
+            "config_id": "qualification-home", "params": {},
+        })
+    response.raise_for_status()
+    result = response.json()
+    assert result["status"] == "success" and result["replayed"] is replacement
+    assert result["result"]["state"]["data_stale"] is False
+    assert Path(os.environ["PIPHI_AUTOMATION_LEDGER_PATH"]).stat().st_uid == 10001
+
+
+async def probe(fixture_path: Path, evidence_path: Path, replacement: bool) -> None:
+    directory = evidence_path.parent.stat()
+    assert directory.st_uid == os.getuid() == 10001 and directory.st_mode & 0o777 == 0o700
+    if replacement:
+        assert state.restore_persisted_state() == 1
+        assert state._state_for("qualification-home")["stale_reason"] == "restored_last_good"
+        async def unexpected_fetch(**_kwargs):
+            raise AssertionError("replayed refresh must not contact the provider")
+        state.provider.fetch = unexpected_fetch
+        await check_refresh(True)
+        assert state._state_for("qualification-home")["stale_reason"] == "restored_last_good"
+        return
     payload = json.loads(fixture_path.read_text())
     clock = [datetime(2026, 3, 29, 1, 30, tzinfo=UTC)]
     phase = ["initial"]
@@ -52,6 +81,7 @@ async def probe(fixture_path: Path, evidence_path: Path) -> None:
     assert stale["stale_reason"] == "server_error" and stale["provider_status"] == 503
     assert recovered["connected"] is True and recovered["data_stale"] is False
     assert recovered["source_updated_at"] == initial["source_updated_at"]
+    await check_refresh(False)
     evidence_path.write_text(
         json.dumps(
             {
@@ -68,4 +98,4 @@ async def probe(fixture_path: Path, evidence_path: Path) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(probe(Path(sys.argv[1]), Path(sys.argv[2])))
+    asyncio.run(probe(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:] == ["replacement"]))

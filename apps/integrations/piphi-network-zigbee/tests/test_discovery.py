@@ -43,14 +43,20 @@ async def test_discovery_rejects_ineligible_zigbee2mqtt_inventory() -> None:
             json={
                 "inputs": {
                     "devices": [
-                        {"friendly_name": "coordinator", "type": "Coordinator"},
+                        {
+                            "friendly_name": "coordinator",
+                            "type": "Coordinator",
+                            "ieee_address": "0x00158d0000000001",
+                        },
                         {
                             "friendly_name": "joining_sensor",
+                            "ieee_address": "0x00158d0000000002",
                             "interview_state": "interviewing",
                             "import_eligible": False,
                         },
                         {
                             "friendly_name": "ready_sensor",
+                            "ieee_address": "0x00158d0000000003",
                             "interview_state": "successful",
                             "supported": True,
                             "import_eligible": True,

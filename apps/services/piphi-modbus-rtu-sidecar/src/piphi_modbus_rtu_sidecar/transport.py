@@ -78,15 +78,22 @@ class BoundedQueue:
         self.capacity = capacity
         self.pending = 0
         self.high_water_mark = 0
-        self._lock = asyncio.Lock()
+        self.exclusive = asyncio.Lock()
+        self.accepting = True
+
+    def ensure_accepting(self) -> None:
+        if not self.accepting:
+            raise RuntimeError("serial_bus_retiring")
 
     async def submit(self, operation: Callable[[], Awaitable[T]]) -> T:
+        self.ensure_accepting()
         if self.pending >= self.capacity:
             raise RuntimeError("command_queue_saturated")
         self.pending += 1
         self.high_water_mark = max(self.high_water_mark, self.pending)
         try:
-            async with self._lock:
+            async with self.exclusive:
+                self.ensure_accepting()
                 return await operation()
         finally:
             self.pending -= 1
@@ -161,11 +168,32 @@ class SerialRTUSession:
         self.queue = BoundedQueue(config.queue_capacity)
         self._serial: Any | None = None
         self._last_frame_end = 0.0
+        self._worker: asyncio.Future[Any] | None = None
+
+    async def _run_sync(
+        self, operation: Callable[..., T], *args: Any, lifecycle: bool = False
+    ) -> T:
+        # Called under queue.exclusive. Cancelling the waiter cannot stop a
+        # running thread. The next operation (including close) must drain it.
+        if self._worker is not None:
+            await asyncio.shield(asyncio.gather(self._worker, return_exceptions=True))
+        if not lifecycle:
+            self.queue.ensure_accepting()
+        self._worker = asyncio.get_running_loop().run_in_executor(None, operation, *args)
+        try:
+            return await asyncio.shield(self._worker)
+        finally:
+            if self._worker.done():
+                self._worker = None
 
     async def open(self) -> None:
-        await asyncio.to_thread(self._open_sync)
+        async with self.queue.exclusive:
+            self.queue.accepting = True
+            await self._run_sync(self._open_sync, lifecycle=True)
 
     def _open_sync(self) -> None:
+        if self._serial is not None:
+            raise RuntimeError("serial_port_already_owned")
         import serial
 
         self._serial = serial.Serial(
@@ -180,13 +208,20 @@ class SerialRTUSession:
         )
 
     async def close(self) -> None:
-        serial_port, self._serial = self._serial, None
-        if serial_port is not None:
-            await asyncio.to_thread(serial_port.close)
+        self.queue.accepting = False
+        # Cleanup must be admitted even when all transaction slots are full.
+        async with self.queue.exclusive:
+            self.queue.accepting = False
+            await self._run_sync(self._close_sync, lifecycle=True)
+
+    def _close_sync(self) -> None:
+        if self._serial is not None:
+            self._serial.close()
+            self._serial = None
 
     async def read(self, point: RegisterProfile) -> list[int | bool]:
         async def operation() -> list[int | bool]:
-            return await asyncio.to_thread(self._read_sync, point)
+            return await self._run_sync(self._read_sync, point)
 
         return await self.queue.submit(operation)
 
@@ -210,7 +245,7 @@ class SerialRTUSession:
 
     async def write(self, point: RegisterProfile, values: list[int | bool]) -> None:
         async def operation() -> None:
-            await asyncio.to_thread(self._write_sync, point, values)
+            await self._run_sync(self._write_sync, point, values)
 
         await self.queue.submit(operation)
 
@@ -218,7 +253,7 @@ class SerialRTUSession:
         self, points: list[RegisterProfile], values: list[bool]
     ) -> None:
         async def operation() -> None:
-            await asyncio.to_thread(self._write_coils_sync, points, values)
+            await self._run_sync(self._write_coils_sync, points, values)
 
         await self.queue.submit(operation)
 

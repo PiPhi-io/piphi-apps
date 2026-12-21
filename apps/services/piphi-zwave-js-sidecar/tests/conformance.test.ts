@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import { buildConfigPayload, buildRuntimeHeaders } from "piphi-runtime-testkit-node";
 
-import { createApp } from "../src/app.js";
+import { createParentClient } from "./helpers/parent-client.js";
 import { setDriverSessionFactory } from "../src/state.js";
 import { createMockDriverFactory } from "./helpers/mock-driver.js";
 
@@ -23,8 +23,7 @@ const fixtures = JSON.parse(fs.readFileSync("tests/fixtures/contract-conformance
 
 test("runtime conforms to shared PiPhi contract fixtures", async (t) => {
   setDriverSessionFactory(createMockDriverFactory());
-  const app = createApp();
-  t.after?.(() => app.close());
+  const app = createParentClient(t);
 
   for (const fixture of fixtures.cases) {
     const payload = fixture.id === "config"

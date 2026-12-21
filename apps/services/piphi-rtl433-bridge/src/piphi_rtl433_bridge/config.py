@@ -4,17 +4,17 @@ import json
 import math
 import os
 import re
-import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+
+import httpx
 
 
 @dataclass(frozen=True)
 class BridgeConfig:
-    simulation_mode: bool
     http_forward_enabled: bool
-    runtime_ingest_url: str
+    runtime_ingest_url: str = field(repr=False)
     radio_band: str
     frequency: str
     rtl_sdr_device: str
@@ -24,12 +24,12 @@ class BridgeConfig:
     forward_timeout_seconds: float
     retry_delay_seconds: float
     startup_delay_seconds: float
-    extra_headers: dict[str, str]
+    extra_headers: dict[str, str] = field(repr=False)
     mqtt_enabled: bool
     mqtt_hostname: str
     mqtt_port: int
-    mqtt_username: str | None
-    mqtt_password: str | None
+    mqtt_username: str | None = field(repr=False)
+    mqtt_password: str | None = field(repr=False)
     mqtt_client_id: str | None
     mqtt_qos: int
     mqtt_topic_root: str
@@ -57,9 +57,14 @@ RADIO_BAND_PRESETS = {
 }
 
 
+def reject_legacy_simulation() -> None:
+    if "RTL433_SIMULATION_MODE" in os.environ:
+        raise ValueError("RTL433_SIMULATION_MODE is unsupported; remove it to use a real receiver.")
+
+
 def load_bridge_config() -> BridgeConfig:
+    reject_legacy_simulation()
     config = build_bridge_config(
-        simulation_mode=_parse_bool_env("RTL433_SIMULATION_MODE", False),
         http_forward_enabled=_parse_bool_env("HTTP_FORWARD_ENABLED", True),
         runtime_ingest_url=os.getenv("RUNTIME_INGEST_URL", DEFAULT_RUNTIME_INGEST_URL),
         radio_band=os.getenv("RADIO_BAND", DEFAULT_RADIO_BAND),
@@ -71,11 +76,6 @@ def load_bridge_config() -> BridgeConfig:
         retry_delay_seconds=float(os.getenv("RETRY_DELAY_SECONDS", "5")),
         startup_delay_seconds=float(os.getenv("STARTUP_DELAY_SECONDS", "2")),
         extra_headers_json=os.getenv("BRIDGE_EXTRA_HEADERS_JSON", ""),
-        extra_headers=(
-            {"X-PiPhi-Bridge-Token": os.environ["RTL433_INGEST_TOKEN"]}
-            if os.getenv("RTL433_INGEST_TOKEN")
-            else None
-        ),
         mqtt_enabled=_parse_bool_env("MQTT_ENABLED", False),
         mqtt_hostname=os.getenv("MQTT_HOSTNAME", "127.0.0.1"),
         mqtt_port=int(os.getenv("MQTT_PORT", "1883")),
@@ -89,34 +89,110 @@ def load_bridge_config() -> BridgeConfig:
         dedup_window_seconds=float(os.getenv("DEDUP_WINDOW_SECONDS", "2")),
         max_packet_bytes=int(os.getenv("MAX_PACKET_BYTES", "65536")),
     )
+    return resolve_startup_config(config)
+
+
+def resolve_startup_config(config: BridgeConfig) -> BridgeConfig:
+    """Apply the same destination bindings and radio state to service and CLI."""
+    token = os.getenv("RTL433_INGEST_TOKEN")
+    if config.http_forward_enabled and (token or os.getenv("BRIDGE_EXTRA_HEADERS_JSON")):
+        if config.runtime_ingest_url != os.getenv("RUNTIME_INGEST_URL", DEFAULT_RUNTIME_INGEST_URL):
+            raise ValueError("Cannot override RUNTIME_INGEST_URL with configured HTTP credentials.")
+        if token:
+            headers = {
+                key: value
+                for key, value in config.extra_headers.items()
+                if key.lower() != "x-piphi-bridge-token"
+            }
+            headers["X-PiPhi-Bridge-Token"] = token
+            _validate_headers(headers)
+            config = replace(config, extra_headers=headers)
+    if (
+        config.mqtt_enabled
+        and (os.getenv("MQTT_PASSWORD") or os.getenv("MQTT_USERNAME"))
+        and (
+            config.mqtt_hostname != os.getenv("MQTT_HOSTNAME", "127.0.0.1")
+            or config.mqtt_port != int(os.getenv("MQTT_PORT", "1883"))
+        )
+    ):
+        raise ValueError("Cannot override the MQTT broker with configured MQTT credentials.")
+
+    return _restore_radio_state(config)
+
+
+def _restore_radio_state(config: BridgeConfig) -> BridgeConfig:
     state_path = str(os.getenv("PIPHI_RTL433_STATE_PATH") or "").strip()
     if not state_path:
         return config
     try:
-        persisted = json.loads(Path(state_path).read_text())
-        if not isinstance(persisted, dict):
-            return config
+        persisted = json.loads(Path(state_path).read_text(), object_pairs_hook=_unique_state_keys)
+    except FileNotFoundError:
+        # The container's state volume is empty on first boot.
+        return config
+    except (OSError, ValueError, RecursionError):
+        raise ValueError("Cannot read radio state.") from None
+    if not isinstance(persisted, dict) or not persisted:
+        raise ValueError("Invalid radio state.")
+    # A legacy lab state must never fall back to starting the real receiver.
+    for key in ("simulation_mode", "RTL433_SIMULATION_MODE"):
+        if key in persisted:
+            raise ValueError(f"{key} is unsupported in radio state.")
+    allowed = {"frequency", "rtlsdr_device", "receiver_gain", "rtl433_protocols"}
+    for key, value in persisted.items():
+        if key not in allowed or not isinstance(value, str):
+            raise ValueError("Invalid radio state.")
+        if not value.strip() and key != "rtl433_protocols":
+            raise ValueError("Invalid radio state.")
+    try:
         return reconfigure_bridge_config(
             config,
-            frequency=_optional_persisted_value(persisted, "frequency"),
-            rtl_sdr_device=_optional_persisted_value(persisted, "rtlsdr_device"),
-            receiver_gain=_optional_persisted_value(persisted, "receiver_gain"),
-            protocol_ids_text=_optional_persisted_value(persisted, "rtl433_protocols"),
+            frequency=persisted.get("frequency"),
+            rtl_sdr_device=persisted.get("rtlsdr_device"),
+            receiver_gain=persisted.get("receiver_gain"),
+            protocol_ids_text=persisted.get("rtl433_protocols"),
         )
-    except (OSError, ValueError, json.JSONDecodeError):
-        return config
+    except ValueError:
+        raise ValueError("Invalid radio state.") from None
 
 
-def _optional_persisted_value(payload: dict[str, object], key: str) -> str | None:
-    value = payload.get(key)
-    if value is None:
-        return None
-    return str(value).strip() or None
+def _unique_state_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate radio state key.")
+    return result
+
+
+def _validate_headers(headers: dict[str, str]) -> None:
+    for name, value in headers.items():
+        if (
+            not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name)
+            or name.lower()
+            in {"host", "proxy-authorization", "transfer-encoding", "content-length"}
+            or not value.isascii()
+            or not value.isprintable()
+            or value != value.strip()
+        ):
+            raise ValueError("Invalid or reserved HTTP header.")
+
+
+def _validate_ingest_url(value: str) -> None:
+    try:
+        url = httpx.URL(value)
+        if (
+            url.scheme in {"http", "https"}
+            and url.host
+            and not url.userinfo
+            and (url.port is None or 1 <= url.port <= 65535)
+            and not re.search(r"[\s\\?#@]", value)
+        ):
+            return
+    except (httpx.InvalidURL, ValueError):
+        pass
+    raise ValueError("RUNTIME_INGEST_URL must be an HTTP(S) endpoint without credentials or query.")
 
 
 def build_bridge_config(
     *,
-    simulation_mode: bool = False,
     http_forward_enabled: bool,
     runtime_ingest_url: str,
     radio_band: str = DEFAULT_RADIO_BAND,
@@ -143,9 +219,13 @@ def build_bridge_config(
     dedup_window_seconds: float = 2.0,
     max_packet_bytes: int = 65_536,
 ) -> BridgeConfig:
+    reject_legacy_simulation()
     merged_headers = parse_extra_headers(extra_headers_json)
     if extra_headers:
         merged_headers.update(extra_headers)
+    if http_forward_enabled:
+        _validate_ingest_url(runtime_ingest_url)
+        _validate_headers(merged_headers)
     normalized_protocol_ids = validate_protocol_ids(
         tuple(protocol_ids or parse_protocol_ids(protocol_ids_text))
     )
@@ -164,18 +244,13 @@ def build_bridge_config(
         raise ValueError("DEDUP_WINDOW_SECONDS must be between 0 and 60.")
     if not 1024 <= max_packet_bytes <= 1_048_576:
         raise ValueError("MAX_PACKET_BYTES must be between 1024 and 1048576.")
-    rtl433_command = (
-        build_simulation_command()
-        if simulation_mode
-        else build_rtl433_command(
-            frequency=frequency,
-            rtl_sdr_device=normalized_device,
-            receiver_gain=normalized_gain,
-            protocol_ids=normalized_protocol_ids,
-        )
+    rtl433_command = build_rtl433_command(
+        frequency=frequency,
+        rtl_sdr_device=normalized_device,
+        receiver_gain=normalized_gain,
+        protocol_ids=normalized_protocol_ids,
     )
     return BridgeConfig(
-        simulation_mode=simulation_mode,
         http_forward_enabled=http_forward_enabled,
         runtime_ingest_url=runtime_ingest_url,
         radio_band=normalize_radio_band(radio_band),
@@ -219,7 +294,6 @@ def reconfigure_bridge_config(
         selected_band, selected_custom_frequency = parse_frequency_selection(frequency)
 
     return build_bridge_config(
-        simulation_mode=config.simulation_mode,
         http_forward_enabled=config.http_forward_enabled,
         runtime_ingest_url=config.runtime_ingest_url,
         radio_band=selected_band,
@@ -248,49 +322,32 @@ def reconfigure_bridge_config(
     )
 
 
+def _preset_band(value: str) -> str | None:
+    # Only allow separators before the unit; never strip a sign or join digits.
+    match = re.fullmatch(r"(315|433|43392|868|915)(?:[-_]?m(?:hz)?)?", value.lower())
+    if not match:
+        return None
+    return "433mhz" if match[1] == "43392" else f"{match[1]}mhz"
+
+
 def parse_frequency_selection(value: str) -> tuple[str, str]:
     """Accept a friendly band name or an rtl_433 custom frequency."""
 
     selected = str(value or "").strip()
-    normalized = selected.lower().replace("_", "").replace("-", "")
-    preset_aliases = {
-        "315": "315mhz",
-        "315m": "315mhz",
-        "315mhz": "315mhz",
-        "433": "433mhz",
-        "433m": "433mhz",
-        "433mhz": "433mhz",
-        "43392": "433mhz",
-        "43392m": "433mhz",
-        "43392mhz": "433mhz",
-        "868": "868mhz",
-        "868m": "868mhz",
-        "868mhz": "868mhz",
-        "915": "915mhz",
-        "915m": "915mhz",
-        "915mhz": "915mhz",
-    }
-    preset = preset_aliases.get(normalized)
+    preset = _preset_band(selected)
     if preset:
         return preset, ""
-    if not selected:
-        raise ValueError("Frequency cannot be blank.")
-    return "custom", selected
+    return "custom", resolve_frequency(radio_band="custom", custom_frequency=selected)
 
 
 def normalize_radio_band(value: str) -> str:
-    normalized = str(value or "").strip().lower().replace("_", "").replace("-", "")
-    if normalized in {"315", "315mhz", "315m"}:
-        return "315mhz"
-    if normalized in {"433", "433mhz", "43392", "43392mhz", "43392m"}:
-        return "433mhz"
-    if normalized in {"868", "868mhz", "868m"}:
-        return "868mhz"
-    if normalized in {"915", "915mhz", "915m"}:
-        return "915mhz"
+    normalized = str(value or "").strip().lower()
     if normalized in {"custom", "manual"}:
         return "custom"
-    return DEFAULT_RADIO_BAND
+    preset = _preset_band(normalized)
+    if not preset:
+        raise ValueError("RADIO_BAND must be a supported preset or custom.")
+    return preset
 
 
 def resolve_frequency(*, radio_band: str, custom_frequency: str = "") -> str:
@@ -314,7 +371,10 @@ def normalize_auto_value(value: str | float | None) -> str:
 def parse_protocol_ids(raw_value: str) -> tuple[str, ...]:
     if not raw_value.strip():
         return ()
-    return tuple(token.strip() for token in raw_value.replace(";", ",").split(",") if token.strip())
+    ids = tuple(token.strip() for token in raw_value.replace(";", ",").split(",") if token.strip())
+    if not ids:
+        raise ValueError("RTL433_PROTOCOLS must contain protocol IDs or be blank.")
+    return ids
 
 
 def validate_protocol_ids(protocol_ids: tuple[str, ...]) -> tuple[str, ...]:
@@ -379,13 +439,15 @@ def build_rtl433_command(
     return command
 
 
-def build_simulation_command() -> list[str]:
-    script = (
-        "import json,time;"
-        "print(json.dumps({'model':'PiPhi-Synthetic','id':1,'temperature_C':21.5}),flush=True);"
-        "time.sleep(86400)"
-    )
-    return [sys.executable, "-u", "-c", script]
+def _header_object(pairs: list[tuple[str, object]]) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    names: set[str] = set()
+    for name, value in pairs:
+        if name.lower() in names or not isinstance(value, str):
+            raise ValueError("Expected unique string headers.")
+        names.add(name.lower())
+        headers[name] = value
+    return headers
 
 
 def parse_extra_headers(raw_value: str) -> dict[str, str]:
@@ -393,16 +455,13 @@ def parse_extra_headers(raw_value: str) -> dict[str, str]:
     if not raw_value:
         return {}
     try:
-        parsed = json.loads(raw_value)
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(parsed, dict):
-        return {}
-    return {
-        str(key): str(value)
-        for key, value in parsed.items()
-        if key is not None and value is not None
-    }
+        parsed = json.loads(raw_value, object_pairs_hook=_header_object)
+        if isinstance(parsed, dict):
+            _validate_headers(parsed)
+            return parsed
+    except (ValueError, RecursionError):
+        pass
+    raise ValueError("BRIDGE_EXTRA_HEADERS_JSON must be a JSON object of valid HTTP headers.")
 
 
 def build_packets_topic(topic_root: str) -> str:

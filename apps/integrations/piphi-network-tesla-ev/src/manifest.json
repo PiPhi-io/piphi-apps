@@ -1,5 +1,6 @@
 {
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-tesla-ev",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["fleet-token-scope", "explicit-wake-policy"], "notes": "Fleet API uses non-waking cached reads and explicit budgeted wake; signed vehicle commands remain unimplemented.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "Tesla Fleet API is a customer-authorized data/command service. Network HTTP access does not require a local vehicle driver or container. Evidence: https://developer.tesla.com/docs/fleet-api/getting-started/what-is-fleet-api; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-tesla-ev; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Keep owner scopes, public-key/signed-command gaps, wake budgets and protected refresh state separate.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Keep owner scopes, public-key/signed-command gaps, wake budgets and protected refresh state separate.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Keep owner scopes, public-key/signed-command gaps, wake budgets and protected refresh state separate.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "PiPhi Network Tesla EV",
@@ -20,14 +21,14 @@
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges:true"],
         "ports": [
-          { "container": 3090, "host": 3090 }
+          { "container": 3090 }
         ],
         "environment": {
           "LOG_LEVEL": "info",
           "PIPHI_TESLA_DATA_DIR": "/var/lib/piphi/tesla-ev"
         },
         "volumes": [
-          {"host": "/var/lib/piphi/tesla-ev", "container": "/var/lib/piphi/tesla-ev", "mode": "rw"}
+          {"host": "piphi-network-tesla-ev-data", "container": "/var/lib/piphi/tesla-ev", "mode": "rw"}
         ],
         "restart_policy": {
           "name": "unless-stopped",
@@ -57,7 +58,13 @@
       }
     }
   },
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "api": {
+    "required": ["health", "entities", "command", "config", "ui_config"],
     "endpoints": {
       "health": "/health",
       "entities": "/entities",
@@ -207,6 +214,26 @@
     ]
   },
   "marketplace": {
+    "access": [
+      {
+        "id": "external_cloud",
+        "label": "External cloud access",
+        "reason": "Connects to Tesla's Fleet API to discover authorized vehicles and read vehicle state.",
+        "required": true
+      },
+      {
+        "id": "credentials",
+        "label": "Tesla OAuth authorization",
+        "reason": "Uses the account owner's OAuth grant to authenticate Fleet API requests.",
+        "required": true
+      },
+      {
+        "id": "persistent_data",
+        "label": "Persistent app data",
+        "reason": "Stores rotating OAuth tokens, vehicle identifiers, cached vehicle state, request budgets and automation replay receipts across restarts.",
+        "required": true
+      }
+    ],
     "quality_tier": "bronze",
     "governance": {
       "schema_version": 1,

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,9 +26,15 @@ from piphi_runtime_kit_python import (
     schedule_telemetry_delivery,
 )
 
-from .ap import AccessPointSnapshot, fetch_snapshot
+from .ap import AccessPointSnapshot, fetch_snapshot, local_endpoint
 from .contract import CAPABILITIES, COMMANDS
-from .persistence import load_state, save_state
+from .identity import installed_id, matches_scope
+from .persistence import (
+    SnapshotDurabilityUncertain,
+    SnapshotPersistenceError,
+    load_state,
+    save_state,
+)
 from .privacy import redact
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
@@ -63,6 +72,7 @@ state_loader = load_state
 state_saver = save_state
 event_scheduler = schedule_event_delivery
 persisted_state: dict[str, dict[str, Any]] = {}
+snapshot_persistence = "ok"
 
 
 @dataclass(slots=True)
@@ -79,10 +89,14 @@ def _stable_id(kind: str, config_id: str, source_id: str = "") -> str:
 
 
 def make_entry(config: DeviceConfig) -> dict[str, Any]:
-    identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
+    installation = installed_id()
+    identity = build_runtime_identity(config, integration_id=installation)
     config_id = str(config.config_id or config.id)
+    # Keep public config-scoped IDs stable, but never reuse observations across APs.
+    scope = json.dumps([installation, config.container_id, config_id, local_endpoint(config.host)])
     entry = {
         **identity,
+        "observation_scope": hashlib.sha256(scope.encode()).hexdigest(),
         "config_id": config_id,
         "device_id": _stable_id("ap", config_id),
         "alias": config.alias,
@@ -92,7 +106,10 @@ def make_entry(config: DeviceConfig) -> dict[str, Any]:
         "tag_ids": [],
     }
     restored = persisted_state.get(config_id)
-    if restored and restored.get("device_id") == entry["device_id"]:
+    if (
+        restored and restored.get("device_id") == entry["device_id"]
+        and restored.get("observation_scope") == entry["observation_scope"]
+    ):
         entry.update(deepcopy(restored))
     return entry
 
@@ -176,6 +193,7 @@ def _persistable_entries() -> dict[str, dict[str, Any]]:
     return {
         str(config_id): {
             "device_id": str(entry["device_id"]),
+            "observation_scope": entry["observation_scope"],
             "tag_ids": list(entry.get("tag_ids") or []),
             "last_good": dict(entry.get("last_good") or {}),
             "inventory_initialized": bool(entry.get("inventory_initialized")),
@@ -186,11 +204,49 @@ def _persistable_entries() -> dict[str, dict[str, Any]]:
     }
 
 
+@asynccontextmanager
+async def _snapshot_transaction() -> AsyncIterator[Callable[[], Awaitable[None]]]:
+    """Defer request cancellation only once a write starts, through commit or rollback."""
+    cancelled: asyncio.CancelledError | None = None
+
+    async def commit() -> None:
+        nonlocal cancelled
+        # Cancelling to_thread's waiter cannot stop a rename already in flight.
+        # Keep a strong reference and shield each wait, including repeated cancels.
+        writer = asyncio.create_task(persist_runtime_state())
+        while not writer.done():
+            try:
+                await asyncio.shield(writer)
+            except asyncio.CancelledError as exc:
+                cancelled = cancelled or exc
+        writer.result()
+
+    async with config_lock:
+        try:
+            yield commit
+        finally:
+            # The caller has now reconciled registry, metrics and generation.
+            if cancelled is not None:
+                raise cancelled
+
+
 async def persist_runtime_state() -> None:
+    global snapshot_persistence
     records = _persistable_entries()
-    await asyncio.to_thread(state_saver, records)
+    try:
+        await asyncio.to_thread(state_saver, records)
+    except SnapshotDurabilityUncertain:
+        # Rename is the publication boundary. Readers already see these records.
+        persisted_state.clear()
+        persisted_state.update(records)
+        snapshot_persistence = SnapshotDurabilityUncertain.status
+        raise
+    except (OSError, ValueError, TypeError) as exc:
+        snapshot_persistence = SnapshotPersistenceError.status
+        raise SnapshotPersistenceError("Snapshot write failed") from exc
+    snapshot_persistence = "ok"
     persisted_state.clear()
-    persisted_state.update(deepcopy(records))
+    persisted_state.update(records)
 
 
 async def restore_runtime_state() -> None:
@@ -206,7 +262,7 @@ async def restore_runtime_state() -> None:
 async def _prepare_config(config: DeviceConfig, *, allow_unavailable: bool) -> PreparedConfig:
     candidate = make_entry(config)
     existing = registry.get(candidate["config_id"])
-    if existing is not None:
+    if existing is not None and existing.get("observation_scope") == candidate["observation_scope"]:
         for key in (
             "tag_ids",
             "inventory_initialized",
@@ -281,12 +337,14 @@ async def apply_config(
     allow_unavailable: bool = False,
 ) -> None:
     """Probe first, then atomically replace the active entry and durable state."""
-    async with config_lock:
+    async with _snapshot_transaction() as commit:
         prepared = await _prepare_config(config, allow_unavailable=allow_unavailable)
         backup = _registry_backup()
         try:
             _install_prepared(prepared)
-            await persist_runtime_state()
+            await commit()
+        except SnapshotDurabilityUncertain:
+            raise
         except Exception:
             _restore_registry(backup)
             raise
@@ -303,8 +361,15 @@ async def apply_config_snapshot(
     allow_unavailable: bool = False,
 ) -> Any:
     """Stage every connection before atomically committing a complete Core snapshot."""
-    configs = [DeviceConfig.model_validate(config.model_dump()) for config in snapshot.configs]
-    async with config_lock:
+    if not snapshot.container_id.strip() or not matches_scope(
+        snapshot.model_dump(exclude_unset=True), snapshot.container_id
+    ):
+        raise ValueError("Invalid snapshot identity")
+    configs = [
+        DeviceConfig.model_validate({**config.model_dump(), "container_id": snapshot.container_id})
+        for config in snapshot.configs
+    ]
+    async with _snapshot_transaction() as commit:
         if config_sync.is_stale(snapshot):
             return config_sync.build_stale_response(
                 snapshot=snapshot, active_config_ids=registry.ids()
@@ -329,7 +394,9 @@ async def apply_config_snapshot(
             for item in prepared:
                 _install_prepared(item)
             generation = config_sync.mark_generation(snapshot.generation)
-            await persist_runtime_state()
+            await commit()
+        except SnapshotDurabilityUncertain:
+            raise
         except Exception:
             _restore_registry(backup)
             runtime.process_state.current_generation = previous_generation
@@ -377,17 +444,24 @@ def _deliver_metrics(entry: dict[str, Any], metrics: dict[str, Any]) -> None:
 
 async def refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
     config_id = str(entry["config_id"])
-    async with refresh_locks.setdefault(config_id, asyncio.Lock()), config_lock:
+    async with (
+        refresh_locks.setdefault(config_id, asyncio.Lock()),
+        _snapshot_transaction() as commit,
+    ):
         current_entry = registry.get(config_id)
-        if current_entry is None:
+        if current_entry is None or current_entry["observation_scope"] != entry["observation_scope"]:
             raise HTTPException(status_code=404, detail="unknown access-point configuration")
-        return await _refresh_entry_locked(current_entry)
+        return await _refresh_entry_locked(current_entry, commit)
 
 
-async def _refresh_entry_locked(entry: dict[str, Any]) -> dict[str, Any]:
+async def _refresh_entry_locked(
+    entry: dict[str, Any], commit: Callable[[], Awaitable[None]]
+) -> dict[str, Any]:
     config_id = str(entry["config_id"])
     config = DeviceConfig.model_validate(entry["config"])
     previous_status = str(entry.get("status") or "initializing")
+    previous = deepcopy(entry)
+    transitions: list[tuple[str, str]] = []
     try:
         snapshot = await snapshot_fetcher(config.host)
     except (httpx.HTTPError, OSError, TimeoutError, TypeError, ValueError):
@@ -396,24 +470,30 @@ async def _refresh_entry_locked(entry: dict[str, Any]) -> dict[str, Any]:
         entry["consecutive_failures"] = failures
         entry["status"] = "unavailable"
         entry["next_poll_at"] = time.monotonic() + min(900, 60 * (2 ** min(failures - 1, 4)))
-        state = {
+        metrics = {
             **dict(entry.get("last_good") or {}),
             "connected": False,
             "stale": bool(entry.get("last_good")),
             "reason": "ap_fetch_failed",
             "consecutive_failures": failures,
         }
-        registry.update_state(config_id, state, device_id=entry["device_id"])
+    else:
+        metrics, transitions = _apply_snapshot(entry, snapshot)
+        entry["next_poll_at"] = time.monotonic() + config.poll_interval_seconds
+    try:
+        await commit()
+    except SnapshotPersistenceError as exc:
+        if exc.published:
+            registry.update_state(config_id, metrics, device_id=entry["device_id"])
+        else:
+            entry.clear()
+            entry.update(previous)
+        raise
+    registry.update_state(config_id, metrics, device_id=entry["device_id"])
+    if not metrics["connected"]:
         if previous_status not in {"initializing", "unavailable"}:
             append_runtime_event("access_point.unavailable", entry, {"reason": "ap_fetch_failed"})
-        try:
-            await persist_runtime_state()
-        except (OSError, TypeError, ValueError):
-            logger.exception("openepaperlink_state_persist_failed config_id=%s", config_id)
-        return state
-    metrics, transitions = _apply_snapshot(entry, snapshot)
-    entry["next_poll_at"] = time.monotonic() + config.poll_interval_seconds
-    registry.update_state(config_id, metrics, device_id=entry["device_id"])
+        return metrics
     for transition, tag_id in transitions:
         append_runtime_event(
             transition,
@@ -422,10 +502,6 @@ async def _refresh_entry_locked(entry: dict[str, Any]) -> dict[str, Any]:
         )
     if previous_status == "unavailable":
         append_runtime_event("access_point.recovered", entry)
-    try:
-        await persist_runtime_state()
-    except (OSError, TypeError, ValueError):
-        logger.exception("openepaperlink_state_persist_failed config_id=%s", config_id)
     _deliver_metrics(entry, metrics)
     return metrics
 
@@ -438,18 +514,30 @@ async def poll_access_points() -> None:
             if entry.get("next_poll_at", 0) > now:
                 continue
             entry["next_poll_at"] = now + 300
-            await refresh_entry(entry)
+            try:
+                await refresh_entry(entry)
+            except SnapshotPersistenceError as exc:
+                logger.warning("openepaperlink_snapshot_persistence status=%s", exc.status)
+            except HTTPException as exc:
+                # A queued poll can lose its AP while waiting for the config lock.
+                if exc.status_code != 404:
+                    logger.warning("openepaperlink_poll_http_error status=%s", exc.status_code)
 
 
 async def remove_config(config_id: str) -> bool:
-    async with config_lock:
+    async with _snapshot_transaction() as commit:
         backup = _registry_backup()
         entry = registry.remove(config_id)
         if entry is None:
+            if snapshot_persistence == SnapshotDurabilityUncertain.status:
+                # Retry a published removal even though the entry is already gone.
+                await commit()
             return False
         try:
             refresh_locks.pop(config_id, None)
-            await persist_runtime_state()
+            await commit()
+        except SnapshotDurabilityUncertain:
+            raise
         except Exception:
             _restore_registry(backup)
             raise
@@ -461,19 +549,33 @@ async def remove_config(config_id: str) -> bool:
         return True
 
 
+def command_entry(payload: dict[str, Any]) -> dict[str, Any]:
+    """Only the AP itself can refresh, never a tag sharing its config."""
+    target = payload.get("target", {})
+    if not isinstance(target, dict):
+        raise HTTPException(400, "Invalid command target")
+    config_id = payload.get("config_id", target.get("config_id"))
+    entry = registry.get(config_id) if isinstance(config_id, str) else None
+    if entry is None:
+        raise HTTPException(400, "Invalid command target")
+    for field in ("config_id", "device_id", "entity_id"):
+        expected = entry.get("device_id" if field == "entity_id" else field)
+        if (
+            not isinstance(expected, str) or not expected.strip()
+            or payload.get(field, target.get(field)) != expected
+            or target.get(field, expected) != expected
+        ):
+            raise HTTPException(400, "Invalid command target")
+    return entry
+
+
 def _register_automation_actions() -> None:
     for command_name, command_definition in commands.items():
 
         async def handler(request: Any, *, _command_name: str = command_name) -> dict[str, Any]:
-            target = getattr(request, "target", None)
-            target = target if isinstance(target, dict) else {}
-            config_id = str(request.config_id or target.get("config_id") or "")
-            device_id = str(request.device_id or target.get("device_id") or "")
-            if not config_id or not device_id:
-                raise ValueError("A configured access-point target is required")
-            entry = registry.get(config_id)
-            if entry is None or device_id != entry["device_id"]:
-                raise ValueError("Unknown configured access-point target")
+            entry = command_entry(request.model_dump(exclude_unset=True))
+            config_id = entry["config_id"]
+            device_id = entry["device_id"]
             metrics = await refresh_entry(entry)
             if not metrics.get("connected"):
                 raise RuntimeError("Access-point data is unavailable")
@@ -495,10 +597,21 @@ _register_automation_actions()
 
 
 async def _refresh_all_state() -> None:
-    for entry_id in registry.ids():
-        entry = registry.get(entry_id)
-        if entry is not None:
-            await refresh_entry(entry)
+    entries = dict(registry.entries)
+    failed = not entries
+    for entry in entries.values():
+        try:
+            metrics = await refresh_entry(entry)
+        except (HTTPException, SnapshotPersistenceError):
+            failed = True
+        else:
+            if not metrics.get("connected") or metrics.get("stale"):
+                failed = True
+    if failed or entries.keys() != registry.entries.keys() or any(
+        registry.get(key) is not entry for key, entry in entries.items()
+    ):
+        # SDK 0.11.1 interprets every normal reader return as a successful receipt.
+        raise RuntimeError("Incomplete access-point refresh")
 
 
 starter.state.provide(_refresh_all_state, source=INTEGRATION_ID)

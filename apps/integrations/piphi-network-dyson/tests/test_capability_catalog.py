@@ -13,7 +13,6 @@ ROOT = Path(__file__).parents[1]
 CATALOG = json.loads((ROOT / "capability-catalog.json").read_text())
 MANIFEST = json.loads((ROOT / "manifest.json").read_text())
 BEHAVIORS = json.loads((ROOT / "src" / "behaviors.json").read_text())
-ENTITY_EXAMPLE = json.loads((ROOT / "examples" / "entity-response.json").read_text())
 ROLES = ("state", "events", "conditions", "actions")
 STATUSES = {"implemented", "planned", "excluded"}
 
@@ -70,8 +69,10 @@ def test_only_implemented_capabilities_are_advertised() -> None:
     assert entity_commands == implemented_actions
     assert behavior_capabilities == implemented_capabilities
     assert behavior_actions == implemented_actions
-    assert set(ENTITY_EXAMPLE["capabilities"]) == implemented_capabilities
-    assert set(ENTITY_EXAMPLE["commands"]) == implemented_actions
+    assert not implemented_capabilities
+    assert MANIFEST["entities"] == BEHAVIORS["devices"] == BEHAVIORS["templates"] == []
+    assert MANIFEST["onboarding"]["mode"] == "none"
+    assert not MANIFEST.get("ui", {}).get("experience_packages")
     assert not planned_or_excluded & (manifest_capabilities | manifest_commands | entity_capabilities | entity_commands | behavior_actions)
 
 
@@ -83,17 +84,15 @@ def test_implemented_behavior_events_and_conditions_are_declared() -> None:
 
 
 @pytest.mark.anyio
-async def test_config_apply_emits_the_implemented_behavior_event() -> None:
+async def test_rejected_config_cannot_emit_an_event_or_retain_credentials() -> None:
     transport = httpx.ASGITransport(app=app)
     config_id = "capability-catalog-test"
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        try:
-            response = await client.post("/config", json={"id": config_id, "host": "127.0.0.1", "alias": "Coverage Test"})
-            assert response.status_code == 200
-            events = (await client.get("/events")).json()["events"]
-            assert any(event["event_type"] == "runtime.config.applied" and event["config_id"] == config_id for event in events)
-        finally:
-            await client.post(f"/deconfigure/{config_id}")
+        response = await client.post("/config", json={"id": config_id, "api_key": "synthetic-secret"})
+        assert response.status_code == 501
+        assert "synthetic-secret" not in response.text
+        assert (await client.get("/events")).json()["events"] == []
+        assert config_id not in (await client.get("/state")).text
 
 
 @pytest.mark.anyio
@@ -106,9 +105,9 @@ async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> No
             json={
                 "contract_version": "automation.runtime.command.v1",
                 "command": command,
-                "target": {"device_id": "demo-device", "config_id": "demo-device"},
+                "target": {"device_id": "synthetic", "config_id": "synthetic"},
                 "params": {},
             },
         )
-    assert response.status_code == 400
-    assert response.json()["detail"] == f"Unsupported command: {command}"
+    assert response.status_code == 501
+    assert response.json()["detail"]["error"] == "dyson_transport_unavailable"

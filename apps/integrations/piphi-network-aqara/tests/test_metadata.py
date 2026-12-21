@@ -32,6 +32,27 @@ def test_manifest_and_behaviors_align() -> None:
     } == behavior_triggers
 
 
+def test_fan_sensors_use_supported_readout_widgets() -> None:
+    root = Path(__file__).resolve().parents[1] / "src"
+    manifest = json.loads((root / "manifest.json").read_text())
+
+    assert "fan" in manifest["marketplace"]["device_types"]
+    assert manifest["capabilities"]["fan_speed_percent"]["unit"] == "%"
+    for sensor, default in {
+        "fan_speed_percent": "stat",
+        "fan_mode": "tile",
+        "swing_mode": "tile",
+        "airflow_direction": "tile",
+    }.items():
+        assert sensor in manifest["entities"][0]["capabilities"]
+        capability = manifest["capabilities"][sensor]
+        assert capability["kind"] == "sensor"
+        dashboard = capability["dashboard"]
+        assert dashboard["default_widget"] == default
+        assert set(dashboard["allowed_widgets"]) == {"stat", "tile"}
+        assert set(dashboard.get("recommended_widgets", [])) <= {"stat", "tile"}
+
+
 def test_capability_catalog_matches_runtime_contract() -> None:
     package_root = Path(__file__).resolve().parents[1]
     source_root = package_root / "src"

@@ -8,7 +8,6 @@ import pytest
 from piphi_network_weatherxm.main import app
 from piphi_network_weatherxm.routes import commands as command_routes
 from piphi_network_weatherxm.routes import discovery as discovery_routes
-from piphi_network_weatherxm.routes import telemetry as telemetry_routes
 from piphi_network_weatherxm.state import registry
 
 
@@ -25,9 +24,9 @@ def clear_registry() -> None:
 
 
 @pytest.fixture
-async def client() -> httpx.AsyncClient:
+async def client(core_headers) -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as test_client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=core_headers) as test_client:
         yield test_client
 
 
@@ -131,13 +130,11 @@ async def test_command_rejects_unsupported_command(client: httpx.AsyncClient) ->
 
 
 @pytest.mark.anyio
-async def test_refresh_command_without_config_records_event_but_does_not_refresh(client: httpx.AsyncClient) -> None:
+async def test_refresh_command_without_config_is_rejected(client: httpx.AsyncClient) -> None:
     response = await client.post("/command", json={"command": "refresh", "device_id": "station-1"})
 
-    body = response.json()
-    assert response.status_code == 200
-    assert body["ok"] is True
-    assert body["state"] is None
+    assert response.status_code == 404
+    assert not registry.recent_events
 
 
 @pytest.mark.anyio
@@ -151,7 +148,7 @@ async def test_refresh_command_refreshes_configured_station(
     async def fake_refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
         nonlocal refreshes
         refreshes += 1
-        return {"station_id": entry["station_id"], "temperature_c": 22.0}
+        return {"station_id": entry["station_id"], "temperature_c": 22.0, "available": True}
 
     monkeypatch.setattr(command_routes, "refresh_entry", fake_refresh_entry)
 
@@ -172,7 +169,7 @@ async def test_refresh_command_refreshes_configured_station(
     assert response.json()["replayed"] is False
     assert replay.json()["replayed"] is True
     assert refreshes == 1
-    assert response.json()["state"] == {"station_id": "station-1", "temperature_c": 22.0}
+    assert response.json()["state"] == {"station_id": "station-1", "temperature_c": 22.0, "available": True}
 
 
 @pytest.mark.anyio
@@ -183,7 +180,7 @@ async def test_refresh_command_accepts_automation_runtime_contract(
     await configure_placeholder_station(client)
 
     async def fake_refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
-        return {"station_id": entry["station_id"], "temperature_c": 22.0}
+        return {"station_id": entry["station_id"], "temperature_c": 22.0, "available": True}
 
     monkeypatch.setattr(command_routes, "refresh_entry", fake_refresh_entry)
 
@@ -209,7 +206,7 @@ async def test_refresh_command_accepts_automation_runtime_contract(
     assert body["contract_version"] == "automation.runtime.command.v1"
     assert body["config_id"] == "weatherxm-station"
     assert body["params"] == {"force": True}
-    assert body["state"] == {"station_id": "station-1", "temperature_c": 22.0}
+    assert body["state"] == {"station_id": "station-1", "temperature_c": 22.0, "available": True}
 
 
 @pytest.mark.anyio
@@ -235,57 +232,16 @@ async def test_sync_cloud_command_refreshes_all_entries(
     await configure_placeholder_station(client)
 
     async def fake_refresh_all_entries() -> list[dict[str, Any]]:
-        return [{"station_id": "station-1", "humidity_percent": 55}]
+        return [{"station_id": "station-1", "humidity_percent": 55, "available": True}]
 
     monkeypatch.setattr(command_routes, "refresh_all_entries", fake_refresh_all_entries)
 
-    response = await client.post("/command", json={"command": "sync_cloud", "device_id": "weatherxm-station"})
+    targeted = await client.post("/command", json={"command": "sync_cloud", "device_id": "weatherxm-station"})
+    assert targeted.status_code == 400
+    response = await client.post("/command", json={"command": "sync_cloud"})
 
     assert response.status_code == 200
-    assert response.json()["state"] == [{"station_id": "station-1", "humidity_percent": 55}]
-
-
-@pytest.mark.anyio
-async def test_telemetry_example_without_config_reports_no_configured_devices(client: httpx.AsyncClient) -> None:
-    response = await client.post("/telemetry/example")
-
-    assert response.status_code == 200
-    assert response.json() == {"ok": False, "reason": "no configured devices"}
-
-
-@pytest.mark.anyio
-async def test_telemetry_for_missing_config_returns_404(client: httpx.AsyncClient) -> None:
-    response = await client.post("/telemetry/device/missing/example")
-
-    assert response.status_code == 404
-    assert "unknown config_id=missing" in response.text
-
-
-@pytest.mark.anyio
-async def test_telemetry_example_schedules_latest_metrics(
-    client: httpx.AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    await configure_placeholder_station(client)
-    captured: dict[str, Any] = {}
-
-    async def fake_refresh_entry(entry: dict[str, Any]) -> dict[str, Any]:
-        entry["latest_metrics"] = {"connected": True, "temperature_c": 23.5}
-        entry["latest_units"] = {"connected": "bool", "temperature_c": "C"}
-        return entry["latest_metrics"]
-
-    def fake_schedule_telemetry_delivery(**kwargs: Any) -> None:
-        captured.update(kwargs)
-
-    monkeypatch.setattr(telemetry_routes, "refresh_entry", fake_refresh_entry)
-    monkeypatch.setattr(telemetry_routes, "schedule_telemetry_delivery", fake_schedule_telemetry_delivery)
-
-    response = await client.post("/telemetry/example")
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "queued"}
-    assert captured["metrics"] == {"connected": True, "temperature_c": 23.5}
-    assert captured["units"] == {"connected": "bool", "temperature_c": "C"}
+    assert response.json()["state"] == [{"station_id": "station-1", "humidity_percent": 55, "available": True}]
 
 
 @pytest.mark.anyio

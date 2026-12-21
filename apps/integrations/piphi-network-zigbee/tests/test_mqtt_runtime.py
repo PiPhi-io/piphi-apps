@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -213,6 +214,15 @@ def test_refresh_command_uses_readable_expose_properties() -> None:
     }
 
 
+def test_same_writable_property_on_two_endpoints_is_not_addressable():
+    entry = {"mqtt_topic": "zigbee2mqtt/switch", "exposes": [
+        {"capability": "state", "property": "state", "endpoint": endpoint, "access": {"set": True}}
+        for endpoint in ("left", "right")
+    ]}
+    with pytest.raises(ValueError):
+        command_to_mqtt(entry, "set_state", {"endpoint": "left", "on": True})
+
+
 def test_normalize_state_payload_maps_zigbee2mqtt_state() -> None:
     state = normalize_state_payload(
         {
@@ -285,6 +295,7 @@ async def test_command_route_publishes_zigbee2mqtt_dry_run() -> None:
             json={
                 "id": "test-kitchen-light",
                 "friendly_name": "kitchen_light",
+                "ieee_address": "0x00158d0000000001",
                 "mqtt_server": "mqtt://broker.local:1883",
                 "mqtt_base_topic": "zigbee2mqtt",
                 "capabilities": ["state", "brightness_percent"],
@@ -301,7 +312,7 @@ async def test_command_route_publishes_zigbee2mqtt_dry_run() -> None:
                 "command": "set_state",
                 "target": {
                     "config_id": "test-kitchen-light",
-                    "device_id": "test-kitchen-light",
+                    "device_id": "0x00158d0000000001",
                 },
                 "params": {"on": True, "confirm": True},
                 "dry_run": True,
@@ -387,9 +398,17 @@ async def test_command_route_replays_key_without_repeating_mqtt_effect(
             *,
             dry_run: bool = False,
             timeout_seconds: float = 5.0,
+            still_active=None,
+            expected_ieee=None,
+            expected_endpoint=None,
         ) -> dict[str, object]:
+            assert expected_ieee == "idempotent-light"
             assert timeout_seconds == 5.0
-            return await self.mqtt_publish(topic, payload, dry_run=dry_run)
+            assert still_active()
+            receipt = await self.mqtt_publish(topic, payload, dry_run=dry_run)
+            return {**receipt, "status": "confirmed", "outcome": "device_state_converged",
+                    "observed": payload, "binding_generation": "one",
+                    "published_sequence": 1, "observed_sequence": 2}
 
     monkeypatch.setattr(command_routes, "Zigbee2MqttSidecarClient", FakePublishingClient)
     runtime_state.registry.set(
@@ -419,8 +438,10 @@ async def test_command_route_replays_key_without_repeating_mqtt_effect(
         first = await client.post("/command", json=payload, headers=headers)
         replay = await client.post("/command", json=payload, headers=headers)
 
-    assert first.status_code == 200
-    assert replay.status_code == 200
+    assert first.status_code == 202
+    assert replay.status_code == 202
+    assert first.json()["ok"] is False
+    assert replay.json()["retryable"] is False
     assert first.json()["replayed"] is False
     assert replay.json()["replayed"] is True
     assert published == [
@@ -538,7 +559,8 @@ async def test_apply_config_starts_subscription_and_ingests_state(monkeypatch) -
                 if topic.endswith("/availability"):
                     self.on_message(topic, "online")
                 else:
-                    self.on_message(topic, {"state": "ON", "brightness": 254})
+                    self.on_message(topic, {"state": "ON", "brightness": 254,
+                                            "last_seen": datetime.now(UTC).isoformat()})
 
         def stop(self):
             self.status = "stopped"
@@ -561,6 +583,7 @@ async def test_apply_config_starts_subscription_and_ingests_state(monkeypatch) -
             config_id=config_id,
             device_id="0xb40e060fffe7068b",
             friendly_name="Motion Sensor 1 In Bedroom",
+            ieee_address="0xb40e060fffe7068b",
             mqtt_topic="zigbee2mqtt/0xb40e060fffe7068b",
             sidecar_base_url="http://sidecar.local:8720",
             capabilities=["state", "brightness_percent"],
@@ -575,15 +598,7 @@ async def test_apply_config_starts_subscription_and_ingests_state(monkeypatch) -
     assert snapshot["state"]["brightness_percent"] == 100
     assert snapshot["state"]["availability"] is True
     assert runtime_state.mqtt_subscription_snapshot()["running"] is True
-    assert [delivery["device_id"] for delivery in telemetry_deliveries] == [
-        "0xb40e060fffe7068b",
-    ]
-    assert [delivery["config_id"] for delivery in telemetry_deliveries] == [
-        config_id,
-    ]
-    assert telemetry_deliveries[0]["metrics"]["state"] is True
-    assert telemetry_deliveries[0]["metrics"]["brightness_percent"] == 100
-    assert telemetry_deliveries[0]["metrics"]["availability"] is True
+    assert not telemetry_deliveries
 
     runtime_state.stop_mqtt_subscriptions()
     await runtime_state.remove_config(source_id)
@@ -660,6 +675,7 @@ async def test_device_availability_starts_unknown_and_bridge_disconnect_propagat
         DeviceConfig(
             id=config_id,
             friendly_name="availability-sensor",
+            ieee_address="0x00158d0000000002",
             mqtt_topic="zigbee2mqtt/availability-sensor",
             sidecar_base_url="http://sidecar.local:8720",
         )
@@ -672,7 +688,7 @@ async def test_device_availability_starts_unknown_and_bridge_disconnect_propagat
     device_subscription = ZigbeeMqttSubscription(
         topic="zigbee2mqtt/availability-sensor/availability",
         config_id=config_id,
-        device_id=config_id,
+        device_id="0x00158d0000000002",
         kind="availability",
     )
     runtime_state._handle_mqtt_payload(device_subscription, {"availability": "online"})

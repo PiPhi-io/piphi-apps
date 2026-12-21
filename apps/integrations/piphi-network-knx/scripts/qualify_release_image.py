@@ -54,7 +54,7 @@ def validate_image_metadata(
                 f"release image label {name} must be {value!r}, got {labels.get(name)!r}"
             )
     healthcheck = json.dumps(config.get("Healthcheck") or {})
-    if "127.0.0.1:4223/ready" not in healthcheck:
+    if "127.0.0.1:{runtime_port()}/ready" not in healthcheck:
         raise AssertionError("release image healthcheck must use the readiness route")
 
 
@@ -63,10 +63,13 @@ def _container_request(
 ) -> tuple[int, dict[str, Any]]:
     code = """
 import json, sys, urllib.error, urllib.request
+from piphi_network_knx.settings import runtime_port
 headers = {}
 if sys.argv[2]:
     headers['X-PiPhi-Integration-Token'] = sys.argv[2]
-request = urllib.request.Request('http://127.0.0.1:4223' + sys.argv[1], headers=headers)
+    headers['X-Container-Id'] = 'knx-qualification'
+url = f'http://127.0.0.1:{runtime_port()}' + sys.argv[1]
+request = urllib.request.Request(url, headers=headers)
 try:
     response = urllib.request.urlopen(request, timeout=2)
     status = response.status
@@ -141,6 +144,8 @@ def qualify(
             "/app/data:rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700",
             "--env",
             f"PIPHI_INTEGRATION_INTERNAL_TOKEN={QUALIFICATION_TOKEN}",
+            "--env",
+            "PIPHI_CONTAINER_ID=knx-qualification",
             image,
         )
         started = True
@@ -164,7 +169,7 @@ def qualify(
         assert health.get("status") == "ok" or health.get("ok") is True
         denied_status, denied = _container_request(container, "/entities")
         assert denied_status == 401
-        assert denied == {"detail": "invalid runtime token"}
+        assert denied == {"detail": "invalid runtime identity"}
         allowed_status, allowed = _container_request(
             container, "/entities", token=QUALIFICATION_TOKEN
         )

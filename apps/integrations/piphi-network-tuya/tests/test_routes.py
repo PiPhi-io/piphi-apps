@@ -6,7 +6,9 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
 from fastapi.testclient import TestClient
 from piphi_runtime_testkit_python import (
     assert_entities_response,
@@ -403,6 +405,50 @@ def test_manifest_route_reports_tinytuya_and_manifest_endpoint() -> None:
     assert body["runtime"]["linux"]["discovery"]["inputs"][0]["name"] == "lan_scan"
 
 
+def test_generated_manifest_preserves_runtime_contract_and_storage() -> None:
+    static = json.loads((Path(__file__).parents[1] / "src/manifest.json").read_text())
+    with TestClient(app) as client:
+        generated = client.get("/manifest.json").raise_for_status().json()
+    assert generated["runtime_contract"] == static["runtime_contract"]
+    assert json.dumps(generated).count('"runtime_contract"') == 1
+    assert generated["kind"] == static["kind"] == "integration"
+    assert "$schema" not in static
+    assert "$schema" not in generated
+    assert generated == {
+        key: value for key, value in static.items()
+        if key not in {"deployment_review", "deployment_options"}
+    }
+    assert set(generated["commands"]) == {"refresh"}
+
+
+def test_manifest_mutations_cannot_change_future_responses() -> None:
+    from piphi_network_tuya.metadata import build_manifest
+
+    result = build_manifest()
+    expected = json.loads(json.dumps(result))
+    result["commands"]["refresh"].clear()
+    result["api"]["required"].clear()
+    result["api"]["endpoints"].clear()
+    result["entities"][0]["capabilities"].clear()
+    next(iter(result["capabilities"].values())).clear()
+    assert build_manifest() == expected
+
+
+def assert_read_only_dashboard(dashboard) -> None:
+    assert dashboard["default_widget"] == "tile"
+    assert dashboard["recommended_widgets"] == ["tile", "stat"]
+    assert dashboard["allowed_widgets"] == ["tile", "stat"]
+
+
+@pytest.mark.parametrize("path", ["/manifest.json", "/manifest.static.json"])
+def test_manifest_suggests_renderable_widgets_for_read_only_devices(path) -> None:
+    with TestClient(app) as client:
+        entities = client.get(path).raise_for_status().json()["entities"]
+    dashboards = {entity["id"]: entity["dashboard"] for entity in entities}
+    for device in ("plug", "light", "fan", "climate", "humidifier"):
+        assert_read_only_dashboard(dashboards[f"tuya-{device}"])
+
+
 def test_manifest_static_route_matches_checked_in_file() -> None:
     manifest_path = Path(__file__).resolve().parents[1] / "src" / "manifest.json"
     expected = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -505,6 +551,54 @@ def test_discover_returns_manual_candidate_without_cloud_credentials() -> None:
     assert body["devices"][0]["resolved_config_preview"]["host"] == "10.0.0.50"
     assert body["devices"][0]["resolved_config_preview"]["version"] == "3.3"
     assert body["devices"][0]["missing_required_fields"] == ["local_key"]
+
+
+def test_discovery_manifest_defaults_are_offline(monkeypatch) -> None:
+    sdk = Mock()
+    monkeypatch.setattr(discovery_module, "tinytuya", sdk)
+    with TestClient(app) as client:
+        for path in ("/manifest.json", "/manifest.static.json"):
+            manifest = client.get(path).raise_for_status().json()
+            fields = manifest["runtime"]["linux"]["discovery"]["inputs"]
+            defaults = {f["name"]: f["default"] for f in fields if "default" in f}
+            assert defaults["lan_scan"] is False
+            assert defaults["scan_seconds"] == 8
+            client.post("/discover", json={"inputs": defaults}).raise_for_status()
+    assert not sdk.mock_calls
+
+
+@pytest.mark.parametrize("inputs", [
+    {},
+    {"scan_seconds": 8},
+    {"lan_scan": False, "scan_seconds": 8, "force_scan": True},
+    {"lanScan": False, "scanSeconds": 8},
+    {"lan_scan": False, "lanScan": True},
+    {"lan_scan": True, "lanScan": False},
+    {"lan_scan": "false"},
+    {"lan_scan": False, "api_region": "us", "api_key": "fixture", "api_secret": "fixture"},
+])
+def test_discovery_without_opt_in_makes_no_network_calls(monkeypatch, inputs) -> None:
+    sdk = Mock()
+    monkeypatch.setattr(discovery_module, "tinytuya", sdk)
+    with TestClient(app) as client:
+        response = client.post("/discover", json={"inputs": inputs}).raise_for_status()
+    assert not sdk.mock_calls
+    assert response.json()["devices"][0]["discovery_source"] == "manual"
+
+
+@pytest.mark.parametrize(("inputs", "seconds"), [
+    ({"lan_scan": True}, 8),
+    ({"lanScan": True, "scanSeconds": 3}, 3),
+])
+def test_discovery_opt_in_uses_selected_duration(monkeypatch, inputs, seconds) -> None:
+    sdk = Mock()
+    sdk.deviceScan.return_value = {"10.0.0.70": {"gwId": "fixture", "version": "3.3"}}
+    monkeypatch.setattr(discovery_module, "tinytuya", sdk)
+    with TestClient(app) as client:
+        response = client.post("/discover", json={"inputs": inputs}).raise_for_status()
+    sdk.deviceScan.assert_called_once()
+    assert sdk.deviceScan.call_args.kwargs["maxretry"] == seconds
+    assert response.json()["devices"][0]["discovery_source"] == "lan_scan"
 
 
 def test_discover_can_return_tinytuya_lan_scan_results(monkeypatch) -> None:
@@ -1030,6 +1124,35 @@ def test_config_apply_starts_background_poll_task(monkeypatch) -> None:
         assert not poll_tasks["tuya-poll-1"].done()
 
 
+def test_uncertified_entities_only_publish_refresh(monkeypatch) -> None:
+    reset_runtime_state()
+    payload = build_config_payload(
+        config_id="offline-light",
+        integration_id="piphi-network-tuya",
+        extra={
+            "host": "10.0.0.52",
+            "tuya_device_id": "offline-light",
+            "local_key": "local-secret",
+            "device_type": "light",
+        },
+    )
+    monkeypatch.setitem(registry.entries, "offline-light", {
+        "config_id": "offline-light", "device_type": "light", "config": payload,
+    })
+    with TestClient(app) as client:
+        body = client.get("/entities").raise_for_status().json()
+    entity, = body["entities"]
+    assert entity["config_id"] == "offline-light"
+    assert {command["id"] for command in entity["available_commands"]} == {"refresh"}
+    assert "refresh" in entity["capabilities"]
+    assert set(body["commands"]) == {"refresh"}
+    assert {
+        name for name, definition in body["capabilities"].items()
+        if definition["kind"] == "action"
+    } == {"refresh"}
+    assert set(entity["capabilities"]) <= body["capabilities"].keys()
+
+
 def test_entities_reflect_configured_tuya_plug(monkeypatch) -> None:
     reset_runtime_state()
     monkeypatch.setattr(state_module, "read_device_status", fake_read_plug_status)
@@ -1124,8 +1247,10 @@ def test_entities_reflect_configured_tuya_fan(monkeypatch) -> None:
     entities_json = assert_entities_response(entities_response.json())
     entity = entities_json["entities"][0]
     assert entity["device_type"] == "fan"
+    assert entity["device_class"] == "fan"
     assert entity["entity_type"] == "fan"
-    assert "fan_speed_percent" in entity["capabilities"]
+    assert {"fan_speed_percent", "oscillating"} <= set(entity["capabilities"])
+    assert_read_only_dashboard(entity["dashboard"])
     command_ids = {command["id"] for command in entity["available_commands"]}
     assert command_ids == {"refresh"}
 

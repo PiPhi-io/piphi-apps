@@ -65,4 +65,6 @@ stops the poller and removes that configuration's persisted state.
 
 ## Container
 
-The image runs as UID/GID `65532`, supports a read-only root filesystem, and needs a writable `/data` volume only for last-good and transition-baseline persistence.
+Fresh installs use the volume key `piphi-network-nut-data`. Core scopes the Docker volume name to the installation and integration and mounts it read-write at `/data` for last-good readings and transition baselines. Docker initializes the private directory from the image (UID/GID `65532`, mode `0700`); keep copy-up enabled and the root filesystem read-only.
+
+On replacement retain the inspected `/data` volume name or bind source. If no durable mount exists, stop and migrate any recoverable state into a new private volume before reprovisioning. Keep the predecessor until recovery is verified.

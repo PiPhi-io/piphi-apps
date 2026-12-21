@@ -9,7 +9,7 @@ Read-only PiPhi monitoring for a manually configured local OpenEPaperLink access
 - Lists tags using stable config-scoped hashes; raw MAC addresses are not retained or sent to Core.
 - Emits deduplicated AP unavailable/recovered and tag discovered/removed transitions.
 - Preserves last-good counts as stale during failures and restores Core-owned configuration after restart.
-- Persists only hashed tag identities and aggregate last-good state in `/var/lib/piphi/openepaperlink-state.json` so offline process restarts retain stale state without retaining raw tag identifiers.
+- Restores hashed tag identities and last-good counts only for the same container, config and AP endpoint. Legacy snapshots without this scope start with an empty inventory.
 - Supports one read-only, single-AP `refresh` action.
 
 Rendering, content transfer, tag radio/power details, maintenance, and all per-tag controls are deliberately not implemented. Physical AP/tag/model/firmware qualification is also outside this source-only package.
@@ -23,7 +23,10 @@ Tests include empty, complete, paginated, malformed, redirected, oversized, retr
 ## Security and configuration
 
 Only `GET /health` is public. Every other route requires the exact value of
-`PIPHI_INTEGRATION_INTERNAL_TOKEN` in `X-PiPhi-Integration-Token`; a missing server token fails closed.
+`PIPHI_INTEGRATION_INTERNAL_TOKEN` in `X-PiPhi-Integration-Token` and `PIPHI_CONTAINER_ID`
+in `X-Container-Id`. Both must be provisioned before startup restore or polling.
+When Core provisions `PIPHI_INTEGRATION_ID`, runtime configuration and restored
+observations are scoped to that installation UUID. The package slug identifies the contract.
 
 Configure an RFC1918, IPv6 ULA, or link-local AP address, or a `.local`/`.lan` hostname that resolves only to those ranges. The client pins the approved address, disables environment proxies and redirects, bounds responses/pages/tags, and retries transient transport failures at most three times. Configuration is committed only after a successful AP read; failed reconfiguration leaves the previous configuration active.
 

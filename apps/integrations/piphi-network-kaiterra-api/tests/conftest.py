@@ -24,7 +24,9 @@ RUNTIME_HEADERS = {
 
 
 @pytest.fixture(autouse=True)
-def reset_runtime_collections():
+def reset_runtime_collections(monkeypatch):
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "container-test")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "token-test")
     from piphi_network_kaiterra_api import state
 
     state.runtime.auth.container_id = "container-test"

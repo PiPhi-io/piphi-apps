@@ -16,7 +16,7 @@ def valid_config() -> dict[str, object]:
     return {
         "id": "home-presence",
         "gateway_url": "https://gateway.local",
-        "api_token": "super-secret",
+        "api_token": "super-secret-capability",
         "consumer_id": "presence-home",
         "selected_device_handles": ["ble_00000000000000000000000000000001"],
         "receivers": [{"receiver_id": "proxy-1", "area_id": "kitchen", "area_name": "Kitchen"}],

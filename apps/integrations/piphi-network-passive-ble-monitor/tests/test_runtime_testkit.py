@@ -10,6 +10,7 @@ from piphi_network_passive_ble_monitor.main import app
 
 @pytest.mark.anyio
 async def test_testkit_configuration_identity_and_entities_flow(monkeypatch) -> None:
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "ble-runtime-1")
     monkeypatch.setattr(state, "schedule_telemetry_delivery", lambda **_kwargs: None)
     payload = build_config_payload(
         config_id="testkit-config",
@@ -18,7 +19,7 @@ async def test_testkit_configuration_identity_and_entities_flow(monkeypatch) -> 
         integration_id="piphi-network-passive-ble-monitor",
         extra={
             "gateway_url": "https://gateway.test",
-            "gateway_token": "gateway-secret",
+            "gateway_token": "gateway-secret-capability",
             "device_handle": "ble_00000000000000000000000000000004",
             "alias": "TestKit BTHome sensor",
         },

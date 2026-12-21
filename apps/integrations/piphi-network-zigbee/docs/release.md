@@ -21,5 +21,5 @@ the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets.
 Current image target:
 
 ```text
-ghcr.io/piphi-io/zigbee-integration:0.1.13
+ghcr.io/piphi-io/zigbee-integration:0.1.14
 ```

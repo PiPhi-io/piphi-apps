@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import math
+from unittest.mock import AsyncMock
 
 import pytest
 from fakes import FakeTapoClient, camera_snapshot
@@ -68,6 +70,40 @@ async def test_failed_reconfigure_preserves_working_client() -> None:
         await apply_config(config("wrong-password"))
     assert runtime_data.clients["front"] is working
     assert working.closed is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stage", ["refresh", "config_lock"])
+async def test_cancelled_setup_closes_only_unregistered_candidate(monkeypatch, stage):
+    working = FakeTapoClient()
+    runtime_data.connector = lambda **_: _return(working)
+    await apply_config(config())
+    previous = registry.entries["front"]
+    candidate = FakeTapoClient()
+    candidate.close = AsyncMock(wraps=candidate.close)
+    started = asyncio.Event()
+
+    async def refresh():
+        started.set()
+        if stage == "refresh":
+            await asyncio.Event().wait()
+        return camera_snapshot()
+
+    candidate.refresh = refresh
+    runtime_data.connector = lambda **_: _return(candidate)
+    monkeypatch.setattr(runtime_data, "config_lock", asyncio.Lock())
+    async with runtime_data.config_lock:
+        setup = asyncio.create_task(apply_config(config("replacement")))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        setup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(setup, timeout=1)
+
+    candidate.close.assert_awaited_once_with()
+    assert candidate.closed and not working.closed
+    assert runtime_data.clients["front"] is working
+    assert registry.entries["front"] is previous
+    assert runtime_data.configs["front"].password.get_secret_value() == "canary-password"
 
 
 @pytest.mark.anyio

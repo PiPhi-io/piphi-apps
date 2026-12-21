@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from app_tooling import ROOT
+from app_tooling import METADATA_NAME, ROOT
 
 
 def load(path: str) -> Any:
@@ -140,6 +140,9 @@ def main() -> None:
     grouped: dict[Path, dict[str, Any]] = {}
     for repository in inventory["repositories"]:
         for app_path, entry in adjusted_entries(repository):
+            # Existing descriptors own publishing policy, not the migration inventory.
+            if (app_path / METADATA_NAME).exists():
+                continue
             grouped.setdefault(
                 app_path,
                 {
@@ -196,9 +199,9 @@ def main() -> None:
             grouped[app_path]["packages"].append(package)
 
     for path, metadata in grouped.items():
-        (path / "piphi-app.json").write_text(
-            json.dumps(metadata, indent=2) + "\n", encoding="utf-8"
-        )
+        # Fail closed if another writer created the descriptor during generation.
+        with (path / METADATA_NAME).open("x", encoding="utf-8") as output:
+            output.write(json.dumps(metadata, indent=2) + "\n")
     print(f"generated metadata for {len(grouped)} app directories")
 
 

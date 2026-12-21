@@ -11,7 +11,7 @@ PLEX_RESOURCES = """<?xml version="1.0" encoding="UTF-8"?>
     <Connection uri="https://relay.example" local="0" relay="1" />
     <Connection uri="http://192.168.1.10:32400" local="1" relay="0" />
   </Device>
-  <Device name="Shared" clientIdentifier="shared-id" provides="server" owned="0">
+  <Device name="Shared" clientIdentifier="shared-id" provides="server" owned="0" accessToken="shared-token">
     <Connection uri="https://shared.example:32400" local="0" relay="0" />
   </Device>
   <Device name="Phone" clientIdentifier="phone-id" provides="client">
@@ -36,8 +36,22 @@ async def test_account_discovery_prefers_local_and_uses_device_tokens() -> None:
         ("shared-id", "https://shared.example:32400"),
     ]
     assert servers[0].token == "home-token"
-    assert servers[1].token == "account-token"
+    assert servers[1].token == "shared-token"
     assert servers[1].owned is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("ownership", ['owned="0"', ""])
+@pytest.mark.parametrize("credential", ["", 'accessToken="  "', 'accessToken="account-token"'])
+async def test_account_discovery_skips_unscoped_servers(ownership, credential) -> None:
+    resources = PLEX_RESOURCES.replace(
+        'owned="0" accessToken="shared-token"', f"{ownership} {credential}"
+    ).replace('accessToken="home-token"', "")
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=resources))
+    servers = await PlexClient(transport=transport).discover("account-token")
+    assert [(server.machine_id, server.token) for server in servers] == [
+        ("home-id", "account-token")
+    ]
 
 
 @pytest.mark.anyio
@@ -52,6 +66,26 @@ async def test_account_discovery_can_exclude_remote_servers() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "container",
+    [
+        None,
+        [],
+        {},
+        {"machineIdentifier": "  "},
+        {"machineIdentifier": 42},
+        {"machine_identifier": {}},
+    ],
+)
+async def test_manual_server_discovery_requires_identity(container) -> None:
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"MediaContainer": container})
+    )
+    with pytest.raises(ValueError, match="machine identifier"):
+        await PlexClient(transport=transport).discover("secret", base_url="https://plex.invalid")
+
+
+@pytest.mark.anyio
 async def test_manual_server_discovery_normalizes_identity() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "http://plex.lan:32400/"
@@ -59,7 +93,7 @@ async def test_manual_server_discovery_normalizes_identity() -> None:
             200,
             json={
                 "MediaContainer": {
-                    "machineIdentifier": "manual-id",
+                    "machineIdentifier": " manual-id ",
                     "friendlyName": "Rack Plex",
                 }
             },

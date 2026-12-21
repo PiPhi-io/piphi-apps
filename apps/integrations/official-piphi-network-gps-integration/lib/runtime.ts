@@ -7,6 +7,28 @@ import {
 
 const MAX_RUNTIME_EVENTS = 100;
 
+export function requireHardwareMode(): void {
+  if (process.env.GPS_SIMULATION_MODE !== undefined) {
+    throw new Error("GPS simulation is unsupported; unset GPS_SIMULATION_MODE");
+  }
+}
+
+export function validSerialInput(input: unknown, requirePath = false): boolean {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  if (Object.keys(input).some((key) => /^(?:gps[_-]?)?simulat(?:e|ed|ion)(?:[_-]?mode)?$/i.test(key))) {
+    return false;
+  }
+  if (!("path" in input)) return !requirePath;
+  const path = input.path;
+  return typeof path === "string" && !!path.trim() && path === path.trim() &&
+    !/^[a-z][a-z\d+.-]*:/i.test(path) && !path.includes("://");
+}
+
+export function requireSerialInput(input: unknown): void {
+  requireHardwareMode();
+  if (!validSerialInput(input, true)) throw new Error("A GPS serial path is required; simulation is unsupported");
+}
+
 export interface FixDetails {
   signal_state: string;
   fix_quality: string;
@@ -40,6 +62,7 @@ export interface DeviceRuntimeState extends Record<string, unknown> {
 export interface ActiveConfig {
   configId: string;
   deviceId: string;
+  receiverId?: string;
   integrationId: string | null;
   path: string | null;
   containerId: string | null;
@@ -184,6 +207,7 @@ export function clearRuntimeError(): void {
 export function upsertActiveConfig(config: {
   configId?: string;
   deviceId?: string;
+  receiverId?: string;
   id?: string;
   path?: string | null;
   containerId?: string | null;
@@ -198,6 +222,7 @@ export function upsertActiveConfig(config: {
   const activeConfig: ActiveConfig = {
     configId: config.configId ?? deviceId,
     deviceId,
+    ...(config.receiverId && { receiverId: config.receiverId }),
     integrationId: config.integrationId ?? null,
     path: config.path ?? null,
     containerId: config.containerId ?? null,
@@ -220,6 +245,7 @@ export function upsertActiveConfig(config: {
 
 export function removeActiveConfig(deviceId: string): void {
   delete activeConfigs[deviceId];
+  registry.remove(deviceId);
   if (Object.keys(activeConfigs).length === 0) {
     runtimeMetadata.status = "idle";
   }
@@ -312,7 +338,7 @@ export function getHealthSummary(): {
     mqttConnected: runtimeMetadata.mqtt.connected,
     configuredDevices: Object.keys(activeConfigs).length,
     connectedDevices: devices.filter((device) => device.connected).length,
-    devicesWithCurrentFix: devices.filter((device) => device.fix_details.signal_state === "fixed").length,
+    devicesWithCurrentFix: devices.filter((device) => device.connected && device.fix_details.signal_state === "fixed").length,
     devicesWithStaleFix: devices.filter((device) => device.fix_details.signal_state === "stale").length,
     lastError: runtimeMetadata.lastError,
   };

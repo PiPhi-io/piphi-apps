@@ -115,7 +115,7 @@ def test_implemented_behavior_events_and_conditions_are_declared() -> None:
 async def test_config_schema_requires_credentials() -> None:
     transport = httpx.ASGITransport(app=app)
     config_id = "capability-catalog-test"
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}) as client:
         response = await client.post("/config", json={"id": config_id, "host": "127.0.0.1"})
         assert response.status_code == 422
 
@@ -124,7 +124,7 @@ async def test_config_schema_requires_credentials() -> None:
 @pytest.mark.parametrize("command", ["set_power", "identify", "send_arbitrary_command"])
 async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"}) as client:
         response = await client.post(
             "/command",
             json={

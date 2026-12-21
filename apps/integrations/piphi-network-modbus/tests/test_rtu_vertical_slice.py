@@ -8,7 +8,10 @@ import pytest
 from piphi_network_modbus import state
 from piphi_network_modbus.main import app
 from piphi_network_modbus.schemas import DeviceConfig
+from piphi_network_modbus.sidecar_client import SidecarError
 from piphi_network_modbus.state import runtime
+
+pytestmark = pytest.mark.usefixtures("core_headers")
 
 
 class FakeSidecarClient:
@@ -28,7 +31,7 @@ class FakeSidecarClient:
     async def configure(self, payload: dict[str, Any]) -> dict[str, Any]:
         self.config = payload
         self.calls.append(("configure", payload))
-        return {"ok": True}
+        return {"status": "configured", "config_id": payload.get("config_id") or payload["id"]}
 
     async def deconfigure(self, config_id: str) -> dict[str, Any]:
         self.calls.append(("deconfigure", config_id))
@@ -139,6 +142,43 @@ def rtu_composite_config(config_id: str = "rtu-composite") -> DeviceConfig:
     return DeviceConfig.model_validate(payload)
 
 
+@pytest.mark.anyio
+async def test_snapshot_retries_inactive_removal(monkeypatch, core_headers):
+    client = FakeSidecarClient()
+    monkeypatch.setattr(state, "sidecar_client_factory", lambda: client)
+    config = rtu_config("sync-remove")
+    await state.apply_config(config)
+    old = state.registry.get(config.id)
+    snapshot = {"container_id": core_headers["X-Container-Id"], "configs": []}
+    monkeypatch.setattr(state.config_sync.process_state, "current_generation", 5)
+    original = client.deconfigure
+
+    async def offline(key):
+        raise SidecarError("private failure")
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://test", headers=core_headers) as core:
+            monkeypatch.setattr(client, "deconfigure", offline)
+            for _ in range(2):
+                result = await core.post("/config/sync", json=snapshot)
+                assert result.status_code == 503 and "private" not in result.text
+                assert state.registry.get(config.id) is None
+            stale = await core.post("/config/sync", json={**snapshot, "generation": 4})
+            assert stale.json()["status"] == "stale_ignored"
+            assert config.id not in stale.json()["active_config_ids"]
+            with pytest.raises(state.TargetConflict):
+                await state.sync_sidecar_entry(old, client)
+            assert config.id not in state.point_models
+            monkeypatch.setattr(client, "deconfigure", original)
+            result = await core.post("/config/sync", json=snapshot)
+            assert result.status_code == 200 and result.json()["removed"] == [config.id]
+            assert not client.config
+    finally:
+        monkeypatch.setattr(client, "deconfigure", original)
+        await state.remove_config(config.id)
+
+
 def test_parent_rejects_overlapping_profile_points() -> None:
     payload = rtu_config().model_dump()
     payload["points"].append(
@@ -155,8 +195,81 @@ def test_parent_rejects_overlapping_profile_points() -> None:
 
 
 @pytest.mark.anyio
+async def test_telemetry_during_target_change_returns_conflict(monkeypatch, core_headers):
+    client = FakeSidecarClient()
+    monkeypatch.setattr(state, "sidecar_client_factory", lambda: client)
+    config = rtu_config("busy-target")
+    await state.apply_config(config)
+    try:
+        client.calls.clear()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://parent", headers=core_headers,
+        ) as http:
+            with state._exclusive_target(config.id):
+                response = await http.post("/telemetry/device/busy-target/example")
+            assert response.status_code == 409
+            assert not client.calls
+    finally:
+        await state.remove_config(config.id)
+
+
+@pytest.mark.anyio
+async def test_recovery_excludes_reconfiguration_and_rejects_stale_entry(monkeypatch):
+    client = FakeSidecarClient()
+    monkeypatch.setattr(state, "sidecar_client_factory", lambda: client)
+    config = rtu_config("recover-exclusive")
+    await state.apply_config(config)
+    entry = state.registry.get(config.id)
+    original_configure = client.configure
+
+    async def offline(_config_id):
+        raise SidecarError("offline")
+
+    async def recover(payload):
+        with pytest.raises(ValueError, match="modbus_target_busy"):
+            await state.remove_config(config.id)
+        return await original_configure(payload)
+
+    monkeypatch.setattr(client, "refresh", offline)
+    monkeypatch.setattr(client, "configure", recover)
+    try:
+        with pytest.raises(ValueError, match="stale"):
+            await state.refresh_entry(dict(entry))
+        with state._exclusive_target(config.id):
+            with pytest.raises(ValueError, match="modbus_target_busy"):
+                await state.refresh_entry(entry)
+        assert [name for name, _ in client.calls].count("configure") == 1
+        assert (await state.refresh_entry(entry))["connected"]
+        assert [name for name, _ in client.calls].count("configure") == 2
+    finally:
+        await state.remove_config(config.id)
+
+
+@pytest.mark.anyio
+async def test_recovery_rechecks_registry_after_failed_refresh(monkeypatch):
+    client = FakeSidecarClient()
+    monkeypatch.setattr(state, "sidecar_client_factory", lambda: client)
+    config = rtu_config("recover-stale")
+    await state.apply_config(config)
+    entry = state.registry.get(config.id)
+
+    async def replaced(_config_id):
+        state.registry.set(config.id, dict(entry))
+        raise SidecarError("offline")
+
+    monkeypatch.setattr(client, "refresh", replaced)
+    try:
+        with pytest.raises(ValueError, match="stale"):
+            await state.refresh_entry(entry)
+        assert [name for name, _ in client.calls].count("configure") == 1
+    finally:
+        await state.remove_config(config.id)
+
+
+@pytest.mark.anyio
 async def test_parent_configures_sidecar_and_creates_metadata_entity(
     monkeypatch: pytest.MonkeyPatch,
+    core_headers,
 ) -> None:
     client = FakeSidecarClient()
     monkeypatch.setattr(state, "sidecar_client_factory", lambda: client)
@@ -165,7 +278,7 @@ async def test_parent_configures_sidecar_and_creates_metadata_entity(
     try:
         assert client.config["registers"][0]["id"] == "temperature"
         assert "points" not in client.config
-        async with httpx.AsyncClient(transport=transport, base_url="http://parent") as http:
+        async with httpx.AsyncClient(transport=transport, base_url="http://parent", headers=core_headers) as http:
             entities = (await http.get("/entities")).json()["entities"]
         entity = next(item for item in entities if item["id"] == "rtu-parent:temperature")
         assert entity["entity_type"] == "number"
@@ -355,6 +468,8 @@ async def test_production_mutations_fail_closed_without_runtime_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("PIPHI_ENV", "production")
+    monkeypatch.delenv("PIPHI_CONTAINER_ID")
+    monkeypatch.delenv("PIPHI_INTEGRATION_INTERNAL_TOKEN")
     runtime.auth.container_id = ""
     runtime.auth.internal_token = ""
     transport = httpx.ASGITransport(app=app)

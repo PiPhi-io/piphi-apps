@@ -2,14 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from piphi_runtime_kit_python import (
     RuntimeConfigSnapshot,
     build_config_apply_response,
     build_config_remove_response,
     validate_typed_configs,
 )
-from piphi_runtime_kit_python.fastapi import sync_runtime_auth_from_fastapi_payload
 
 from ..schemas import DeviceConfig
 from ..state import (
@@ -17,7 +16,6 @@ from ..state import (
     apply_config_snapshot,
     registry,
     remove_config,
-    runtime,
 )
 
 router = APIRouter(tags=["config"])
@@ -25,20 +23,24 @@ router = APIRouter(tags=["config"])
 
 @router.post("/config")
 async def configure(payload: DeviceConfig, request: Request):
-    sync_runtime_auth_from_fastapi_payload(runtime, request, payload)
+    payload.container_id = request.headers["X-Container-Id"]
     await apply_config(payload)
     return build_config_apply_response(
         config_id=payload.config_id or payload.id,
         container_id=payload.container_id,
-        metadata={"gateway_url": payload.gateway_url, "alias": payload.alias},
+        metadata={"alias": payload.alias},
     )
 
 
 @router.post("/config/sync")
-async def sync_config(snapshot: RuntimeConfigSnapshot, request: Request):
-    runtime.auth.sync_from_headers(request.headers, payload_container_id=snapshot.container_id)
-    typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
-    return await apply_config_snapshot(snapshot.model_copy(update={"configs": typed_configs}))
+async def sync_config(snapshot: RuntimeConfigSnapshot):
+    try:
+        typed_configs = validate_typed_configs(snapshot.configs, DeviceConfig)
+    except ValueError:
+        raise HTTPException(422, "invalid configuration") from None
+    for config in typed_configs:
+        config.container_id = snapshot.container_id
+    return await apply_config_snapshot(snapshot.model_copy(update={"configs": typed_configs, "internal_token": None}))
 
 
 @router.post("/deconfigure")

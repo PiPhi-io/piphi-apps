@@ -1,3 +1,20 @@
+import { PassThrough } from "node:stream";
+import type { SerialConnection } from "../lib/gps.js";
+
+export class SerialPeer extends PassThrough implements SerialConnection {
+  isOpen = false;
+
+  open(callback: (error: Error | null) => void): void {
+    this.isOpen = true;
+    callback(null);
+  }
+
+  close(callback: (error: Error | null) => void): void {
+    this.isOpen = false;
+    callback(null);
+  }
+}
+
 function buildSentence(body: string): string {
   const checksum = [...body]
     .reduce((accumulator, character) => accumulator ^ character.charCodeAt(0), 0)

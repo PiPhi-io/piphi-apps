@@ -3,7 +3,7 @@
   "widget_id": "io.piphi.zigbee2mqtt-network-map",
   "reviewed_at": "2026-10-30",
   "sources": {
-    "widget_sdk": "PiPhi Widget SDK 0.8.1 public host contract",
+    "widget_sdk": "PiPhi Widget SDK 0.6.1 public host contract",
     "zigbee2mqtt": "https://www.zigbee2mqtt.io/guide/usage/mqtt_topics_and_messages.html#zigbee2mqtt-bridge-request-networkmap"
   },
   "rows": [

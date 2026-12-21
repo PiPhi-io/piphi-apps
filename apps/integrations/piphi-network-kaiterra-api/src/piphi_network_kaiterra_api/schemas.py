@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import os
 from uuid import UUID
-from urllib.parse import urlparse
 
-from pydantic import Field, SecretStr, field_validator
 from piphi_runtime_kit_python import RuntimeConfig
+from pydantic import Field, SecretStr, field_validator, model_validator
+
+from .kaiterra import approved_base_url
 
 
 class DeviceConfig(RuntimeConfig):
@@ -32,13 +32,10 @@ class DeviceConfig(RuntimeConfig):
             raise ValueError("api_key is required")
         return value
 
-    @field_validator("base_url")
+    @model_validator(mode="before")
     @classmethod
-    def validate_base_url(cls, value: str | None) -> str | None:
-        if value is None or value.rstrip("/") == "https://api.kaiterra.com/v1":
-            return value
-        parsed = urlparse(value)
-        test_override = os.getenv("PIPHI_ALLOW_TEST_BASE_URL") == "1"
-        if test_override and parsed.scheme in {"http", "https"} and parsed.hostname in {"localhost", "127.0.0.1", "::1"}:
-            return value
-        raise ValueError("base_url is fixed to the official Kaiterra API endpoint")
+    def validate_base_url(cls, value: object) -> object:
+        if isinstance(value, dict):
+            approved_base_url(value.get("base_url"))
+            approved_base_url(value.get("baseUrl"))
+        return value

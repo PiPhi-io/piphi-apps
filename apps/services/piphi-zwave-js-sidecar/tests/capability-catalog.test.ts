@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createApp } from "../src/app.js";
+import { createParentClient } from "./helpers/parent-client.js";
 import { setDriverSessionFactory } from "../src/state.js";
 import { createMockDriverFactory } from "./helpers/mock-driver.js";
 
@@ -44,8 +44,7 @@ test("sidecar does not fabricate PiPhi entities", () => {
 
 test("runtime entities remain empty after controller configuration", async (t) => {
   setDriverSessionFactory(createMockDriverFactory());
-  const app = createApp();
-  t.after(() => app.close());
+  const app = createParentClient(t);
   const configured = await app.inject({
     method: "POST",
     url: "/config",
@@ -60,8 +59,7 @@ test("runtime entities remain empty after controller configuration", async (t) =
 
 for (const command of ["restart_worker", "execute_arbitrary_server_command", "factory_reset_controller"]) {
   test(`unimplemented command ${command} fails closed`, async (t) => {
-    const app = createApp();
-    t.after(() => app.close());
+    const app = createParentClient(t);
     const response = await app.inject({method: "POST", url: "/command", payload: {contract_version: "automation.runtime.command.v1", command, target: {device_id: "zwave-js-service", config_id: "zwave-js-service"}, params: {}}});
     assert.equal(response.statusCode, 400);
     assert.equal(JSON.parse(response.body).reason, `Unsupported command: ${command}`);

@@ -11,6 +11,24 @@ from piphi_network_met_no.settings import INTEGRATION_VERSION
 ROOT = Path(__file__).parents[1]
 
 
+def test_runtime_and_ledger_share_private_named_volume() -> None:
+    container = json.loads((ROOT / "manifest.json").read_text())["runtime"]["linux"]["container"]
+    assert container["read_only"] is True
+    assert container["volumes"] == [
+        {"host": "piphi-network-met-no-data", "container": "/var/lib/piphi/met-no", "mode": "rw"}
+    ]
+    image = (ROOT / "Dockerfile").read_text().rsplit("FROM ", 1)[1]
+    assert "VOLUME " not in image
+    assert "install -d -m 0700 -o 10001 -g 10001 /var/lib/piphi/met-no" in image.split("USER ")[0]
+    for key, filename in (
+        ("PIPHI_MET_NO_STATE_PATH", "runtime.json"),
+        ("PIPHI_AUTOMATION_LEDGER_PATH", "automation-actions.sqlite3"),
+    ):
+        path = container["environment"][key]
+        assert path == f"/var/lib/piphi/met-no/{filename}"
+        assert f"{key}={path}" in image
+
+
 def test_contract_catalog_manifest_and_runtime_are_synchronized() -> None:
     manifest = json.loads((ROOT / "manifest.json").read_text())
     catalog = json.loads((ROOT / "capability-catalog.json").read_text())

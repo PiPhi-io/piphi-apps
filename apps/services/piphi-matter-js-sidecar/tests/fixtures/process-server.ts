@@ -16,12 +16,6 @@ class ProcessFixtureBackend extends FakeMatterBackend {
 
   override async invoke(nodeId: string, endpointId: number, command: string, args: JsonObject): Promise<unknown> {
     const result = await super.invoke(nodeId, endpointId, command, args);
-    const node = this.nodes.find((candidate) => candidate.nodeId === nodeId);
-    if (!node) throw new Error(`Node ${nodeId} not found`);
-    const path = `${endpointId}/6/0`;
-    if (command === "turn_on") node.attributes[path] = true;
-    else if (command === "turn_off") node.attributes[path] = false;
-    else if (command === "toggle") node.attributes[path] = !node.attributes[path];
     this.emit("device.state_changed");
     return result;
   }

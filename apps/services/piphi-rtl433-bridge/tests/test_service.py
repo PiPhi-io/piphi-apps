@@ -3,12 +3,50 @@ import asyncio
 import pytest
 from fastapi import HTTPException
 
+from piphi_rtl433_bridge import service
 from piphi_rtl433_bridge.config import load_bridge_config
 from piphi_rtl433_bridge.service import (
     BridgeSupervisor,
     RadioConfigurationRequest,
     _authorize_service_request,
 )
+
+
+def test_legacy_simulation_blocks_server_bind(monkeypatch):
+    monkeypatch.setenv("RTL433_SIMULATION_MODE", "yes")
+    monkeypatch.setattr("uvicorn.run", lambda *a, **kw: pytest.fail("started server"))
+    with pytest.raises(ValueError, match="RTL433_SIMULATION_MODE"):
+        service.main()
+
+
+@pytest.mark.parametrize("operation", ["start", "configure"])
+def test_legacy_simulation_blocks_start_and_config_changes(monkeypatch, tmp_path, operation):
+    original = load_bridge_config()
+    state = tmp_path / "radio.json"
+    supervisor = BridgeSupervisor(
+        original, bridge_factory=lambda _: pytest.fail("created bridge"), state_path=state
+    )
+    monkeypatch.setenv("RTL433_SIMULATION_MODE", "1")
+    with pytest.raises(ValueError, match="RTL433_SIMULATION_MODE"):
+        if operation == "start":
+            asyncio.run(supervisor.start())
+        else:
+            asyncio.run(supervisor.configure(RadioConfigurationRequest(frequency="915M")))
+    assert supervisor.config == original
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("settings", [{"frequency": "-915M"}, {"rtl433_protocols": "; ,;"}])
+def test_invalid_radio_selection_cannot_restart_or_persist(tmp_path, settings):
+    original = load_bridge_config()
+    state = tmp_path / "radio.json"
+    supervisor = BridgeSupervisor(
+        original, bridge_factory=lambda _: pytest.fail("created receiver"), state_path=state
+    )
+    with pytest.raises(ValueError):
+        asyncio.run(supervisor.configure(RadioConfigurationRequest(**settings)))
+    assert supervisor.config == original
+    assert not state.exists()
 
 
 def test_supervisor_restarts_bridge_with_discovery_settings() -> None:
@@ -34,6 +72,7 @@ def test_supervisor_restarts_bridge_with_discovery_settings() -> None:
         )
         await asyncio.sleep(0)
         assert updated.frequency == "868M"
+        assert "simulation_mode" not in supervisor.health()
         assert updated.rtl_sdr_device == "serial=radio-2"
         assert len(created) == 2
         assert cancelled == [True]

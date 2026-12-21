@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createApp } from "../src/app.js";
+import { createParentClient } from "./helpers/parent-client.js";
 import { commands } from "../src/contract.js";
 
 test("runtime implements the advertised contract routes", async (t) => {
-  const app = createApp();
-  t.after?.(() => app.close());
+  const app = createParentClient(t);
 
   const health = await app.inject({ method: "GET", url: "/health" });
   assert.equal(health.statusCode, 200);

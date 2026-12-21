@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 
 from ..state import automations, commands
@@ -11,20 +11,32 @@ router = APIRouter(tags=["commands"])
 
 
 @router.post("/command")
-async def command(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+async def command(payload: dict[str, Any], request: Request, response: Response) -> dict[str, Any]:
     command_name = str(payload.get("command") or payload.get("capability_id") or "").strip()
     if not command_name:
         raise HTTPException(status_code=400, detail="Missing command")
     if command_name not in commands:
         raise HTTPException(status_code=400, detail=f"Unsupported command: {command_name}")
 
-    raw_target = payload.get("target")
-    target: dict[str, Any] = raw_target if isinstance(raw_target, dict) else {}
-    device_id = str(payload.get("device_id") or target.get("device_id") or "")
-    config_id = str(payload.get("config_id") or target.get("config_id") or "")
-    entity_id = str(payload.get("entity_id") or target.get("entity_id") or device_id)
-    if not config_id or not entity_id:
+    target = payload.get("target", {})
+    if not isinstance(target, dict):
+        raise HTTPException(status_code=400, detail="Expected one WLED target")
+    if "segment_id" in payload or "segment_id" in target:
+        raise HTTPException(status_code=400, detail="Select a WLED segment by entity_id")
+    for key in ("config_id", "device_id", "entity_id"):
+        if key in payload and key in target and payload[key] != target[key]:
+            raise HTTPException(status_code=400, detail=f"Conflicting WLED {key}")
+    device_id = payload.get("device_id", target.get("device_id", ""))
+    config_id = payload.get("config_id", target.get("config_id"))
+    entity_id = payload.get("entity_id", target.get("entity_id"))
+    if command_name == "refresh" and not entity_id:
+        entity_id = device_id
+    if not all(isinstance(value, str) and value.strip() for value in (config_id, device_id, entity_id)):
         raise HTTPException(status_code=400, detail="A configured WLED entity target is required")
+    # Keep both representations intact so HTTP and direct SDK dispatch use the same check.
+    args = payload.get("args", payload.get("params", {}))
+    if not isinstance(args, dict):
+        raise HTTPException(status_code=400, detail="Expected one WLED command argument object")
     requirements = payload.get("capability_requirements")
     requested_capabilities = [
         str(item).strip()
@@ -35,7 +47,8 @@ async def command(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         (
             capability
             for capability in requested_capabilities
-            if capability not in {"device.refresh", f"action.{command_name}"}
+            if capability != f"action.{command_name}"
+            and not (command_name == "refresh" and capability == "device.refresh")
         ),
         None,
     )
@@ -54,14 +67,21 @@ async def command(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         {
             **payload,
             "command": command_name,
-            "args": payload.get("params") or payload.get("args") or {},
+            "args": args,
             "device_id": device_id,
             "entity_id": entity_id,
             "config_id": config_id,
             "target": target,
         },
     )
-    response = result.model_dump(mode="json")
+    body = result.model_dump(mode="json")
+    body["ok"] = result.ok
     if result.ok:
-        response.update(result.result)
-    return response
+        body.update(result.result)
+    elif result.metadata.get("effect_state") == "unknown":
+        response.status_code = 202
+        body.update(result.metadata)
+    else:
+        response.status_code = 400
+        body.update(outcome="rejected", effect_state="not_sent", device_confirmed=False)
+    return body

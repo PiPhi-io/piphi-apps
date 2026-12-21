@@ -40,7 +40,7 @@ MANIFEST_PATH = PACKAGE_MANIFEST_PATH if PACKAGE_MANIFEST_PATH.exists() else Pat
 MANIFEST = json.loads(MANIFEST_PATH.read_text())
 UI_CONFIG_SCHEMA = {
     "fields": [
-        {"name": "adapter", "label": "Adapter", "type": "select", "required": True, "options": ["mock"], "default": "mock"},
+        {"name": "adapter", "label": "Adapter", "type": "select", "required": True, "options": []},
         {"name": "adapter_id", "label": "Opaque adapter ID", "type": "text", "required": False},
         {"name": "sensor_model", "label": "Sensor Model", "type": "select", "required": True, "options": ["auto", "bme680", "bme280", "bmp280"], "default": "auto"},
         {"name": "alias", "label": "Alias", "type": "text", "required": False},
@@ -52,7 +52,7 @@ UI_CONFIG_SCHEMA = {
 class SPISensorRuntimeConfig(RuntimeConfig):
     model_config = ConfigDict(extra="forbid")
 
-    adapter: Literal["mock"] = "mock"
+    adapter: Literal["mock"]
     adapter_id: str | None = Field(default=None, min_length=8, max_length=64, pattern=r"^[a-z0-9_-]+$")
     sensor_model: Literal["auto", "bme680", "bme280", "bmp280"] = "auto"
     poll_interval_seconds: int = Field(default=30, ge=5, le=3600, strict=True)
@@ -97,13 +97,6 @@ def typed_snapshot_configs(snapshot: RuntimeConfigSnapshot) -> list[SPISensorRun
     )
 
 
-def primary_config() -> SPISensorRuntimeConfig:
-    entry = registry.primary_entry()
-    if entry is None:
-        return SPISensorRuntimeConfig(id="spi-dev", adapter="mock", sensor_model="bme280")
-    return SPISensorRuntimeConfig.model_validate(entry["config"])
-
-
 def get_entry_or_404(config_id: str) -> dict[str, Any]:
     entry = registry.get(config_id)
     if entry is None:
@@ -114,14 +107,13 @@ def get_entry_or_404(config_id: str) -> dict[str, Any]:
 def entry_for_config(config: SPISensorRuntimeConfig) -> dict[str, Any]:
     sensor_config = config_to_sensor_config(config)
     adapter_uid = adapter_fingerprint(sensor_config)
-    model = "bme280" if sensor_config.adapter == "mock" and sensor_config.sensor_model == "auto" else sensor_config.sensor_model
     device = {
         "id": config.device_id or f"spi-{adapter_uid}",
         "name": config.alias or "SPI Sensor",
         "device_id": config.device_id or f"spi-{adapter_uid}",
         "adapter_uid": adapter_uid,
         "adapter": sensor_config.adapter,
-        "model": model,
+        "model": sensor_config.sensor_model,
     }
     identity = build_runtime_identity(config, integration_id=INTEGRATION_ID)
     return {
@@ -374,8 +366,8 @@ def diagnostics_payload() -> dict[str, Any]:
         "active_config_count": len(registry.ids()),
         "recent_event_count": len(registry.recent_events),
         "runtime_version": INTEGRATION_VERSION,
-        "physical_qualification": "experimental_unverified",
+        "physical_qualification": "not_deployable",
         "adapter_operations": _operation_stats,
-        "supported_models": ["bme680", "bme280", "bmp280"],
+        "supported_models": [],
         "hardware": hardware_diagnostics(),
     }

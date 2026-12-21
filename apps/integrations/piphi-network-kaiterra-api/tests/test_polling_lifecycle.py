@@ -36,6 +36,7 @@ class FakeClient:
             latest_timestamp=observed.isoformat(),
             latency_ms=4,
             observed_at=observed,
+            metric_times={"temperature_c": observed},
         )
 
     async def device_metadata(self, _udid: str) -> KaiterraDeviceMetadata:
@@ -134,6 +135,7 @@ async def test_state_change_event_has_baseline_and_is_deduplicated() -> None:
                 latest_timestamp=self.observed.isoformat(),
                 latency_ms=1,
                 observed_at=self.observed,
+                metric_times={"temperature_c": self.observed},
             )
 
     state.runtime_data.client_factory = TransitionClient
@@ -143,6 +145,7 @@ async def test_state_change_event_has_baseline_and_is_deduplicated() -> None:
     assert not [event for event in state.registry.recent_events if event["event_type"] == "device.state_changed"]
     client = state.runtime_data.clients["transition"]
     client.value = 22.0
+    client.observed += timedelta(seconds=1)
     await state.refresh_entry(state.registry.get("transition"))
     events = [event for event in state.registry.recent_events if event["event_type"] == "device.state_changed"]
     assert len(events) == 1
@@ -197,7 +200,7 @@ def test_production_config_rejects_arbitrary_base_url() -> None:
         DeviceConfig(id="ssrf", device_udid=UDID, api_key="secret", base_url="http://169.254.169.254/latest")
 
 
-def test_explicit_test_mode_allows_only_loopback_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_retired_test_mode_cannot_enable_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PIPHI_ALLOW_TEST_BASE_URL", "1")
-    config = DeviceConfig(id="local", device_udid=UDID, api_key="secret", base_url="http://127.0.0.1:9000/v1")
-    assert config.base_url == "http://127.0.0.1:9000/v1"
+    with pytest.raises(ValueError, match="official Kaiterra"):
+        DeviceConfig(id="local", device_udid=UDID, api_key="secret", base_url="http://127.0.0.1:9000/v1")

@@ -102,9 +102,11 @@ def test_implemented_behavior_events_and_conditions_are_declared() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["set_power", "identify", "send_arbitrary_command"])
-async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
+async def test_unimplemented_and_unsafe_commands_fail_closed(command: str, provisioned) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", headers=provisioned
+    ) as client:
         response = await client.post(
             "/command",
             json={

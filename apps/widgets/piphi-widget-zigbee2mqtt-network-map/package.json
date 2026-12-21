@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "mkdir -p dist && cp src/widget.js src/topology-model.js src/widget.css dist/",
+    "build": "node scripts/build.mjs",
+    "build:check": "node scripts/build.mjs --check",
+    "pretest": "node scripts/build.mjs --check",
     "dev": "piphi-widget dev",
     "validate": "piphi-widget validate",
     "conformance": "piphi-widget conformance",
@@ -12,7 +14,10 @@
     "pack": "piphi-widget pack"
   },
   "dependencies": {
-    "piphi-network-widget-sdk": "0.8.1"
+    "piphi-network-widget-sdk": "0.6.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   },
   "engines": {
     "node": ">=22"

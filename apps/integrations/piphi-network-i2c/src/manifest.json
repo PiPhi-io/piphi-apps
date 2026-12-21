@@ -1,10 +1,17 @@
 {
   "manifest_version": "1.0",
+  "marketplace": {
+    "access_declared": true,
+    "access": [
+      {"id": "persistent_data", "label": "Automation replay receipts", "reason": "Keeps replay receipts locally to prevent duplicate I2C requests after restart.", "required": true}
+    ]
+  },
+  "kind": "integration",
   "id": "piphi-network-i2c",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "implementation-blocked", "activation": "implementation-blocked", "windows_backends": [], "requirements": ["implemented-physical-i2c-backend"], "notes": "Only explicit mock protocol fixtures are accepted; physical I2C/USB-bridge backends remain disabled.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "native", "windows": "native", "macos": "native"}, "preference_reason": "Linux documents /dev/i2c-N userspace interfaces. Adafruit documents MCP2221 I2C on Windows/macOS/Linux. PyFtdi requires libusb and explicitly does not officially test/support Windows. Evidence: https://docs.kernel.org/i2c/dev-interface.html; https://learn.adafruit.com/circuitpython-libraries-on-any-computer-with-mcp2221. Inference/limits: docs/backend-research.json#piphi-network-i2c; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "not-implemented", "approach": "Prefer a governed Linux host process with scoped device/network access; no VM device forwarding. Preserve the existing implementation block. Native owner of one selected I2C node with governed permissions; Core must not require root.", "remaining_work": ["Implement exact-node selection, permission preflight and exclusive ownership.", "Implement bounded model-specific reads without generic register writes.", "Add bus/permission fixtures before approved physical tests.", "Implement exact-node Linux ownership or a specifically reviewed USB bridge; prefer the documented MCP2221 path for Windows, not an assumed supported FT232H stack.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding. Preserve the existing implementation block. Native selected USB-to-I2C bridge backend, such as a separately reviewed MCP2221A/FT232H path; no assumed motherboard bus.", "remaining_work": ["Implement an explicit bridge protocol and supported driver stack.", "Enforce opaque device identity, exclusive leases and bounded sensor operations.", "Qualify selected models, driver permissions and disconnect recovery.", "Implement exact-node Linux ownership or a specifically reviewed USB bridge; prefer the documented MCP2221 path for Windows, not an assumed supported FT232H stack.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding. Preserve the existing implementation block. Native selected USB-to-I2C bridge; do not assume access to a Mac internal I2C bus.", "remaining_work": ["Implement bridge selection and permission/ownership preflight.", "Package required host libraries for Intel and Apple Silicon.", "Qualify USB access, reconnect and signed-worker admission with selected hardware.", "Implement exact-node Linux ownership or a specifically reviewed USB bridge; prefer the documented MCP2221 path for Windows, not an assumed supported FT232H stack.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "PiPhi Network I2C Sensors",
   "version": "0.1.6",
-  "description": "Authenticated mock-only I2C sensor contract; physical backends are not deployable in version 0.1.6.",
+  "description": "Implementation blocked: physical I2C access is unavailable. Synthetic sensors exist only in tests.",
   "maintainer": {
     "name": "PiPhi Integrations Team",
     "website": "https://github.com/PiPhi-io"
@@ -26,8 +33,7 @@
           }
         ],
         "environment": {
-          "PIPHI_I2C_PORT": "3674",
-          "PIPHI_ALLOW_MOCK_HARDWARE": "false"
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/.piphinetwork/automation-actions.sqlite3"
         },
         "privileged": false,
         "read_only": true,
@@ -40,59 +46,7 @@
       },
       "discovery": {
         "method": "direct",
-        "inputs": [
-          {
-            "name": "adapter",
-            "label": "Adapter",
-            "type": "select",
-            "required": true,
-            "options": [
-              "mock"
-            ],
-            "description": "Version 0.1.6 supports mock operation only. Physical I2C requires a future governed Core mechanism for dynamic supplementary device GID resolution."
-          },
-          {
-            "name": "adapter_id",
-            "label": "Opaque Adapter ID",
-            "type": "text",
-            "required": false,
-            "description": "Optional non-secret opaque identity for deterministic mock targets."
-          },
-          {
-            "name": "bus",
-            "label": "I2C Bus",
-            "type": "number",
-            "required": true,
-            "placeholder": "1"
-          },
-          {
-            "name": "address",
-            "label": "Address",
-            "type": "text",
-            "required": false,
-            "placeholder": "0x76"
-          },
-          {
-            "name": "sensor_model",
-            "label": "Sensor Model",
-            "type": "select",
-            "required": true,
-            "options": [
-              "auto",
-              "bme680",
-              "bme280",
-              "bmp280",
-              "generic"
-            ]
-          },
-          {
-            "name": "allow_scan",
-            "label": "Actively scan the full bus",
-            "type": "boolean",
-            "required": false,
-            "description": "Mock discovery option only; version 0.1.6 never scans a physical bus."
-          }
-        ]
+        "inputs": []
       }
     }
   },
@@ -279,7 +233,7 @@
   "runtime_contract": {
     "version": 1,
     "port_binding": "core_allocated",
-    "port_env": "PIPHI_I2C_PORT"
+    "port_env": "PORT"
   },
   "onboarding": {
     "mode": "discovery"

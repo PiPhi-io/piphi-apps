@@ -6,7 +6,11 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException
+
+from .runtime_auth import managed_credentials, scoped_json
 from .security import redact
+from .settings import INTEGRATION_ID
 
 
 class InventoryStore:
@@ -16,13 +20,28 @@ class InventoryStore:
         self.path = Path(path)
 
     def load(self) -> dict[str, dict[str, Any]]:
+        container, _, integration = managed_credentials()
+        if not container:
+            return {}
         try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, OSError, ValueError, TypeError):
+            payload = scoped_json(self.path.read_bytes(), container, integration)
+        except (OSError, ValueError, RecursionError, HTTPException):
             return {}
-        if payload.get("schema_version") != 1 or not isinstance(payload.get("entries"), dict):
+        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
             return {}
-        return payload["entries"]
+        entries = payload.get("entries")
+        if not isinstance(entries, dict) or any(
+            not isinstance(entry, dict)
+            or entry.get("container_id") != container
+            or entry.get("integration_id", entry.get("integrationId", INTEGRATION_ID)) != integration
+            or entry.get("config_id", key) != key
+            or entry.get("configId", key) != key
+            or entry.get("id", key) != key
+            or not entry.get("device_id")
+            for key, entry in entries.items()
+        ):
+            return {}
+        return entries
 
     def save(self, entries: dict[str, dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

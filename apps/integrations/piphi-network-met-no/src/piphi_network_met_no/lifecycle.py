@@ -9,18 +9,17 @@ from piphi_runtime_kit_python import runtime_lifespan
 import asyncio
 
 from .state import cancel_background_tasks, poll_forecasts, restore_persisted_state, runtime
-
-
-async def startup_sync(_runtime, _client) -> None:
-    # Real integrations can fetch an existing config snapshot from Core here.
-    return None
+from .scope import provisioned_container
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    restore_persisted_state()
-    poller = asyncio.create_task(poll_forecasts())
-    async with runtime_lifespan(runtime, on_startup=startup_sync):
+    if not provisioned_container(runtime.auth):
+        yield
+        return
+    async with runtime_lifespan(runtime):
+        restore_persisted_state()
+        poller = asyncio.create_task(poll_forecasts())
         try:
             yield
         finally:

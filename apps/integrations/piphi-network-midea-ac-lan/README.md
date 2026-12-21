@@ -12,7 +12,9 @@ pdm run pytest --cov=piphi_network_midea_ac_lan --cov-branch
 pdm run python scripts/validate.py
 ```
 
-The runtime listens on port `4208` by default and exposes the common PiPhi runtime route contract:
+The image and its health check use `PORT` (default `4208`). Managed host networking binds HTTP to `127.0.0.1`; manual and bridge launches bind to `0.0.0.0`. This setting does not change the AC's LAN port.
+
+The runtime exposes the common PiPhi runtime route contract:
 
 - `GET /health`
 - `GET /diagnostics`
@@ -29,8 +31,18 @@ The runtime listens on port `4208` by default and exposes the common PiPhi runti
 
 Only `/health` is public. All other routes require the token from
 `PIPHI_INTEGRATION_INTERNAL_TOKEN` in the `X-PiPhi-Integration-Token` header.
-Set `MIDEA_SIMULATION_MODE=true` only for deterministic testing without a
-physical appliance.
+Remove `MIDEA_SIMULATION_MODE` entirely (even `false` or an empty value blocks
+device access). Configuration and discovery reject `simulation://` hosts.
+For hardware-free checks, run the tests with their local device peers.
+
+Controls are disabled by default. With `controls_enabled` set, a write succeeds
+only after a separate GetState query to the configured AC returns a single
+matching state response. The adapter limits the control send to one attempt;
+the vendor's online flag and locally assigned settings cannot confirm a write.
+If the write may have reached the AC but cannot be confirmed, `/command` returns
+`status: failed`, `metadata.outcome: unknown` and `retryable: false`. Refresh
+the device and check its state before issuing another command. Reusing an
+idempotency key for another target or setting is rejected.
 
 ## Capability coverage
 

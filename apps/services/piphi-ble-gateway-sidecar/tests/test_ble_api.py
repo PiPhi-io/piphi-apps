@@ -9,7 +9,7 @@ from piphi_ble_gateway_sidecar.main import app
 
 
 @pytest.fixture(autouse=True)
-def reset_gateway(tmp_path, monkeypatch):
+def reset_gateway(tmp_path, provision_consumers):
     gateway.consumers.clear()
     gateway.sequence = 0
     gateway._checkpoint = []
@@ -17,12 +17,14 @@ def reset_gateway(tmp_path, monkeypatch):
     gateway.secret_path = tmp_path / "key"
     gateway.checkpoint_path = tmp_path / "checkpoint"
     gateway._secret = None
+    provision_consumers(gateway._handle("AA:BB:CC:DD:EE:FF"), a="a" * 16, b="b" * 16, all="z" * 16, ok="z" * 16)
 
 
 def registration(matcher=None, capacity=4):
-    matcher = {"service_uuids": ["180f"]} if matcher is None else matcher
+    if matcher is None:
+        matcher = {"service_uuids": ["180f"], "device_handles": [gateway._handle("AA:BB:CC:DD:EE:FF")]}
     return {"schema_version": "piphi.ble.consumer.v1", "matcher": matcher,
-            "scan_mode": "auto", "queue_capacity": capacity}
+            "scan_mode": "passive", "queue_capacity": capacity}
 
 
 @pytest.mark.anyio

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 PROPERTY_CAPABILITY_MAP = {
@@ -34,6 +35,19 @@ CAPABILITY_COMMANDS = {
     "color_temperature_mired": "set_color_temperature",
     "state": "set_state",
 }
+
+
+def normalize_ieee_address(value: Any) -> str:
+    token = value.strip().lower() if isinstance(value, str) else ""
+    if re.fullmatch(r"(?:[0-9a-f]{2}:){7}[0-9a-f]{2}", token):
+        token = token.replace(":", "")
+    if not re.fullmatch(r"(?:0x)?[0-9a-f]{16}", token):
+        raise ValueError("A 64-bit Zigbee IEEE address is required")
+    return "0x" + token.removeprefix("0x")
+
+
+def _device_ieee(device: dict[str, Any]) -> str:
+    return normalize_ieee_address(device.get("ieee_address", device.get("ieeeAddress")))
 
 
 def normalize_device_id(value: str) -> str:
@@ -143,24 +157,21 @@ def normalize_zigbee2mqtt_device(
     sidecar_base_url: str | None = None,
 ) -> dict[str, Any]:
     definition = raw_device.get("definition") if isinstance(raw_device.get("definition"), dict) else {}
+    ieee_address = _device_ieee(raw_device)
     friendly_name = str(
         raw_device.get("friendly_name")
         or raw_device.get("friendlyName")
         or raw_device.get("name")
-        or raw_device.get("ieee_address")
-        or raw_device.get("ieeeAddress")
-        or "zigbee-device"
-    ).strip()
-    ieee_address = str(raw_device.get("ieee_address") or raw_device.get("ieeeAddress") or "").strip() or None
+        or ieee_address
+    ).strip() or ieee_address
     model_id = str(definition.get("model") or raw_device.get("model_id") or raw_device.get("modelId") or "").strip() or None
     vendor = str(definition.get("vendor") or raw_device.get("vendor") or "").strip() or None
     exposes = normalize_exposes(definition)
     capabilities = infer_capabilities(definition)
-    device_id = normalize_device_id(ieee_address or friendly_name)
     return {
-        "id": device_id,
-        "config_id": device_id,
-        "device_id": device_id,
+        "id": ieee_address,
+        "config_id": ieee_address,
+        "device_id": ieee_address,
         "friendly_name": friendly_name,
         "alias": str(raw_device.get("alias") or friendly_name).strip(),
         "ieee_address": ieee_address,
@@ -178,8 +189,33 @@ def normalize_zigbee2mqtt_device(
     }
 
 
+def valid_device_name(name: str) -> bool:
+    return name.strip().casefold() not in {"", ".", "..", "bridge"} and not any(
+        char in name for char in "/+#\0"
+    )
+
+
+def inventory_current(record: dict[str, Any]) -> bool:
+    return (
+        not record.get("stale") and record.get("ok", True) is True
+        and record.get("connected", True) is True
+        and str(record.get("status", "")).lower() not in {"offline", "disconnected", "stale", "error"}
+    )
+
+
 def is_import_eligible(device: dict[str, Any]) -> bool:
     """Fail closed for retained inventory that is unsafe to import."""
+    if not inventory_current(device):
+        return False
+    try:
+        ieee = _device_ieee(device)
+        if "ieeeAddress" in device and normalize_ieee_address(device["ieeeAddress"]) != ieee:
+            return False
+    except ValueError:
+        return False
+    name = device.get("friendly_name") or device.get("friendlyName") or device.get("name") or ieee
+    if not valid_device_name(str(name)):
+        return False
     if device.get("import_eligible") is False or device.get("supported") is False:
         return False
     if str(device.get("type") or "").strip().lower() == "coordinator":

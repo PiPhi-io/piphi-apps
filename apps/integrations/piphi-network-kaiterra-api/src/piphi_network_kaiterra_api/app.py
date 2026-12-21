@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -9,7 +9,6 @@ from .routes import routers
 from .runtime_auth import authorize_runtime_request
 from .security import install_log_scrubbing
 from .settings import INTEGRATION_NAME
-from .state import runtime
 
 
 def create_app() -> FastAPI:
@@ -32,19 +31,10 @@ def create_app() -> FastAPI:
     async def runtime_auth_boundary(request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
-        allow_bootstrap = request.url.path in {"/config", "/config/sync", "/configs/sync", "/discover"}
         try:
-            authorize_runtime_request(
-                request,
-                runtime_context=runtime,
-                allow_bootstrap=allow_bootstrap,
-            )
-        except Exception as exc:
-            from fastapi import HTTPException
-
-            if isinstance(exc, HTTPException):
-                return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-            raise
+            await authorize_runtime_request(request)
+        except HTTPException as exc:
+            return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)
 
     for router in routers:

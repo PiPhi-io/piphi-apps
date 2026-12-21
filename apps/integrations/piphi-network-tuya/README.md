@@ -7,7 +7,7 @@ A PiPhi Tuya runtime integration built with `piphi-runtime-kit-python`, tested w
 - FastAPI runtime shell with PiPhi-standard endpoints
 - Local Tuya device configuration using `host`, `tuya_device_id`, and `local_key`
 - `tinytuya`-based local device polling and command execution
-- TinyTuya LAN discovery via `deviceScan()` through `/discover`
+- `/discover` scans the LAN only with `lan_scan: true`. The default duration of 8 seconds never starts a scan. Explicit `false` keeps discovery offline, even with cloud credentials. For cloud-only discovery, omit `lan_scan` and supply cloud credentials.
 - Optional Tuya cloud-backed discovery inputs (`api_region`, `api_key`, `api_secret`, `api_device_id`)
 - Discovery candidate normalization with Tuya category, DPS, and product-name heuristics
 - Discovery-time capability/command hints for plugs, switches, lights, fans, covers, climate devices, humidifiers, and air purifiers
@@ -215,14 +215,11 @@ It now also exposes optional DP override fields for broader compatibility, inclu
 
 ## UI metadata files
 
-Sample PiPhi UI metadata files are included in:
+`src/manifest.json` is the publisher source of truth. `scripts/release.py`
+updates its version and image references in place. Never regenerate it from
+the runtime response: deployment review and backend options belong to the publisher.
 
-- `piphi_network_tuya/src/manifest.json`
-- `piphi_network_tuya/src/behaviors.json`
-
-The runtime also serves these from the runtime itself:
-
-- `GET /manifest.json` — dynamic manifest built from current code configuration
+- `GET /manifest.json` — runtime projection including onboarding and UI, with API, capabilities, commands and entities supplied by the runtime contract
 - `GET /manifest.static.json` — exact checked-in `src/manifest.json` file
 - `GET /behaviors.json` — dynamic behavior metadata built from current code configuration
 - `GET /behaviors.static.json` — exact checked-in `src/behaviors.json` file
@@ -232,7 +229,7 @@ The runtime also serves these from the runtime itself:
 The checked-in container image is production-oriented:
 
 - runs as a non-root `piphi` user
-- uses `python -m piphi_network_tuya.main` so runtime port selection follows `PIPHI_RUNTIME_PORT`
+- uses `python -m piphi_network_tuya.main` with Core's `PORT` in managed mode. Manual launches use `PIPHI_RUNTIME_PORT`, then `PORT`, then `4191`.
 - includes a Docker `HEALTHCHECK` against `/health`
 
 Build the image:
@@ -342,7 +339,7 @@ Raw Tuya datapoints remain transport-internal and are not exposed through normal
 
 ## Security, removal, and recovery
 
-All operational routes require `X-PiPhi-Integration-Token`; only `/health` is public for container orchestration. The runtime fails closed when `PIPHI_INTEGRATION_INTERNAL_TOKEN` is absent unless the explicit development-only `PIPHI_ALLOW_UNAUTHENTICATED=true` override is set.
+Managed requests require `X-PiPhi-Integration-Token` and `X-Container-Id` matching `PIPHI_INTEGRATION_INTERNAL_TOKEN` and `PIPHI_CONTAINER_ID`. Only `/health` is public. Manual launches also check the container ID when configured. The development-only `PIPHI_ALLOW_UNAUTHENTICATED=true` override applies only to manual launches without a token.
 
 Remove a device through PiPhi Core or `POST /deconfigure` with its `config_id`. Removal cancels polling, closes the LAN session, and removes in-memory state. Re-submit the same `config_id` to rotate a local key or change an address: the candidate connection is validated before the working session is swapped, so failed reauthentication leaves the previous configuration active.
 

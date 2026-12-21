@@ -33,6 +33,10 @@ function inspectImage(image) {
   assert.ok(record?.Config?.Volumes?.[DATA_PATH] !== undefined, `image must declare ${DATA_PATH} as a volume`);
 }
 
+const containerId = "11111111-1111-4111-8111-111111111111";
+const integrationId = "22222222-2222-4222-8222-222222222222";
+const configId = "33333333-3333-4333-8333-333333333333";
+
 function runArgs({ image, name, volume, parentPort, sidecarPort, sidecarToken, coreToken }) {
   return [
     "run", "--detach", "--name", name,
@@ -44,6 +48,8 @@ function runArgs({ image, name, volume, parentPort, sidecarPort, sidecarToken, c
     "--env", `PIPHI_MATTER_SIDECAR_URL=http://127.0.0.1:${sidecarPort}`,
     "--env", `PIPHI_MATTER_SIDECAR_TOKEN=${sidecarToken}`,
     "--env", `PIPHI_INTEGRATION_INTERNAL_TOKEN=${coreToken}`,
+    "--env", `PIPHI_CONTAINER_ID=${containerId}`,
+    "--env", `PIPHI_INTEGRATION_ID=${integrationId}`,
     "--env", "PIPHI_MATTER_RECONCILE_INTERVAL_MS=250",
     image,
   ];
@@ -83,6 +89,10 @@ async function startSidecarFixture(port, token) {
     }
     authenticatedRequests += 1;
     const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
+    if (request.method === "POST" && url.pathname === "/v1/configs") {
+      sendJson(response, 201, { node_id: "qualification-node", endpoint_id: 1, enabled: true });
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/v1/matter/snapshot") {
       sendJson(response, 200, snapshot);
       return;
@@ -122,7 +132,7 @@ async function requestJson(url, expectedStatus, token, init = {}) {
     ...init,
     headers: {
       accept: "application/json",
-      ...(token ? { "x-piphi-integration-token": token } : {}),
+      ...(token ? { "x-piphi-integration-token": token, "x-container-id": containerId } : {}),
       ...(init.body ? { "content-type": "application/json" } : {}),
       ...init.headers,
     },
@@ -199,7 +209,11 @@ async function qualify(image, timeoutSeconds) {
 
     await requestJson(`${baseUrl}/config`, 200, coreToken, {
       method: "POST",
-      body: JSON.stringify({ node_id: "qualification-node", endpoint_id: 1, alias: "Persistent qualification alias" }),
+      body: JSON.stringify({
+        controller_identity_hash: firstEntities.entities[0].metadata.controller_identity_hash,
+        node_id: "qualification-node", endpoint_id: 1, alias: "Persistent qualification alias",
+        id: configId, config_id: configId, integration_id: integrationId, container_id: containerId,
+      }),
     });
     const firstConfig = await requestJson(`${baseUrl}/config`, 200, coreToken);
     assert.equal(firstConfig.endpoints?.[0]?.alias, "Persistent qualification alias");

@@ -66,6 +66,7 @@ async def test_parent_client_against_real_authenticated_sidecar_asgi(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.syspath_prepend(str(SIDECAR_SRC))
+    monkeypatch.delenv("PIPHI_CONTAINER_ID", raising=False)
     monkeypatch.setenv("PIPHI_ANDROID_ADB_SIDECAR_TOKEN", "shared-test-token")
 
     sidecar_app = import_module("piphi_android_adb_sidecar.app")

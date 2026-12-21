@@ -780,10 +780,7 @@ def test_tp_link_command_runs_device_command_and_returns_refreshed_state(
     async def fake_run_command_for_device(
         *, device_id: str, command: str, args: dict[str, object]
     ):
-        return {"ok": True, "command": command, "args": args}
-
-    async def fake_trigger_refresh(device_id: str):
-        return {"device_id": device_id, "state": {"is_on": True}}
+        return {"device_id": device_id, "state": {"is_on": True, "command": command}}
 
     registry.set(
         "plug-1",
@@ -798,7 +795,6 @@ def test_tp_link_command_runs_device_command_and_returns_refreshed_state(
     monkeypatch.setattr(
         command_module, "run_command_for_device", fake_run_command_for_device
     )
-    monkeypatch.setattr(command_module, "trigger_refresh", fake_trigger_refresh)
 
     with TestClient(app) as client:
         response = client.post(
@@ -827,9 +823,6 @@ def test_tp_link_command_replays_idempotency_key_without_repeating_device_effect
     ):
         nonlocal calls
         calls += 1
-        return {"ok": True, "command": command, "args": args}
-
-    async def fake_trigger_refresh(device_id: str):
         return {"device_id": device_id, "state": {"is_on": True}}
 
     registry.set(
@@ -844,7 +837,6 @@ def test_tp_link_command_replays_idempotency_key_without_repeating_device_effect
     monkeypatch.setattr(
         command_module, "run_command_for_device", fake_run_command_for_device
     )
-    monkeypatch.setattr(command_module, "trigger_refresh", fake_trigger_refresh)
 
     headers = {"X-PiPhi-Idempotency-Key": "tp-link-action-idempotency-1"}
     payload = {
@@ -1524,15 +1516,11 @@ def test_tp_link_command_uses_primary_device_when_device_id_missing(
     ):
         observed["device_id"] = device_id
         observed["command"] = command
-        return {"ok": True}
-
-    async def fake_trigger_refresh(device_id: str):
         return {"device_id": device_id, "state": {"is_on": True}}
 
     monkeypatch.setattr(
         command_module, "run_command_for_device", fake_run_command_for_device
     )
-    monkeypatch.setattr(command_module, "trigger_refresh", fake_trigger_refresh)
 
     with TestClient(app) as client:
         response = client.post("/command", json={"command": "refresh"})
@@ -1574,15 +1562,11 @@ def test_tp_link_command_prefers_target_config_id_over_payload_device_id(
     ):
         observed["device_id"] = device_id
         observed["command"] = command
-        return {"ok": True}
-
-    async def fake_trigger_refresh(device_id: str):
         return {"device_id": device_id, "state": {"is_on": True}}
 
     monkeypatch.setattr(
         command_module, "run_command_for_device", fake_run_command_for_device
     )
-    monkeypatch.setattr(command_module, "trigger_refresh", fake_trigger_refresh)
 
     with TestClient(app) as client:
         response = client.post(

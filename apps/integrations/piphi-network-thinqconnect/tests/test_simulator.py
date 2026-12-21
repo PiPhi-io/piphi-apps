@@ -8,7 +8,7 @@ from piphi_network_thinqconnect.lib.normalization import (
     build_command_catalog,
     normalize_device_snapshot,
 )
-from piphi_network_thinqconnect.lib.simulator import SimulatedThinQClient
+from provider_peer import SimulatedThinQClient
 from piphi_network_thinqconnect.lib.refrigerator import derive_refrigerator_controls
 from piphi_network_thinqconnect.lib.schemas import ThinQDeviceConfig
 from pydantic import ValidationError
@@ -425,7 +425,7 @@ def test_simulated_setting_command_updates_the_next_snapshot() -> None:
     assert snapshot["status"]["target_temperature_c"] == 24
 
 
-def test_live_config_requires_token_but_simulator_does_not() -> None:
+def test_config_requires_token_without_bypass() -> None:
     common = {
         "id": "cfg-1",
         "device_id": "sim-thinq-washer",
@@ -434,4 +434,5 @@ def test_live_config_requires_token_but_simulator_does_not() -> None:
     }
     with pytest.raises(ValidationError):
         ThinQDeviceConfig(**common)
-    assert ThinQDeviceConfig(**common, simulation_mode=True).simulation_mode is True
+    with pytest.raises(ValidationError):
+        ThinQDeviceConfig(**common, simulation_mode=True)

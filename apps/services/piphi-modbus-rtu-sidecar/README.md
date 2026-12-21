@@ -8,12 +8,19 @@ semantics, entities, polling policy, and user-facing repair guidance.
 
 ## Production contract
 
-- `/health` is the sole public route; every other route requires the dedicated `PIPHI_MODBUS_SIDECAR_TOKEN` (or Core internal-token fallback) as a Bearer token.
-- Core grants exactly one selected stable `/dev/serial/by-id/...` adapter path per install. The manifest requests no directory-wide `/dev` grant and no host privilege.
-- The sidecar independently verifies the canonical serial profile digest/signature with `PIPHI_MODBUS_PROFILE_TRUST_ANCHOR` before opening a bus.
+- `/health` exposes only liveness and the manifest ID. Bus counts and readiness are available on authenticated `/diagnostics`.
+  Every other route requires `PIPHI_MODBUS_SIDECAR_TOKEN` as a Bearer token.
+  Configure the same dedicated token on parent and sidecar, distinct from both Core credentials.
+  All environments return 503 without a usable token and 401 for missing, invalid, duplicate or mixed credentials.
+  Send Core runtime headers to the Modbus parent only. Sidecar startup reconciliation and `/config/sync`
+  additionally require the sidecar's own `PIPHI_CONTAINER_ID` and `PIPHI_INTEGRATION_INTERNAL_TOKEN`.
+- Core must grant exactly one selected stable `/dev/serial/by-id/...` adapter path per install. The manifest grants no device automatically and requests neither directory-wide `/dev` access nor host privilege.
+- Set the same `PIPHI_MODBUS_PROFILE_TRUST_ANCHOR` on both services, distinct from the Bearer token. The sidecar verifies the parent's signed serial transport digest before opening a bus.
 - Writes remain disabled unless the parent passes `writes_enabled=true`; profile point IDs, ranges, confirmation, and read-back still apply.
 - Readiness means every configured bus is open and at least one allow-listed unit has answered. Liveness exposes no adapter path or profile details.
-- Configuration replacement is probe-before-swap, removal closes the descriptor, Core snapshots restore buses after restart, and bounded queues reject saturation without replaying writes.
+- Configuration replacement is probe-before-swap. Removal fences work and closes the descriptor. Bounded queues reject saturation without replaying writes.
+- Mounted snapshots never open serial ports. After restart the parent must reissue current registrations via authenticated `POST /config`. A live Core query can reconcile only explicitly sidecar-scoped rows. Keep the retirement journal on the sidecar's persistent data volume across restarts.
+- `/config/sync` and startup reconcile only sidecar-owned keys. Parent registrations are separate even when container IDs match. Equal-generation replay requires matching durable membership and settings; authoritative omissions survive restart.
 - Deterministic fakes and PTYs cover RTU/ASCII framing, CRC/LRC failures, malformed frames, timeouts, reconnects, backpressure, and cleanup. No physical qualification is claimed.
 
 ## Ownership boundary
@@ -38,15 +45,14 @@ sidecar's HTTP, PTY, lifecycle, and backpressure boundaries.
 The authenticated parent may issue FC15 only as an ordered list of stable
 profile point IDs and boolean values. The sidecar re-resolves every point,
 requires one unit and a contiguous writable coil range, confirms the protocol
-response, and reads every coil back. Addresses, units, function overrides, raw
-frames, broadcasts, and sidecar-owned pulse timing are not exposed.
+response, and reads every coil back. Authenticated snapshots show configured
+addresses and unit IDs. FC15 requests cannot override them, select another
+function, submit raw frames, broadcast or specify sidecar-owned pulse timing.
 
-Managed deployment is internal-only and Core grants one exact stable
-`/dev/serial/by-id/...` device path to the container.
-The service runs with production authentication enabled and accepts only the
-shared internal token injected by PiPhi Core. The parent Modbus integration
-auto-installs the compatible sidecar release and never stores this token in a
-device profile.
+Keep the service internal and grant one exact stable `/dev/serial/by-id/...`
+device path to the container. Provision a dedicated `PIPHI_MODBUS_SIDECAR_TOKEN`
+on both services. Automatic installation alone does not establish a shared
+credential. Do not put the token in a device profile.
 
 Profile values support booleans, signed and unsigned 16-, 32-, and 64-bit
 integers, `float16`, `float32`, `float64`, bounded fixed strings, reviewed enum labels, and
@@ -78,9 +84,7 @@ The runtime listens on port `4212` by default and exposes the common PiPhi runti
 - `GET /contract`
 - `GET /entities`
 - `GET /events`
-- `POST /events/device/{config_id}/example`
-- `POST /telemetry/example`
-- `POST /telemetry/device/{config_id}/example`
+- Legacy event and telemetry example POSTs return HTTP 410 (`ok: false`) without publishing data.
 - `POST /command`
 
 `/command` is retained for runtime-contract compatibility but returns `404`:
@@ -95,13 +99,18 @@ serial-device mapping. Core must grant one exact stable
 
 ## Docker
 
+Provide the two distinct secrets through the environment. Prepare the
+ledger directory below with write access for UID 10001 before launch.
+
 ```bash
 docker build -t ghcr.io/piphi-io/piphi-modbus-rtu-sidecar:0.8.1 .
 docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
   --security-opt no-new-privileges:true \
   --device /dev/serial/by-id/DEVICE:/dev/serial/by-id/DEVICE \
   -e PIPHI_ENV=production \
-  -e PIPHI_MODBUS_SIDECAR_TOKEN=replace-with-a-local-test-token \
-  -e PIPHI_MODBUS_PROFILE_TRUST_ANCHOR=replace-with-a-local-test-anchor \
+  -e PIPHI_MODBUS_SIDECAR_TOKEN \
+  -e PIPHI_MODBUS_PROFILE_TRUST_ANCHOR \
+  -e PIPHI_AUTOMATION_LEDGER_PATH=/var/lib/piphi/modbus-rtu-sidecar/automation-actions.sqlite3 \
+  --mount type=bind,src=/var/lib/piphi/modbus-rtu-sidecar,dst=/var/lib/piphi/modbus-rtu-sidecar \
   ghcr.io/piphi-io/piphi-modbus-rtu-sidecar:0.8.1
 ```

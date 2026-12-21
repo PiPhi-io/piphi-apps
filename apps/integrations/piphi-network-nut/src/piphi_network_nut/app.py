@@ -7,7 +7,6 @@ from .lifecycle import lifespan
 from .routes import routers
 from .settings import INTEGRATION_NAME
 from .runtime_auth import authorize_runtime_request
-from .state import runtime
 
 
 def create_app() -> FastAPI:
@@ -17,9 +16,8 @@ def create_app() -> FastAPI:
     async def runtime_auth_boundary(request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
-        allow_bootstrap = request.url.path in {"/config", "/config/sync", "/ui-config", "/discover", "/contract"}
         try:
-            authorize_runtime_request(request, runtime_context=runtime, allow_bootstrap=allow_bootstrap)
+            await authorize_runtime_request(request)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
         return await call_next(request)

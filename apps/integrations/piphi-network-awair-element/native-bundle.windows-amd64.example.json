@@ -27,7 +27,18 @@
         "/ui-config",
         "/device-info"
       ],
-      "allowed_methods": ["GET", "POST"]
+      "allowed_methods": ["GET", "POST"],
+      "allowed_routes": [
+        ["GET", "/health"],
+        ["GET", "/diagnostics"],
+        ["GET", "/manifest.json"],
+        ["GET", "/entities"],
+        ["GET", "/state"],
+        ["POST", "/config"],
+        ["POST", "/deconfigure"],
+        ["GET", "/ui-config"],
+        ["POST", "/device-info"]
+      ]
     }
   },
   "signing": {

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
-import os
-
 import pytest
 
-os.environ.setdefault("PIPHI_ENV", "development")
-os.environ.setdefault("PIPHI_ALLOW_UNAUTHENTICATED", "true")
+
+@pytest.fixture
+def container_headers(monkeypatch):
+    from piphi_runtime_testkit_python import build_runtime_headers
+
+    monkeypatch.setenv("PIPHI_CONTAINER_ID", "test-container")
+    monkeypatch.setenv("PIPHI_INTEGRATION_INTERNAL_TOKEN", "test-token")
+    monkeypatch.delenv("PIPHI_INTEGRATION_ID", raising=False)
+    monkeypatch.delenv("PIPHI_WASTE_NATIVE_PULL_ONLY", raising=False)
+    return build_runtime_headers(container_id="test-container", internal_token="test-token")
 
 
 @pytest.fixture(autouse=True)

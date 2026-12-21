@@ -26,11 +26,12 @@ def main() -> None:
     assert manifest["runtime_contract"] == {
         "version": 1,
         "port_binding": "core_allocated",
-        "port_env": "PIPHI_SPI_PORT",
+        "port_env": "PORT",
     }
     assert container["cap_drop"] == ["ALL"]
     assert "no-new-privileges:true" in container["security_opt"]
-    assert manifest["runtime"]["linux"]["discovery"]["inputs"][0]["options"] == ["mock"]
+    assert manifest["runtime"]["linux"]["discovery"]["inputs"] == []
+    assert "PIPHI_ALLOW_MOCK_HARDWARE" not in container["environment"]
     forbidden = {"bus", "chip_select", "baudrate"}
     discovery_names = {
         item["name"] for item in manifest["runtime"]["linux"]["discovery"]["inputs"]
@@ -50,7 +51,7 @@ def main() -> None:
     assert "hmac.compare_digest" in app_source
     readme = (ROOT / "README.md").read_text()
     assert "PIPHI_INTEGRATION_INTERNAL_TOKEN" in readme
-    assert "-p 127.0.0.1:3675:3675" in readme
+    assert manifest["deployment_review"]["activation"] == "implementation-blocked"
     assert "`bus`, `chip_select`, and `baudrate` are rejected caller fields" in readme
     assert (ROOT / "CHANGELOG.md").exists()
 

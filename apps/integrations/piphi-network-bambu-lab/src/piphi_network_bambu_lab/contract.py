@@ -52,14 +52,9 @@ CONFIG_SCHEMA: dict[str, Any] = {
     "schema": {
         "title": "Piphi Network Bambu Lab Setup",
         "type": "object",
-        "required": [],
-        "description": "For a real printer, enter host, serial, LAN access code, and acknowledge Developer Mode. For testing, choose Simulation mode without real credentials.",
+        "required": ["host", "serial", "model", "access_code", "developer_mode_acknowledged"],
+        "description": "Enter the printer's LAN address, serial, model and LAN access code, and acknowledge Developer Mode.",
         "properties": {
-            "simulation_mode": {
-                "type": "boolean",
-                "title": "Simulated printer (testing only)",
-                "description": "Generates sample print reports for dashboard testing; never contacts a printer."
-            },
             "host": {
                 "type": "string",
                 "title": "Printer LAN IPv4 address",

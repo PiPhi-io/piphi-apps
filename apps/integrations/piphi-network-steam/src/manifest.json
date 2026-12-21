@@ -1,5 +1,6 @@
 {
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-steam",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "legacy-declarations-preserved", "windows_backends": ["native", "docker"], "requirements": ["scoped-api-key", "selected-account-privacy"], "notes": "Read-only Web API presence protects API keys and selected-account privacy; it does not execute games.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "Steam exposes an HTTP Web API callable from applications able to make HTTP requests; this integration does not execute games. Evidence: https://partner.steamgames.com/doc/webapi_overview; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-steam; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Protect API keys, respect visibility/rate policy and keep legacy proxy/widget migration separate.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Protect API keys, respect visibility/rate policy and keep legacy proxy/widget migration separate.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Protect API keys, respect visibility/rate policy and keep legacy proxy/widget migration separate.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "name": "Steam",
@@ -15,6 +16,11 @@
     "windows",
     "macos"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -23,7 +29,7 @@
         "ports": [
           {
             "container": 8090,
-            "host": 8090
+            "protocol": "tcp"
           }
         ],
         "environment": {
@@ -67,7 +73,7 @@
     }
   },
   "api": {
-    "base_url": "http://127.0.0.1:8090",
+    "required": ["health", "entities", "command", "config", "ui_config"],
     "endpoints": {
       "health": "/health",
       "discover": "/discover",
@@ -75,7 +81,7 @@
       "state": "/state",
       "command": "/command",
       "config": "/config",
-      "config_sync": "/configs/sync",
+      "config_sync": "/config/sync",
       "deconfigure": "/deconfigure",
       "ui_config": "/ui-config",
       "events": "/events",
@@ -177,6 +183,14 @@
     "consecutive_failures": {
       "kind": "sensor",
       "unit": "count"
+    }
+  },
+  "entity_mode": "dynamic",
+  "entities": [],
+  "commands": {
+    "refresh": {
+      "description": "Fetch the latest Steam activity now.",
+      "args_schema": {}
     }
   },
   "events": [

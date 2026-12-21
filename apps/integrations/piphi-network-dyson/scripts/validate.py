@@ -67,8 +67,10 @@ else:
                 errors.append(f"behaviors.devices[{device_index}].actions[{action_index}].runtime.command is required")
             if risk_level not in risk_levels:
                 errors.append(f"behaviors.devices[{device_index}].actions[{action_index}].safety.riskLevel must be low, medium, high, or critical")
-    if not behavior.get("devices") and not behavior.get("templates"):
-        errors.append("behaviors.json must define at least one device or template")
+    if behavior.get("devices") != [] or behavior.get("templates") != []:
+        errors.append("Blocked Dyson runtime must not advertise devices or automation templates")
+    if manifest.get("entities") != [] or manifest.get("commands") != {} or manifest.get("capabilities") != {}:
+        errors.append("Blocked Dyson runtime must not advertise appliance capabilities")
     for template_index, template in enumerate(behavior.get("templates") or []):
         device_key = str(template.get("deviceKey") or template.get("device_key") or "").strip()
         if device_key and device_ids and device_key not in device_ids:

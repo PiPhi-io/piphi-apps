@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
-import datetime as dt
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from piphi_runtime_kit_python import (
 )
 
 from .contract import CAPABILITIES, COMMANDS
+from .runtime_auth import managed_credentials
 from .schemas import DeviceConfig
 from .service import SolarEdgeRuntimeService
 from .solaredge_client import (
@@ -31,7 +32,7 @@ from .solaredge_client import (
     SolarEdgeRequestError,
     SolarEdgeTransientError,
 )
-from .persistence import ConfigStore
+from .persistence import ConfigStore, saved_id
 from .oauth import SolarEdgeOAuthClient
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
@@ -56,20 +57,8 @@ config_store = ConfigStore(os.getenv("PIPHI_SOLAREDGE_CONFIG_STORE_PATH", "./dat
 oauth_client = SolarEdgeOAuthClient()
 
 
-async def _token_update(site_id: int, access_token: str, refresh_token: str, expires_at: dt.datetime) -> None:
-    for session in solaredge_service._active.values():
-        if session.config.site_id == site_id:
-            session.config = session.config.model_copy(update={
-                "access_token": access_token,
-                "refresh_token": refresh_token,
-                "token_expires_at": expires_at,
-            })
-            _persist_configs()
-            return
-
-
 def _client_factory() -> SolarEdgeV2Client:
-    return SolarEdgeV2Client(token_update=_token_update)
+    return SolarEdgeV2Client(check_grant=config_store.check_grant, commit_rotation=config_store.commit_rotation)
 
 
 solaredge_service = SolarEdgeRuntimeService(
@@ -122,18 +111,29 @@ def _serialize_config(config: DeviceConfig, *, fingerprint: tuple[Any, ...] | No
     return payload
 
 
-def _persist_configs() -> None:
-    config_store.save([
-        _serialize_config(session.config, fingerprint=session.last_summary_fingerprint)
-        for session in solaredge_service._active.values()
-    ])
+def saved_config_ids() -> list[str]:
+    return [saved_id(row) for row in config_store.load(container=managed_credentials()[0])]
+
+
+def _persist_config(
+    config_id: str, config: DeviceConfig | None = None, fingerprint: tuple[Any, ...] | None = None,
+) -> None:
+    # A sibling may have rotated successfully but failed its first power read.
+    # Only change the requested record, never reconstruct the store from active sites.
+    container, _ = managed_credentials()
+    records = [row for row in config_store.load(container=container) if saved_id(row) != config_id]
+    if config is not None:
+        records.append(_serialize_config(config, fingerprint=fingerprint))
+    config_store.save(records, container=container)
 
 
 async def restore_persisted_configs() -> int:
     restored = 0
     try:
-        records = config_store.load()
-    except (OSError, ValueError, json.JSONDecodeError):
+        container, _ = managed_credentials()
+        records = config_store.load(container=container)
+    except (HTTPException, OSError, ValueError, RecursionError):
+        logging.getLogger(__name__).warning("SolarEdge restore skipped: check runtime provisioning and saved scope")
         return 0
     for record in records:
         try:
@@ -144,6 +144,7 @@ async def restore_persisted_configs() -> int:
                 last_summary_fingerprint=fingerprint,
             )
         except Exception:
+            logging.getLogger(__name__).warning("SolarEdge saved configuration could not be applied")
             continue
         restored += 1
     return restored
@@ -165,13 +166,6 @@ def append_runtime_event(
     return event
 
 
-def get_entry_or_404(config_id: str) -> dict[str, Any]:
-    entry = registry.get(config_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail=f"unknown config_id={config_id}")
-    return entry
-
-
 async def apply_config(
     config: DeviceConfig,
     *,
@@ -180,32 +174,18 @@ async def apply_config(
 ) -> None:
     entry = make_entry(config)
     config_id = str(entry["config_id"])
-    previous = registry.get(config_id)
-    previous_session = solaredge_service._active.get(config_id)
-    previous_config = previous_session.config if previous_session is not None else None
-    registry.set(config_id, entry)
-    try:
-        await solaredge_service.configure(
-            config, entry, last_summary_fingerprint=last_summary_fingerprint,
-        )
-    except Exception:
-        if previous is None:
-            registry.remove(config_id)
-        else:
-            registry.set(config_id, previous)
-        raise
-    if persist:
-        try:
-            _persist_configs()
-        except Exception:
-            await solaredge_service.remove(config_id)
-            if previous is None:
-                registry.remove(config_id)
-            else:
-                registry.set(config_id, previous)
-                if previous_config is not None:
-                    await solaredge_service.configure(previous_config, previous)
-            raise HTTPException(status_code=500, detail={"error": "config_persistence_failed"})
+
+    def before_activate(candidate: DeviceConfig, fingerprint: tuple[Any, ...] | None) -> None:
+        if persist:
+            try:
+                _persist_config(config_id, candidate, fingerprint)
+            except Exception:
+                raise HTTPException(status_code=500, detail={"error": "config_persistence_failed"}) from None
+        registry.set(config_id, entry)
+
+    await solaredge_service.configure(
+        config, entry, last_summary_fingerprint=last_summary_fingerprint, before_activate=before_activate,
+    )
     append_runtime_event(
         "runtime.config.applied",
         entry,
@@ -218,15 +198,18 @@ async def remove_config(config_id: str) -> bool:
     previous_config = previous_session.config if previous_session is not None else None
     await solaredge_service.remove(config_id)
     entry = registry.remove(config_id)
-    if entry is None:
+    if entry is None and config_id not in saved_config_ids():
         return False
     try:
-        _persist_configs()
+        _persist_config(config_id)
     except Exception:
-        registry.set(config_id, entry)
-        if previous_config is not None:
+        if entry is not None:
+            registry.set(config_id, entry)
+        if previous_config is not None and entry is not None:
             await solaredge_service.configure(previous_config, entry)
         raise HTTPException(status_code=500, detail={"error": "config_persistence_failed"})
+    if entry is None:
+        return True
     append_runtime_event(
         "runtime.config.removed",
         entry,

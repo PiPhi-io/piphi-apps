@@ -13,13 +13,15 @@ from piphi_runtime_kit_python import (
 )
 from piphi_runtime_kit_python.fastapi import dispatch_automation_action_from_fastapi
 
+from piphi_network_thinqconnect.contract.config import routes
 from piphi_network_thinqconnect.contract.config.routes import (
-    run_command_for_device,
+    reject_device_write,
     trigger_refresh,
 )
+from piphi_network_thinqconnect.lib.observation import current_state
 from piphi_network_thinqconnect.lib.runtime_auth import authorize_runtime_request
 from piphi_network_thinqconnect.lib.schemas import CommandRequest
-from piphi_network_thinqconnect.lib.store import get_primary_device
+from piphi_network_thinqconnect.lib.store import get_primary_device, registry
 
 router = APIRouter(tags=["command"])
 AUTOMATION_COMMANDS = frozenset(
@@ -65,91 +67,78 @@ automation_registry = AutomationRegistry(
 )
 
 
-def _assert_verified_postcondition(
-    command: str,
-    args: dict[str, Any],
-    result: dict[str, Any],
-    state: dict[str, Any],
-) -> None:
-    """Fail closed unless the simulator readback confirms the requested write."""
-    if command == "refresh":
-        return
-    if result.get("simulated") is not True:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "postcondition_unverified", "command": command},
-        )
-    projected = state.get("state") if isinstance(state.get("state"), dict) else state
-    metrics = projected.get("metrics") if isinstance(projected.get("metrics"), dict) else {}
-    summary = projected.get("summary") if isinstance(projected.get("summary"), dict) else {}
-    expectations: list[tuple[Any, Any]] = []
-    if "temperature" in args:
-        expectations.append((metrics.get("target_temperature_c", metrics.get("target_temperature")), args["temperature"]))
-    if "mode" in args:
-        expectations.append((summary.get("mode", metrics.get("mode")), args["mode"]))
-    if "speed" in args:
-        expectations.append((metrics.get("wind_strength", metrics.get("fan_speed")), args["speed"]))
-    if "brightness" in args:
-        expectations.append((metrics.get("light_brightness", metrics.get("brightness")), args["brightness"]))
-    if command in {"start", "pause", "stop"}:
-        expectations.append(
-            (
-                summary.get("job_state", metrics.get("appliance_state")),
-                {"start": "RUNNING", "pause": "PAUSED", "stop": "STOPPED"}[command],
-            )
-        )
-    if command.startswith(("enable_", "disable_")):
-        stem = command.removeprefix("enable_").removeprefix("disable_")
-        expectations.append((metrics.get(f"{stem}_enabled"), command.startswith("enable_")))
-    if not expectations or any(observed != expected for observed, expected in expectations):
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "postcondition_failed", "command": command},
-        )
+def _refresh_scope(device_id: str, container: str) -> dict[str, str]:
+    # A physical ID can occur under multiple accounts, or collide with an
+    # entry ID. Only a unique target can authorize a read or a replay.
+    matches = [
+        key for key in registry.ids()
+        if key == device_id or registry.get(key).get("device_id") == device_id
+    ]
+    if not matches:
+        raise HTTPException(status_code=404, detail="Device is not configured")
+    if len(matches) != 1:
+        raise HTTPException(status_code=409, detail="Ambiguous ThinQ device")
+    entry_id = matches[0]
+    entry = registry.get(entry_id)
+    if not entry or entry.get("container_id") != container or not entry.get("refresh_generation"):
+        raise HTTPException(status_code=409, detail="ThinQ configuration unavailable")
+    return {
+        "container": container,
+        "entry": entry_id,
+        "generation": entry["refresh_generation"],
+        "device": entry["device_id"],
+    }
+
+
+def _confirmed(snapshot: dict[str, Any]) -> bool:
+    state = current_state(snapshot["state"], routes.wall_time())
+    return (
+        state.get("acquisition_status") == "success"
+        and state.get("observation_status") == "observed"
+        and bool(state.get("observed_at"))
+        and state.get("stale") is False
+    )
 
 
 async def _execute_registered_command(
     action_request: AutomationActionRequest,
 ) -> AutomationActionResult:
     device_id = str(action_request.device_id or "")
+    scope = getattr(action_request, "refresh_scope", None)
     try:
         if action_request.command == "refresh":
-            refreshed_state = await trigger_refresh(device_id)
-            return AutomationActionResult.success(
-                {
+            # Dispatch can wait on the ledger lock before invoking this handler.
+            if not scope or _refresh_scope(device_id, scope["container"]) != scope:
+                raise HTTPException(status_code=409, detail="ThinQ configuration changed")
+            refreshed_state = await trigger_refresh(scope["entry"])
+            if not _confirmed(refreshed_state):
+                raise HTTPException(status_code=503, detail="ThinQ observation unconfirmed")
+            return AutomationActionResult(
+                status="success",
+                metadata={"refresh_scope": scope},
+                result={
                     "status": "ok",
                     "command": action_request.command,
                     "device_id": device_id,
                     "state": refreshed_state,
                 }
             )
-        command_result = await run_command_for_device(
+        reject_device_write(
             device_id=device_id,
             command=action_request.command,
             args=action_request.args,
         )
-        refreshed_state = await trigger_refresh(device_id)
-        _assert_verified_postcondition(
-            action_request.command,
-            action_request.args,
-            command_result,
-            refreshed_state,
-        )
     except HTTPException as exc:
         return AutomationActionResult.failure(
-            str(exc.detail),
+            "ThinQ command failed",
             retryable=exc.status_code >= 500,
-            metadata={"status_code": exc.status_code, "detail": exc.detail},
+            metadata={"status_code": exc.status_code, "refresh_scope": scope},
         )
-    return AutomationActionResult.success(
-        {
-            "status": "ok",
-            "command": action_request.command,
-            "device_id": device_id,
-            "result": command_result,
-            "state": refreshed_state,
-        }
-    )
+    except Exception:
+        # The kit otherwise persists the provider exception text in the ledger.
+        return AutomationActionResult.failure(
+            "ThinQ command failed", retryable=True, metadata={"refresh_scope": scope},
+        )
 
 
 for _command_name in sorted(AUTOMATION_COMMANDS):
@@ -161,12 +150,12 @@ async def execute_command(
     payload: CommandRequest,
     request: Request,
 ) -> dict[str, Any]:
-    authorize_runtime_request(request)
+    container = authorize_runtime_request(request)
     command = (payload.command or "").strip()
     if not command:
         raise HTTPException(status_code=400, detail="Missing command")
     if command not in AUTOMATION_COMMANDS:
-        raise HTTPException(status_code=400, detail=f"Unsupported command: {command}")
+        raise HTTPException(status_code=400, detail="Unsupported command")
 
     device_id = payload.device_id
     if device_id is None:
@@ -175,6 +164,11 @@ async def execute_command(
             raise HTTPException(status_code=404, detail="No configured device found")
         device_id = primary_device["device_id"]
 
+    # Reject before consulting the ledger: old simulated successes cannot replay.
+    if command != "refresh":
+        reject_device_write(device_id=device_id, command=command, args=payload.args)
+
+    scope = _refresh_scope(device_id, container)
     result = await dispatch_automation_action_from_fastapi(
         automation_registry,
         request,
@@ -182,11 +176,18 @@ async def execute_command(
             **payload.model_dump(mode="python"),
             "command": command,
             "device_id": device_id,
+            "refresh_scope": scope,
         },
     )
+    # The ledger keys by command and caller key only. Check both successful
+    # and failed outcomes before using even the stored HTTP status.
+    if result.metadata.get("refresh_scope") != scope or _refresh_scope(device_id, container) != scope:
+        raise HTTPException(status_code=409, detail="ThinQ refresh scope changed")
     if not result.ok:
         raise HTTPException(
             status_code=int(result.metadata.get("status_code") or 503),
-            detail=result.metadata.get("detail") or result.error,
+            detail="ThinQ refresh failed",
         )
+    if not _confirmed(result.result["state"]):
+        raise HTTPException(status_code=503, detail="ThinQ observation unconfirmed")
     return {**result.result, "replayed": result.replayed}

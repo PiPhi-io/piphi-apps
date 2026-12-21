@@ -80,7 +80,7 @@ def test_behavior_events_and_conditions_match_catalog() -> None:
 
 
 @pytest.mark.anyio
-async def test_config_event_is_emitted_without_credentials(monkeypatch) -> None:
+async def test_config_event_is_emitted_without_credentials(monkeypatch, runtime_headers) -> None:
     from piphi_network_reolink import state
 
     class FakeClient:
@@ -107,7 +107,7 @@ async def test_config_event_is_emitted_without_credentials(monkeypatch) -> None:
     monkeypatch.setattr(state.runtime_data, "client_connector", connect)
     transport = httpx.ASGITransport(app=app)
     config_id = "catalog-test"
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         try:
             response = await client.post(
                 "/config",
@@ -132,9 +132,9 @@ async def test_config_event_is_emitted_without_credentials(monkeypatch) -> None:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("command", ["set_siren", "move_to_preset", "send_arbitrary_command"])
-async def test_planned_and_unsafe_commands_fail_closed(command: str) -> None:
+async def test_planned_and_unsafe_commands_fail_closed(command: str, runtime_headers) -> None:
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=runtime_headers) as client:
         response = await client.post(
             "/command",
             json={

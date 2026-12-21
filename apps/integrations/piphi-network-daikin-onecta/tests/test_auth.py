@@ -32,10 +32,10 @@ async def test_runtime_token_protects_entities(monkeypatch) -> None:
         assert (await client.get("/entities")).status_code == 401
         assert (
             await client.get(
-                "/entities", headers={"X-PiPhi-Integration-Token": "wrong"}
+                "/entities", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "wrong"}
             )
         ).status_code == 401
         response = await client.get(
-            "/entities", headers={"X-PiPhi-Integration-Token": "expected-token"}
+            "/entities", headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "expected-token"}
         )
         assert response.status_code == 200

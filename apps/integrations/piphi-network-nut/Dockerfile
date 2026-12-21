@@ -25,7 +25,7 @@ ENV PIPHI_NUT_STATE_PATH=/data/nut-state.json
 ENV VIRTUAL_ENV=/opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY --from=builder /opt/venv /opt/venv
-RUN mkdir -p /data && chown 65532:65532 /data
+RUN install -d -m 0700 -o 65532 -g 65532 /data
 USER 65532:65532
 EXPOSE 8090
 CMD ["python", "-m", "piphi_network_nut.main"]

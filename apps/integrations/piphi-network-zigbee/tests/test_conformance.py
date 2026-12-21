@@ -8,13 +8,21 @@ import httpx
 import pytest
 
 from piphi_network_zigbee.main import app
+from piphi_network_zigbee.sidecar_client import SidecarMessageSubscriber, Zigbee2MqttSidecarClient
 
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "contract-conformance.json").read_text())
 
 
 @pytest.mark.anyio
-async def test_runtime_conforms_to_shared_contract_fixtures() -> None:
+async def test_runtime_conforms_to_shared_contract_fixtures(monkeypatch) -> None:
+    async def publish(self, path, body):
+        assert path == "/v1/mqtt/publish"
+        assert body["topic"] == "zigbee2mqtt/living_room_motion/get"
+        return {"ok": True, "status": "published", **body}
+
+    monkeypatch.setattr(SidecarMessageSubscriber, "start", lambda self: None)
+    monkeypatch.setattr(Zigbee2MqttSidecarClient, "_post_json", publish)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         for fixture in FIXTURES["cases"]:

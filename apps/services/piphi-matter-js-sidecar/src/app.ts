@@ -13,7 +13,7 @@ import { EventCursorExpiredError, MatterSidecarService } from "./service.js";
 import type { JsonObject } from "./types.js";
 import { publicErrorCode, redact } from "./redaction.js";
 
-interface CommandBody {
+interface CommandBody extends JsonObject {
   node_id?: string;
   endpoint_id?: number;
   command?: string;
@@ -45,14 +45,21 @@ export function createApp(service: MatterSidecarService, options: {
     automations.action(command, { label: `Matter ${command.replaceAll("_", " ")}` })(async (request) => {
       if (command !== "refresh" && !service.settings.allowControl) throw statusError(403, "matter_control_disabled");
       const target = request.target && typeof request.target === "object" ? request.target as JsonObject : {};
-      const nodeId = String(request.deviceId ?? target.node_id ?? "");
-      const endpointId = Number(request.entityId ?? target.endpoint_id ?? 0);
-      return service.invoke(nodeId, endpointId, command, request.args as JsonObject);
+      const { node_id, endpoint_id, controller_identity_hash } = target;
+      if (typeof node_id !== "string" || typeof endpoint_id !== "number"
+        || (controller_identity_hash !== undefined && typeof controller_identity_hash !== "string")) {
+        throw statusError(400, "invalid_matter_target");
+      }
+      return service.invoke(node_id, endpoint_id, command, request.args as JsonObject, controller_identity_hash);
     });
   }
 
-  app.addHook("onReady", async () => service.start());
-  app.addHook("onClose", async () => service.stop());
+  let startAttempted = false;
+  app.addHook("onReady", async () => {
+    startAttempted = true;
+    await service.start();
+  });
+  app.addHook("onClose", async () => { if (startAttempted) await service.stop(); });
 
   app.get("/health", async (_request, reply) => {
     const ok = service.backend.connected;
@@ -63,7 +70,12 @@ export function createApp(service: MatterSidecarService, options: {
     ok: service.backend.connected,
     diagnostics: service.snapshot(),
     security: {
-      backend_bound_to_loopback: service.settings.backendHost === "127.0.0.1" || service.settings.backendHost === "::1",
+      // Compatibility flag: an external server's actual listener is not observable here.
+      backend_bound_to_loopback: service.settings.manageBackend
+        ? ["127.0.0.1", "::1"].includes(service.settings.backendHost)
+        : ["127.0.0.1", "[::1]"].includes(URL.parse(service.settings.backendUrl)?.hostname ?? ""),
+      backend_loopback_basis: service.settings.manageBackend
+        ? "managed_listener_configuration" : "configured_destination_only",
       ble_enabled: service.settings.enableBle,
       credentials_exposed: false,
     },
@@ -145,7 +157,7 @@ export function createApp(service: MatterSidecarService, options: {
       message: "Use POST /v1/nodes/:nodeId/decommission with explicit node confirmation.",
     });
   });
-  app.post<{ Params: { nodeId: string }; Body: { confirm_node_id?: string } }>("/v1/nodes/:nodeId/decommission", async (request, reply) => {
+  app.post<{ Params: { nodeId: string }; Body: { confirm_node_id?: string; confirm_enrollment_id?: string } }>("/v1/nodes/:nodeId/decommission", async (request, reply) => {
     if (!service.settings.allowCommissioning) return reply.code(403).send({ ok: false, error: "matter_commissioning_disabled" });
     if (request.body?.confirm_node_id !== request.params.nodeId) {
       return reply.code(400).send({
@@ -154,8 +166,9 @@ export function createApp(service: MatterSidecarService, options: {
         message: "confirm_node_id must exactly match the node being decommissioned.",
       });
     }
-    await service.removeNode(request.params.nodeId);
-    return { removed: true, node_id: request.params.nodeId };
+    await service.removeNode(request.params.nodeId, request.body.confirm_enrollment_id);
+    // ws-controller can fall back to local deletion even after a failed device operation.
+    return { node_id: request.params.nodeId, controller_absent: true, physical_fabric_removal_confirmed: false };
   });
   app.post<{ Body: { confirmation?: string } }>("/v1/admin/backup/quiesce", async (request, reply) => {
     if (request.body?.confirmation !== "quiesce-matter-controller") {
@@ -239,10 +252,10 @@ export function createApp(service: MatterSidecarService, options: {
   });
 
   app.post<{ Body: CommandBody }>("/v1/commands/invoke", async (request, reply) => {
-    return dispatchCommand(automations, request, reply, request.body);
+    return dispatchCommand(service, automations, request, reply, request.body);
   });
   app.post<{ Body: CommandBody }>("/command", async (request, reply) => {
-    return dispatchCommand(automations, request, reply, request.body);
+    return dispatchCommand(service, automations, request, reply, request.body);
   });
 
   app.setErrorHandler((error, _request, reply) => {
@@ -286,18 +299,51 @@ function eventPage(
   }
 }
 
+function commandTarget(body: CommandBody) {
+  const target = body.target === undefined ? {} : body.target;
+  if (!target || typeof target !== "object" || Array.isArray(target)) return;
+  const nodeId = body.node_id ?? body.device_id ?? target.node_id;
+  const endpoint = body.endpoint_id ?? body.entity_id ?? target.endpoint_id;
+  const endpointId = typeof endpoint === "string" && /^[1-9]\d*$/.test(endpoint) ? Number(endpoint) : endpoint;
+  if (typeof nodeId !== "string" || !nodeId || nodeId.trim() !== nodeId
+    || typeof endpointId !== "number" || !Number.isSafeInteger(endpointId) || endpointId < 1 || endpointId >= 65535) return;
+  const controller = body.controller_identity_hash ?? target.controller_identity_hash
+    ?? body.controllerIdentityHash ?? target.controllerIdentityHash;
+  if (controller !== undefined && (typeof controller !== "string" || !controller.trim())) return;
+  for (const source of [body, target]) {
+    for (const key of ["node_id", "nodeId", "device_id", "deviceId"]) {
+      if (source[key] !== undefined && source[key] !== nodeId) return;
+    }
+    for (const key of ["endpoint_id", "endpointId", "entity_id", "entityId"]) {
+      if (source[key] !== undefined && source[key] !== endpointId && source[key] !== String(endpointId)) return;
+    }
+    for (const key of ["controller_identity_hash", "controllerIdentityHash"]) {
+      if (source[key] !== undefined && source[key] !== controller) return;
+    }
+  }
+  return { node_id: nodeId, endpoint_id: endpointId, controller_identity_hash: controller };
+}
+
 async function dispatchCommand(
+  service: MatterSidecarService,
   automations: AutomationRegistry,
   request: FastifyRequest,
   reply: { code(statusCode: number): { send(payload: unknown): unknown } },
   body: CommandBody,
 ) {
-  const command = String(body?.command ?? "");
-  if (!isSupportedCommand(command)) return reply.code(400).send({ ok: false, error: `Unsupported command: ${command}` });
-  const target = body.target && typeof body.target === "object" ? body.target : {};
-  const nodeId = String(body.node_id ?? body.device_id ?? target.node_id ?? "");
-  const endpointId = Number(body.endpoint_id ?? body.entity_id ?? target.endpoint_id ?? 0);
-  if (!nodeId || !Number.isInteger(endpointId)) return reply.code(400).send({ ok: false, error: "node_id and endpoint_id are required" });
+  const command = body?.command;
+  if (typeof command !== "string" || !isSupportedCommand(command)) {
+    return reply.code(400).send({ ok: false, error: "unsupported_command", retryable: false });
+  }
+  const target = commandTarget(body);
+  if (!target) return reply.code(400).send({ ok: false, error: "invalid_matter_target", retryable: false });
+  const { node_id: nodeId, endpoint_id: endpointId } = target;
+  if ([body.args, body.params].some(value => value !== undefined && (!value || typeof value !== "object" || Array.isArray(value)))) {
+    return reply.code(400).send({ ok: false, error: "invalid_matter_arguments", retryable: false });
+  }
+  // Check before the automation ledger can return a cached success.
+  if (service.isDeparted(nodeId)) return reply.code(422).send({ ok: false, error: "matter_departure_pending" });
+  if (service.isForgotten(nodeId, endpointId)) return reply.code(422).send({ ok: false, error: "matter_endpoint_forgotten" });
   const result = await dispatchAutomationActionFromFastify(automations, request, {
     ...body,
     command,
@@ -305,9 +351,16 @@ async function dispatchCommand(
     deviceId: nodeId,
     entityId: String(endpointId),
     configId: body.config_id ?? `${nodeId}:${endpointId}`,
-    target: { ...target, node_id: nodeId, endpoint_id: endpointId },
+    target,
+  }).catch((error) => {
+    if (command === "refresh") throw error;
+    return undefined;
   });
+  if (!result || (command !== "refresh" && result.ok && result.replayed)) {
+    return reply.code(422).send({ ok: false, error: "matter_write_unconfirmed", retryable: false });
+  }
   return reply.code(result.ok ? 200 : 422).send({
+    ok: result.ok,
     ...result.toJSON(),
     ...(result.ok ? result.result : {}),
   });

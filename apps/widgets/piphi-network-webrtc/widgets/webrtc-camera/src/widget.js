@@ -1,16 +1,15 @@
-import { getInjectedPiPhiWidgetHost } from "piphi-network-widget-sdk";
 import { BrokeredWebRtcSession } from "./webrtc-session.js";
 
 const HEIGHT = 360;
 const ZOOM_LEVELS = [1, 1.5, 2, 3];
 
-export async function mountWebRtcCamera({ host, root, PeerConnection = globalThis.RTCPeerConnection }) {
+export async function mountWebRtcCamera({ host, root, signal, PeerConnection = globalThis.RTCPeerConnection }) {
   const [context, settings, permissions] = await Promise.all([
     host.getContext(), host.getSettings(), host.listPermissions(),
   ]);
   const translate = async (key) => host.translate(key).catch(() => key);
   const labels = Object.fromEntries(await Promise.all([
-    "title", "waiting", "connect", "reconnect", "connecting", "live", "offline", "denied",
+    "title", "waiting", "connect", "reconnect", "connecting", "live", "offline", "denied", "unresolved",
     "mute", "unmute", "snapshot", "snapshotUnavailable", "closeSnapshot", "pictureInPicture", "fullscreen", "zoom",
   ].map(async (key) => [key, await translate(`widget.${key}`)])));
   const configuredTitle = String(settings.title || "").trim();
@@ -30,7 +29,7 @@ export async function mountWebRtcCamera({ host, root, PeerConnection = globalThi
       .status { display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid rgba(255,255,255,.25); border-radius: 999px; background: rgba(2,6,23,.6); font-size: .75rem; }
       .dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: #f59e0b; }
       .status[data-state="live"] .dot { background: #22c55e; box-shadow: 0 0 0 4px rgba(34,197,94,.18); }
-      .status[data-state="error"] .dot, .status[data-state="denied"] .dot { background: #ef4444; }
+      .status[data-state="error"] .dot, .status[data-state="denied"] .dot, .status[data-state="unresolved"] .dot { background: #ef4444; }
       button { pointer-events: auto; min-block-size: 38px; padding: 8px 14px; border: 1px solid rgba(255,255,255,.3); border-radius: 10px; background: rgba(15,23,42,.76); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
       button:focus-visible { outline: 3px solid #60a5fa; outline-offset: 2px; }
       button:disabled { cursor: wait; opacity: .65; }
@@ -93,7 +92,8 @@ export async function mountWebRtcCamera({ host, root, PeerConnection = globalThi
   video.muted = settings.start_muted !== false;
   audioButton.hidden = settings.include_audio !== true;
   pipButton.hidden = !(document.pictureInPictureEnabled && typeof video.requestPictureInPicture === "function");
-  fullscreenButton.hidden = typeof card.requestFullscreen !== "function";
+  const canFullscreen = permissions.includes("fullscreen") && typeof card.requestFullscreen === "function";
+  fullscreenButton.hidden = !canFullscreen;
 
   const updateAudioButton = () => {
     const muted = video.muted;
@@ -110,35 +110,49 @@ export async function mountWebRtcCamera({ host, root, PeerConnection = globalThi
   };
   const disconnect = async () => {
     const active = session;
-    session = undefined;
-    if (active) await active.close();
     video.srcObject = null;
+    if (!active) return "no-session";
+    const outcome = await active.close();
+    if (outcome === "unresolved") {
+      reconnectButton.disabled = true;
+      show("unresolved", labels.unresolved);
+    } else if (session === active) session = undefined;
+    return outcome;
   };
   const connect = async () => {
-    if (disposed) return;
+    if (disposed || reconnectButton.disabled || session?.closed) return;
     reconnectButton.disabled = true;
     show("connecting", labels.connecting);
-    await disconnect();
+    if (await disconnect() === "unresolved" || disposed) return;
     try {
       if (!permissions.includes("camera")) throw new CameraPermissionError(labels.denied);
-      session = new BrokeredWebRtcSession({
+      const active = new BrokeredWebRtcSession({
         PeerConnection,
         includeAudio: settings.include_audio === true,
         exchangeOffer: (offer) => host.openCameraSession(offer),
         closeSession: ({ sessionId }) => host.closeCameraSession(sessionId),
-        onTrack: (stream) => {
+        onTrack: async (stream) => {
+          if (video.srcObject === stream) return;
           video.srcObject = stream;
-          if (settings.autoplay !== false) void video.play().catch(() => undefined);
-          show("live", labels.live);
+          const current = () => !active.closed && session === active && video.srcObject === stream;
+          try {
+            await video.play();
+            if (current()) show("live", labels.live);
+          } catch (error) {
+            if (!current()) return;
+            show("error", labels.offline, safeErrorMessage(error));
+            await disconnect();
+          }
         },
       });
-      await session.start();
+      session = active;
+      await active.start();
     } catch (error) {
       const denied = error instanceof CameraPermissionError;
       show(denied ? "denied" : "error", denied ? labels.denied : labels.offline, safeErrorMessage(error));
       await disconnect();
     } finally {
-      reconnectButton.disabled = false;
+      reconnectButton.disabled = status.dataset.state === "unresolved";
       reconnectButton.setAttribute("aria-label", labels.reconnect);
       reconnectButton.title = labels.reconnect;
     }
@@ -187,11 +201,10 @@ export async function mountWebRtcCamera({ host, root, PeerConnection = globalThi
   closeSnapshotButton.addEventListener("click", closeSnapshot);
   zoomButton.addEventListener("click", cycleZoom);
   pipButton.addEventListener("click", handlePictureInPicture);
-  fullscreenButton.addEventListener("click", handleFullscreen);
-  await host.ready({ height: HEIGHT });
-  if (settings.autoplay !== false) await connect();
-  return async () => {
+  if (canFullscreen) fullscreenButton.addEventListener("click", handleFullscreen);
+  const dispose = async () => {
     disposed = true;
+    signal?.removeEventListener("abort", dispose);
     reconnectButton.removeEventListener("click", connect);
     audioButton.removeEventListener("click", toggleAudio);
     snapshotButton.removeEventListener("click", takeSnapshot);
@@ -199,8 +212,21 @@ export async function mountWebRtcCamera({ host, root, PeerConnection = globalThi
     zoomButton.removeEventListener("click", cycleZoom);
     pipButton.removeEventListener("click", handlePictureInPicture);
     fullscreenButton.removeEventListener("click", handleFullscreen);
-    await disconnect();
+    return disconnect();
   };
+  if (signal?.aborted) await dispose();
+  else {
+    signal?.addEventListener("abort", dispose, { once: true });
+    try {
+      await host.ready({ height: HEIGHT });
+    } catch (error) {
+      await dispose();
+      show("error", labels.offline, safeErrorMessage(error));
+      throw error;
+    }
+    if (settings.autoplay !== false) await connect();
+  }
+  return dispose;
 }
 
 export function captureVideoSnapshot(video) {
@@ -230,8 +256,14 @@ function escapeHtml(value) {
 function escapeAttribute(value) { return escapeHtml(String(value)); }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-  const host = getInjectedPiPhiWidgetHost();
+  const host = window.PiPhiWidgetHost;
   const root = document.querySelector("#piphi-widget-root") || document.body;
-  const dispose = await mountWebRtcCamera({ host, root });
-  window.addEventListener("pagehide", () => void dispose(), { once: true });
+  const lifetime = new AbortController();
+  window.addEventListener("pagehide", () => lifetime.abort(), { once: true, signal: lifetime.signal });
+  try {
+    await mountWebRtcCamera({ host, root, signal: lifetime.signal });
+  } catch (error) {
+    lifetime.abort();
+    if (!root.querySelector(".status")) root.textContent = safeErrorMessage(error);
+  }
 }

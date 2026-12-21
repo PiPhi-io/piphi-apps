@@ -27,16 +27,18 @@ const node = {
 };
 
 class ControlledMatterServer {
+  report: unknown = { attributes: { "1/6/0": true }, events: [] };
   readonly commands: RecordedCommand[] = [];
   readonly sockets = new Set<ControlledWebSocket>();
   connectionCount = 0;
+  schemaVersion = 15;
 
   attach(socket: ControlledWebSocket): void {
     this.sockets.add(socket);
     this.connectionCount += 1;
     queueMicrotask(() => socket.open({
       sdk_version: "1.6.0-test",
-      schema_version: 15,
+      schema_version: this.schemaVersion,
       min_supported_schema_version: 13,
       wifi_credentials_set: false,
       thread_credentials_set: false,
@@ -52,6 +54,7 @@ class ControlledMatterServer {
     let result: unknown;
     if (command.command === "start_listening") result = [];
     else if (command.command === "get_nodes") result = [node];
+    else if (command.command === "read") result = this.report;
     else if (command.command === "get_node" || command.command === "commission_with_code") result = node;
     else if (command.command === "discover_commissionable_nodes") {
       result = [
@@ -196,8 +199,19 @@ test("routes lifecycle, credentials, discovery, and commands through a reconnect
     await backend.clearThreadDataset();
     await backend.removeNode("1234");
     assert.deepEqual(await backend.invoke("1234", 1, "turn_on", {}), { status: "accepted" });
+    assert.equal(await backend.readOnOff("1234", 1), true);
+    assert.equal(controlledServer.commands.at(-1)?.command, "read");
+    assert.deepEqual(controlledServer.commands.at(-1)?.args, { node_id: 1234, attribute_paths: ["1/6/0"] });
+    for (const report of [
+      { attributes: { "2/6/0": true } },
+      { attributes: { "1/6/0": 1 } },
+      { attributes: { "1/6/0": true }, attribute_status: { "1/6/0": { status: 1 } } },
+    ]) {
+      controlledServer.report = report;
+      await assert.rejects(backend.readOnOff("1234", 1), /matter_readback_unavailable/);
+    }
     assert.deepEqual(await backend.invoke("1234", 1, "turn_off", {}), { status: "accepted" });
-    assert.deepEqual(await backend.invoke("1234", 1, "toggle", {}), { status: "accepted" });
+    await assert.rejects(backend.invoke("1234", 1, "toggle", {}), /Unsupported Matter command/);
     assert.deepEqual(await backend.invoke("1234", 1, "refresh", {}), { refreshed: true });
 
     const credentialCommands = controlledServer.commands.filter(({ command }) => command.includes("credentials") || command.includes("dataset"));
@@ -222,7 +236,7 @@ test("routes lifecycle, credentials, discovery, and commands through a reconnect
     );
     assert.deepEqual(
       controlledServer.commands.filter(({ command }) => command === "device_command").map(({ args }) => args),
-      ["on", "off", "toggle"].map((command_name) => ({
+      ["on", "off"].map((command_name) => ({
         node_id: 1234,
         endpoint_id: 1,
         cluster_id: 6,
@@ -236,6 +250,7 @@ test("routes lifecycle, credentials, discovery, and commands through a reconnect
     await waitFor(() => events.some(({ type }) => type === "device.state_changed"));
     assert.equal(events.find(({ type }) => type === "device.state_changed")?.node_id, "1234");
 
+    controlledServer.schemaVersion = 13;
     controlledServer.dropConnections();
     await waitFor(() => events.some(({ type }) => type === "backend.connection_lost"));
     assert.equal(backend.connected, false);
@@ -243,6 +258,8 @@ test("routes lifecycle, credentials, discovery, and commands through a reconnect
     assert.equal(backend.connected, true);
     assert.equal(controlledServer.connectionCount, 2);
     assert.equal(backend.diagnostics().restart_attempts, 0);
+    await assert.rejects(backend.invoke("1234", 1, "turn_off", {}), /matter_readback_unavailable/);
+    assert.equal(controlledServer.commands.filter(({ command }) => command === "device_command").length, 2);
   } finally {
     unsubscribe();
     await backend.stop();

@@ -1,6 +1,7 @@
 {
-  "$schema": "./schema/piphi-manifest.schema.json",
+  "$schema": "../schema/piphi-manifest.schema.json",
   "manifest_version": "1.0",
+  "kind": "integration",
   "id": "piphi-network-kaiterra-api",
   "deployment_review": {"schema_version": 1, "source_revision": "403ae0011f7f31be72e869d70bab90c698b2cb3e", "recommendation": "either", "activation": "candidate-options", "windows_backends": ["native", "docker"], "requirements": ["scoped-cloud-credentials", "provider-freshness"], "notes": "Explicit UDID/key cloud polling needs scoped credential storage and freshness; no implicit account inventory.", "evidence": "source-review-only", "preference_source_revision": "5123f3466c88d467157effd49c7efc6f2f0c4894", "platform_preferences": {"linux": "docker", "windows": "native", "macos": "native"}, "preference_reason": "Kaiterra publishes HTTPS device/history API endpoints; this is a configured cloud poller, not a native sensor driver. Evidence: https://dev.kaiterra.com/; https://www.python-httpx.org/. Inference/limits: docs/backend-research.json#piphi-network-kaiterra-api; not OS qualification.", "platform_plans": {"linux": {"implementation_status": "source-present", "approach": "Prefer the pinned Linux container stack with least-privilege access and durable private state.", "remaining_work": ["Protect API keys and validate regional endpoints, rate limits and stale data.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "windows": {"implementation_status": "not-implemented", "approach": "Prefer a Windows host process with packaged native dependencies and private state; no VM device forwarding.", "remaining_work": ["Protect API keys and validate regional endpoints, rate limits and stale data.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}, "macos": {"implementation_status": "not-implemented", "approach": "Prefer separate Intel/Apple Silicon host builds with protected state and reviewed admission; no VM device forwarding.", "remaining_work": ["Protect API keys and validate regional endpoints, rate limits and stale data.", "Qualify packaged lifecycle, permissions, recovery and protocol fixtures before any support claim."]}}},
   "deployment_options": {"schema_version": 1, "platforms": {"linux": {"preferred_backend": "docker", "backends": {"docker": {"status": "supported"}}}, "windows": {"preferred_backend": "native", "backends": {"native": {"status": "candidate", "requirements": ["provider-freshness", "scoped-cloud-credentials", "signed-native-artifact", "windows-runtime-qualification"]}, "docker": {"status": "candidate", "requirements": ["docker-linux-engine", "host-container-routing", "provider-freshness", "scoped-cloud-credentials", "windows-runtime-qualification"]}}}}},
@@ -28,6 +29,11 @@
   "platforms": [
     "linux"
   ],
+  "runtime_contract": {
+    "version": 1,
+    "port_binding": "core_allocated",
+    "port_env": "PORT"
+  },
   "runtime": {
     "linux": {
       "type": "container",
@@ -37,12 +43,20 @@
         "ports": [
           {
             "container": 8090,
-            "host": 8090
+            "protocol": "tcp"
           }
         ],
         "environment": {
-          "LOG_LEVEL": "info"
+          "LOG_LEVEL": "info",
+          "PIPHI_AUTOMATION_LEDGER_PATH": "/var/lib/piphi/automation-actions.sqlite3"
         },
+        "volumes": [
+          {
+            "host": "piphi-kaiterra-api-data",
+            "container": "/var/lib/piphi",
+            "mode": "rw"
+          }
+        ],
         "restart_policy": {
           "name": "unless-stopped",
           "maximum_retry_count": 0
@@ -166,13 +180,16 @@
   "commands": {
     "refresh": {
       "description": "Refresh the device state.",
+      "args_schema": {},
       "timeout_ms": 5000
     },
     "sync_cloud": {
       "description": "Synchronize state from the vendor cloud.",
+      "args_schema": {},
       "timeout_ms": 15000
     }
   },
+  "entity_mode": "dynamic",
   "entities": [],
   "ui": {
     "experience_packages": [
@@ -198,7 +215,7 @@
     "languages": ["en"],
     "discovery_methods": ["direct"],
     "connectivity": "cloud",
-    "offline_support": "stale_last_good",
+    "offline_support": "none",
     "publisher": {
       "name": "PiPhi Integrations Team",
       "website_url": "https://github.com/PiPhi-io",
@@ -207,7 +224,8 @@
     },
     "access": [
       {"id": "external_cloud", "label": "External cloud access", "reason": "Reads latest measurements and minimal model metadata for the explicitly selected device.", "required": true},
-      {"id": "credentials", "label": "API credentials", "reason": "Uses a revocable Kaiterra API key and device UDID; both remain secret runtime configuration.", "required": true}
+      {"id": "credentials", "label": "API credentials", "reason": "Uses a revocable Kaiterra API key and device UDID; both remain secret runtime configuration.", "required": true},
+      {"id": "persistent_data", "label": "Persistent app data", "reason": "Stores automation replay receipts so retrying a Kaiterra refresh does not repeat the cloud request after restart.", "required": true}
     ],
     "compatibility": [
       {"brand": "Kaiterra", "model": "Public API compatible air-quality monitors", "regions": ["WW"]}

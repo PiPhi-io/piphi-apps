@@ -1,0 +1,36 @@
+{
+  "schema_version": "1",
+  "runtime_contract": {"version": 1, "port_binding": "not_applicable"},
+  "identity": {"publisher_id": "io.piphi", "package_id": "widget.vacuum-map", "version": "0.1.0"},
+  "name": "Vacuum map",
+  "description": "Robot vacuum floor map, cleaning route, room selection and controls.",
+  "origin": "standalone",
+  "sdk_version_range": ">=0.6.1,<0.7",
+  "widgets": [{
+    "id": "vacuum-map",
+    "name": "Vacuum map",
+    "runtime": "sandboxed_bundle",
+    "entry": "assets/vacuum-map.mjs",
+    "binding_slots": [
+      {"id": "vacuum", "label": "Vacuum map", "required": true, "binding_modes": ["read-write"], "value_kinds": ["json"], "capability_requirements": ["vacuum_map"], "required_commands": ["start", "pause", "return_home", "locate", "clean_rooms"], "data_delivery": {"mode": "stream_preferred", "stale_after_seconds": 120}},
+      {"id": "vacuum_state", "label": "Vacuum state", "required": false, "binding_modes": ["read"], "value_kinds": ["enum", "text"], "capability_requirements": ["vacuum_state"]},
+      {"id": "battery_percent", "label": "Battery", "required": false, "binding_modes": ["read"], "value_kinds": ["numeric"], "capability_requirements": ["battery_percent"]},
+      {"id": "vacuum_position", "label": "Position", "required": false, "binding_modes": ["read"], "value_kinds": ["json"], "capability_requirements": ["vacuum_position"]},
+      {"id": "cleaning_path", "label": "Cleaning path", "required": false, "binding_modes": ["read"], "value_kinds": ["json"], "capability_requirements": ["cleaning_path"]},
+      {"id": "vacuum_rooms", "label": "Rooms", "required": false, "binding_modes": ["read"], "value_kinds": ["json"], "capability_requirements": ["vacuum_rooms"]},
+      {"id": "vacuum_error", "label": "Error", "required": false, "binding_modes": ["read"], "value_kinds": ["text"], "capability_requirements": ["vacuum_error"]},
+      {"id": "fan_speed", "label": "Fan speed", "required": false, "binding_modes": ["read"], "value_kinds": ["enum", "text"], "capability_requirements": ["fan_speed"]}
+    ],
+    "permissions": ["host.executeCommand"],
+    "allowed_commands": ["start", "pause", "return_home", "locate", "clean_rooms"],
+    "settings_schema_version": "1",
+    "settings": [
+      {"id": "title", "type": "text", "label": "Title", "default": "Vacuum"},
+      {"id": "show_path", "type": "boolean", "label": "Show cleaning path", "default": true},
+      {"id": "show_rooms", "type": "boolean", "label": "Show room labels", "default": true},
+      {"id": "confirm_room_clean", "type": "boolean", "label": "Confirm room cleaning", "default": true}
+    ],
+    "default_column_span": 6,
+    "default_row_span": 6
+  }]
+}

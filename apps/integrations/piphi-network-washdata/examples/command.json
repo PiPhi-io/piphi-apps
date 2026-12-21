@@ -3,7 +3,7 @@
   "command": "refresh",
   "target": {
     "config_id": "demo-device",
-    "device_id": "demo-device",
+    "device_id": "piphi-network-washdata:demo-device",
     "entity_id": null
   },
   "params": {},

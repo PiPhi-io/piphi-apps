@@ -118,7 +118,8 @@ def test_implemented_behavior_events_and_conditions_are_declared() -> None:
 async def test_unimplemented_and_unsafe_commands_fail_closed(command: str) -> None:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
-        transport=transport, base_url="http://testserver"
+        transport=transport, base_url="http://testserver",
+        headers={"X-Container-Id": "owned", "X-PiPhi-Integration-Token": "test-token"},
     ) as client:
         response = await client.post(
             "/command",

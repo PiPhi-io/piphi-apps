@@ -1,4 +1,6 @@
 import asyncio
+import math
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -142,21 +144,22 @@ def _sync_runtime_auth_from_request(request: Request, payload: Any | None = None
 
 def _safe_float(value: Any) -> float | None:
     try:
-        if value is None:
+        if value is None or isinstance(value, bool):
             return None
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _build_telemetry_metrics(telemetry_data: dict[str, Any]) -> dict[str, Any]:
     metrics: dict[str, Any] = {
-        "switch": bool(telemetry_data.get("is_on", False)),
-        "is_on": bool(telemetry_data.get("is_on", False)),
         "device_type": telemetry_data.get("device_type"),
         "model": telemetry_data.get("model"),
         "signal_strength": telemetry_data.get("signal_strength"),
     }
+    if isinstance(telemetry_data.get("is_on"), bool):
+        metrics["switch"] = metrics["is_on"] = telemetry_data["is_on"]
 
     current_power_w = _safe_float(telemetry_data.get("current_power_w"))
     today_kwh = _safe_float(telemetry_data.get("today_kwh"))
@@ -185,12 +188,12 @@ def _build_telemetry_metrics(telemetry_data: dict[str, Any]) -> dict[str, Any]:
     for capability, candidates in {
         "brightness": ("brightness", "dimming"),
         "color_temperature": ("color_temperature", "color_temp"),
-        "temperature": ("temperature",),
-        "humidity": ("humidity",),
+        "temperature": ("temperature", "current_temperature", "ambient_temperature"),
+        "humidity": ("humidity", "current_humidity", "relative_humidity"),
     }.items():
         for feature_id, feature in features.items():
             normalized_id = str(feature_id).strip().lower()
-            if not any(candidate in normalized_id for candidate in candidates):
+            if normalized_id not in candidates:
                 continue
             value = _safe_float(
                 feature.get("value") if isinstance(feature, dict) else None
@@ -201,6 +204,71 @@ def _build_telemetry_metrics(telemetry_data: dict[str, Any]) -> dict[str, Any]:
 
     return {key: value for key, value in metrics.items() if value is not None}
 
+
+class _SupersededRead(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=409, detail="Device read superseded")
+
+
+_pending_reads: dict[str, object] = {}
+
+
+def _mac(value: Any) -> str | None:
+    text = str(value or "").strip().lower()
+    if re.fullmatch(r"[0-9a-f]{2}([:-]?)(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}", text):
+        return text.replace(":", "").replace("-", "")
+    return None
+
+
+async def _read_observation(
+    device_id: str,
+    entry: dict[str, Any] | None,
+    host: str,
+    username: str | None,
+    password: str | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    # A newer request supersedes both success and failure from an older one.
+    ticket = object()
+    _pending_reads[device_id] = ticket
+
+    def check_current() -> None:
+        if _pending_reads.get(device_id) is not ticket or registry.get(device_id) is not entry:
+            raise _SupersededRead()
+
+    try:
+        payload = await fetch_device_state(host=host, username=username, password=password)
+    except Exception:
+        check_current()
+        raise
+    else:
+        check_current()
+    finally:
+        if _pending_reads.get(device_id) is ticket:
+            del _pending_reads[device_id]
+
+    if not isinstance(payload, dict) or payload.get("error") or payload.get("error_code"):
+        raise ValueError("Device returned no usable state")
+    previous = (entry or {}).get("latest_state") or {}
+    expected = _mac(previous.get("mac")) or _mac((entry or {}).get("physical_device_id"))
+    observed = _mac(payload.get("mac"))
+    if (expected and observed != expected) or (payload.get("mac") and not observed):
+        raise ValueError("Device MAC missing or changed")
+    if (not expected and previous.get("device_id")
+            and payload.get("device_id") != previous["device_id"]):
+        raise ValueError("Device identity missing or changed")
+
+    payload = redact(payload)
+    if not isinstance(payload.get("is_on"), bool):
+        payload.pop("is_on", None)
+    metrics = _build_telemetry_metrics(payload)
+    if not metrics.keys() & {
+        "is_on", "current_power_w", "today_kwh", "month_kwh",
+        "brightness", "color_temperature", "temperature", "humidity",
+    }:
+        raise ValueError("Device returned no usable state")
+    return payload, metrics
+
+
 async def fetch_and_store_state(
     *,
     host: str,
@@ -209,16 +277,53 @@ async def fetch_and_store_state(
     username: str | None = None,
     password: str | None = None,
 ) -> dict[str, Any]:
-    device_entry = registry.get(device_id) or {}
+    device_entry = registry.get(device_id)
+    if device_entry is None or device_entry.get("host", host) != host:
+        raise _SupersededRead()
+    try:
+        payload, metrics = await _read_observation(device_id, device_entry, host, username, password)
+    except (_SupersededRead, asyncio.CancelledError):
+        raise
+    except Exception:
+        # Only the current observation can fail. Count it here for every reader.
+        failures = device_entry.get("consecutive_failures", 0) + 1
+        device_entry["consecutive_failures"] = failures
+        if failures >= MAX_CONSECUTIVE_FAILURES and not device_entry.get("stale"):
+            device_entry["stale"] = True
+            schedule_event_send(
+                event_type="device.stale",
+                device=device_entry,
+                payload={"device_id": device_id},
+                severity="warning",
+            )
+        raise
+    return _store_observation(device_id, device_entry, container_id, payload, metrics)
+
+
+def _store_observation(
+    device_id: str,
+    device_entry: dict[str, Any],
+    container_id: str | None,
+    payload: dict[str, Any],
+    metrics: dict[str, Any],
+) -> dict[str, Any]:
     previous_state = device_entry.get("latest_state") or {}
-    payload = redact(await fetch_device_state(host=host, username=username, password=password))
     stable_id = str(payload.get("mac") or payload.get("device_id") or "").strip()
-    if stable_id and device_entry:
-        device_entry["physical_device_id"] = stable_id
+    if stable_id:
+        if not _mac(device_entry.get("physical_device_id")):
+            device_entry["physical_device_id"] = stable_id
         device_entry["observed_model"] = payload.get("model")
-        device_entry["last_success_at"] = asyncio.get_running_loop().time()
-        device_entry["consecutive_failures"] = 0
     latest_state = update_device_state(device_id=device_id, state=payload)
+    was_stale = device_entry.get("stale", False)
+    device_entry["last_success_at"] = asyncio.get_running_loop().time()
+    device_entry["consecutive_failures"] = 0
+    device_entry["stale"] = False
+    if was_stale:
+        schedule_event_send(
+            event_type="device.recovered",
+            device=device_entry,
+            payload={"device_id": device_id},
+        )
     if container_id:
         schedule_telemetry_delivery(
             process_state=runtime_context.process_state,
@@ -226,7 +331,7 @@ async def fetch_and_store_state(
             auth_context=runtime_context.auth,
             config_id=str(device_entry.get("config_id") or device_id),
             device_id=device_id,
-            metrics=_build_telemetry_metrics(payload),
+            metrics=metrics,
             container_id=container_id,
             units={
                 "brightness": "%",
@@ -251,19 +356,18 @@ async def fetch_and_store_state(
                 f"error={exc}"
             ),
         )
-        if registry.get(device_id) is not None:
-            previous_is_on = bool(previous_state.get("is_on")) if previous_state else None
-            current_is_on = bool(payload.get("is_on"))
-            if previous_is_on is not None and previous_is_on != current_is_on:
-                device_entry = registry.get(device_id) or {}
-                schedule_event_send(
-                    event_type="device.turned_on" if current_is_on else "device.turned_off",
-                    device=device_entry,
-                    payload={
-                        "alias": device_entry.get("alias"),
-                        "is_on": current_is_on,
-                    },
-                )
+        previous_is_on = previous_state.get("is_on")
+        current_is_on = payload.get("is_on")
+        if (
+            isinstance(previous_is_on, bool)
+            and isinstance(current_is_on, bool)
+            and previous_is_on != current_is_on
+        ):
+            schedule_event_send(
+                event_type="device.turned_on" if current_is_on else "device.turned_off",
+                device=device_entry,
+                payload={"alias": device_entry.get("alias"), "is_on": current_is_on},
+            )
     return latest_state
 
 
@@ -307,20 +411,35 @@ async def run_command_for_device(
             raise HTTPException(status_code=403, detail="Command is not in the certified allow-list")
 
     try:
-        result = await execute_device_command(
-            host=device["host"],
-            command=command,
-            args=args or {},
-            username=device.get("username"),
-            password=device.get("password"),
-        )
-        if command not in read_only_commands:
+        if command in read_only_commands:
+            result = await trigger_refresh(device_id)
+            target = result["state"]
+            child_id = str((args or {}).get("child_id") or "").strip()
+            if child_id:
+                target = next(
+                    (child for child in target.get("children", []) if child.get("id") == child_id),
+                    None,
+                )
+                if target is None:
+                    raise ValueError("Unknown child device")
+            if command == "read_energy" and not _build_telemetry_metrics(target).keys() & {
+                "current_power_w", "today_kwh", "month_kwh",
+            }:
+                raise ValueError("No energy reading available")
+        else:
+            await execute_device_command(
+                host=device["host"],
+                command=command,
+                args=args or {},
+                username=device.get("username"),
+                password=device.get("password"),
+            )
             verified = await fetch_device_state(
                 host=device["host"], username=device.get("username"), password=device.get("password")
             )
-            if command == "turn_on" and not verified.get("is_on"):
+            if command == "turn_on" and verified.get("is_on") is not True:
                 raise RuntimeError("post-write verification failed")
-            if command == "turn_off" and verified.get("is_on"):
+            if command == "turn_off" and verified.get("is_on") is not False:
                 raise RuntimeError("post-write verification failed")
             result = verified
         schedule_event_send(
@@ -332,6 +451,8 @@ async def run_command_for_device(
             },
         )
         return result
+    except _SupersededRead:
+        raise
     except Exception as exc:
         schedule_event_send(
             event_type="device.command.failed",
@@ -359,6 +480,8 @@ async def trigger_refresh(device_id: str) -> dict[str, Any]:
             username=device.get("username"),
             password=device.get("password"),
         )
+    except _SupersededRead:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Refresh failed: {exc}") from exc
 
@@ -371,9 +494,8 @@ async def poll_device_state(
     username: str | None = None,
     password: str | None = None,
 ) -> None:
-    failures = 0
-    was_stale = False
-    while True:
+    owner = registry.get(device_id)
+    while owner is not None and registry.get(device_id) is owner:
         try:
             await fetch_and_store_state(
                 host=host,
@@ -382,47 +504,24 @@ async def poll_device_state(
                 username=username,
                 password=password,
             )
-            if was_stale:
-                schedule_event_send(
-                    event_type="device.recovered",
-                    device=registry.get(device_id) or {},
-                    payload={"device_id": device_id},
-                )
-            failures = 0
-            was_stale = False
             logger.info("state_poll_success device_id=%s", device_id)
         except asyncio.CancelledError:
             raise
+        except _SupersededRead:
+            if registry.get(device_id) is not owner:
+                return
         except Exception as exc:
-            failures += 1
-            entry = registry.get(device_id) or {}
-            entry["consecutive_failures"] = failures
-            entry["stale"] = failures >= MAX_CONSECUTIVE_FAILURES
-            if entry["stale"] and not was_stale:
-                schedule_event_send(
-                    event_type="device.stale",
-                    device=entry,
-                    payload={"device_id": device_id},
-                    severity="warning",
-                )
-                was_stale = True
             logger.warning(
                 "state_poll_error device_id=%s error=%s", device_id, type(exc).__name__
             )
 
+        failures = owner.get("consecutive_failures", 0)
         await asyncio.sleep(min(POLL_INTERVAL_SECONDS * (2 ** min(failures, 3)), 300))
 
 
 async def remove_device_config(device_id: str) -> bool:
-    existing_poll = registry.get(device_id)
-    if existing_poll and existing_poll.get("task") and not existing_poll["task"].done():
-        existing_poll["task"].cancel()
-        try:
-            await existing_poll["task"]
-        except asyncio.CancelledError:
-            pass
-
-    removed = registry.get(device_id) is not None
+    _pending_reads.pop(device_id, None)
+    existing_poll = registry.remove(device_id)
     if existing_poll is not None:
         schedule_event_send(
             event_type="device.deconfigured",
@@ -431,8 +530,11 @@ async def remove_device_config(device_id: str) -> bool:
                 "alias": existing_poll.get("alias"),
             },
         )
-    registry.remove(device_id)
-    return removed
+        task = existing_poll.get("task")
+        if task and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    return existing_poll is not None
 
 
 async def apply_device_config(payload: TPLinkDeviceConfig) -> dict[str, Any]:
@@ -445,9 +547,11 @@ async def apply_device_config(payload: TPLinkDeviceConfig) -> dict[str, Any]:
     previous = registry.get(entry_id)
     username = payload.secret("username") or (previous or {}).get("username")
     password = payload.secret("password") or (previous or {}).get("password")
-    initial_state = redact(
-        await fetch_device_state(host=payload.host, username=username, password=password)
+    initial_state, metrics = await _read_observation(
+        entry_id, previous, payload.host, username, password,
     )
+    if _mac(physical_device_id) and _mac(initial_state.get("mac")) != _mac(physical_device_id):
+        raise ValueError("Configured MAC missing or changed")
     task = start_device_poll_task(
         host=payload.host,
         device_id=entry_id,
@@ -455,7 +559,7 @@ async def apply_device_config(payload: TPLinkDeviceConfig) -> dict[str, Any]:
         username=username,
         password=password,
     )
-    registry.set(entry_id, {
+    device_entry = registry.set(entry_id, {
         "task": task,
         "config_id": entry_id,
         "container_id": resolved_container_id,
@@ -471,18 +575,10 @@ async def apply_device_config(payload: TPLinkDeviceConfig) -> dict[str, Any]:
         "allowed_commands": list(payload.allowed_commands),
         "observed_model": initial_state.get("model"),
     })
-    try:
-        await trigger_refresh(entry_id)
-    except Exception:
-        task.cancel()
-        registry.remove(entry_id)
-        if previous is not None:
-            registry.set(entry_id, previous)
-        raise
+    _store_observation(entry_id, device_entry, resolved_container_id, initial_state, metrics)
     if previous and previous.get("task") and not previous["task"].done():
         previous["task"].cancel()
 
-    device_entry = registry.get(entry_id) or {}
     schedule_event_send(
         event_type="device.configured",
         device=device_entry,

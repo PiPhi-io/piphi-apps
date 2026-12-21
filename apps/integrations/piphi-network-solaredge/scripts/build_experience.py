@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -64,7 +65,8 @@ def _private_key(check: bool, env_name: str) -> Ed25519PrivateKey:
         raise SystemExit(f"{env_name} is not a valid Ed25519 private key") from exc
 
 
-def build(output_dir: Path, *, check: bool, env_name: str, key_id: str) -> tuple[Path, Path]:
+def build(output_dir: Path, *, check: bool, env_name: str, key_id: str,
+          release_tag: str | None = None) -> tuple[Path, Path]:
     source = json.loads(SOURCE.read_text(encoding="utf-8"))
     version = source["identity"]["version"]
     release_ref = str(os.getenv("GITHUB_REF_NAME") or "").strip()
@@ -72,7 +74,16 @@ def build(output_dir: Path, *, check: bool, env_name: str, key_id: str) -> tuple
     # Ordinary CI runs set GITHUB_REF_NAME to the branch name. Only production
     # builds are tag-bound; --check intentionally uses an ephemeral key and
     # validates packaging without pretending to publish an artifact.
-    if not check and release_ref and release_ref != expected_ref:
+    if not check and release_tag is not None:
+        sys.path.insert(0, str(ROOT.parents[2] / "scripts"))
+        from run_release_commands import validate_widget_source
+
+        validate_widget_source(SOURCE, source["identity"], release_tag)
+    elif not check and (
+        (release_ref and release_ref != expected_ref)
+        or (os.getenv("GITHUB_REF") and os.environ["GITHUB_REF"] != f"refs/tags/{expected_ref}")
+        or (os.getenv("GITHUB_EVENT_NAME") and not release_ref)
+    ):
         raise SystemExit(
             f"release ref {release_ref!r} does not match package version; expected {expected_ref!r}"
         )
@@ -116,6 +127,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--release-tag")
     parser.add_argument("--private-key-env", default="PIPHI_WIDGET_SIGNING_KEY_PEM_BASE64")
     parser.add_argument("--key-id", default="piphi-release-1")
     args = parser.parse_args()
@@ -123,7 +135,8 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="piphi-solaredge-experience-") as tmp:
             build(Path(tmp), check=True, env_name=args.private_key_env, key_id=args.key_id)
     else:
-        build(args.output_dir, check=False, env_name=args.private_key_env, key_id=args.key_id)
+        build(args.output_dir, check=False, env_name=args.private_key_env, key_id=args.key_id,
+              release_tag=args.release_tag)
     return 0
 
 

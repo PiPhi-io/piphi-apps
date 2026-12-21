@@ -2,14 +2,32 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
+import re
 import threading
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import unquote, urlparse
+
+from .settings import DEFAULT_MQTT_BASE_TOPIC
+from .zigbee_devices import (
+    entities_from_entry,
+    normalize_device_id,
+    normalize_ieee_address,
+    valid_device_name,
+)
+
+MAX_OBSERVATION_AGE = timedelta(minutes=5)
+REPORT_CLOCKS = ("last_seen", "last_seen_at", "observed_at", "timestamp", "measured_at")
+NUMERIC_METRICS = {
+    "temperature_c", "humidity_percent", "pressure_hpa", "illuminance_lux",
+    "battery_percent", "brightness_percent", "color_temperature_mired",
+    "current_a", "energy_kwh", "linkquality", "position_percent", "power_w", "voltage_v",
+}
 
 STATE_FIELDS = {
     "action": "action",
@@ -194,7 +212,7 @@ class ZigbeeMqttSubscriber:
 
         def on_message(_client, _userdata, message):
             subscription = topic_map.get(str(message.topic))
-            if subscription is None:
+            if subscription is None or getattr(message, "retain", False):
                 return
             payload = decode_zigbee2mqtt_message(message.payload, kind=subscription.kind)
             if payload is None:
@@ -239,6 +257,8 @@ def command_to_mqtt(entry: dict[str, Any], command_name: str, params: dict[str, 
     topic = str(entry.get("mqtt_topic") or "").strip().rstrip("/")
     if not topic:
         raise ValueError("configured Zigbee device is missing mqtt_topic")
+    if not valid_device_topic(entry):
+        raise ValueError("Unsupported Zigbee device topic")
     if command_name == "refresh":
         return {"topic": f"{topic}/get", "payload": _refresh_payload(entry)}
     if command_name == "set_state":
@@ -250,40 +270,148 @@ def command_to_mqtt(entry: dict[str, Any], command_name: str, params: dict[str, 
     raise ValueError(f"unsupported Zigbee MQTT command: {command_name}")
 
 
-def normalize_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    observed_at = datetime.now(UTC).isoformat()
-    availability_value = payload.get("availability")
-    if availability_value is None:
-        connected = True
-        availability = True
+@dataclass(frozen=True)
+class SourceObservation:
+    """One independently dated property. Never constructed from a merged MQTT snapshot."""
+    property: str
+    value: Any
+    measured_at: str | int | float
+
+
+def parse_source_time(value: Any) -> datetime | None:
+    try:
+        if type(value) in (int, float):
+            return datetime.fromtimestamp(value / 1000 if value >= 10**12 else value, UTC)
+        if isinstance(value, str) and re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:[0-5]\d)", value
+        ):
+            return datetime.fromisoformat(value).astimezone(UTC)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return None
+
+
+def matches_identity(report: dict, device_id: str | None, endpoint: str | None) -> bool:
+    for identity in (report, report.get("device", {})):
+        if not isinstance(identity, dict):
+            return False
+        for key in ("ieee_address", "ieeeAddress", "ieeeAddr", "ieee", "device_id"):
+            if key in identity:
+                try:
+                    if normalize_ieee_address(identity[key]) != normalize_ieee_address(device_id):
+                        return False
+                except ValueError:
+                    return False
+        if "endpoint" in identity and (not endpoint or str(identity["endpoint"]) != endpoint):
+            return False
+    return True
+
+
+def matches_entry(report: dict, entry: dict) -> bool:
+    endpoint = None
+    if "endpoint" in report:
+        endpoint = str(report["endpoint"])
+        exposes = entry.get("exposes") or []
+        owners = {str(item.get("endpoint") or "") for item in exposes
+                  if item.get("property") in report}
+        if owners != {endpoint}:
+            return False
+    return matches_identity(report, entry["device_id"], endpoint)
+
+
+def observation_metric(
+    entry: dict[str, Any], sample: SourceObservation,
+) -> tuple[str, str, Any] | None:
+    """Resolve a single advertised property, never guess an endpoint from a suffix."""
+    prop = sample.property
+    if not prop or prop in REPORT_CLOCKS:
+        return None
+    exposes = entry.get("exposes") or []
+    entities = entities_from_entry(entry)
+    if exposes:
+        matches = [item for item in exposes if item.get("property") == prop]
+        if len(matches) != 1:
+            return None
+        item = matches[0]
+        if (item.get("status") != "implemented" or not isinstance(item.get("access"), dict)
+                or item["access"].get("published") is not True):
+            return None
+        capability = item.get("capability")
+        owners = [e for e in entities if item in e["metadata"]["exposes"]]
+        if len(owners) != 1:
+            return None
+        entity = owners[0]
+        if sum(e["device_id"] == entity["device_id"] for e in entities) != 1:
+            return None
     else:
-        availability = _normalize_state_value("availability", availability_value)
-        connected = availability
-    state: dict[str, Any] = {
-        "connected": connected,
+        entity = entities[0]
+        capability = next((key for key, field in STATE_FIELDS.items() if field == prop), None)
+    if (not isinstance(capability, str) or capability not in STATE_FIELDS
+            or capability == "availability" or capability not in entity["capabilities"]):
+        return None
+    raw = sample.value
+    if capability in NUMERIC_METRICS and (
+        type(raw) not in (float, int) or not -math.inf < raw < math.inf
+    ):
+        return None
+    value = _normalize_state_value(capability, raw)
+    if not isinstance(value, (bool, int, float, str)):
+        return None
+    return entity["device_id"], capability, value
+
+
+def normalize_state_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Reject malformed reports before adding local receipt or availability evidence."""
+    fields = {}
+    for capability, prop in STATE_FIELDS.items():
+        if prop in payload:
+            value = _normalize_state_value(capability, payload[prop])
+            if value is None:
+                return {}
+            fields[capability] = value
+    if not fields:
+        return {}
+    received_at = datetime.now(UTC).isoformat()
+    availability = fields.get("availability", True)
+    return {
+        **fields,
+        "connected": availability,
         "availability": availability,
-        "last_seen_at": observed_at,
-        "availability_updated_at": observed_at,
+        "last_seen_at": received_at,
+        "availability_updated_at": received_at,
         "availability_status": (
             "online" if availability is True else "offline" if availability is False else "unknown"
         ),
     }
-    for capability, zigbee_property in STATE_FIELDS.items():
-        if zigbee_property in payload:
-            state[capability] = _normalize_state_value(capability, payload[zigbee_property])
-    return state
+
+
+def valid_device_topic(entry: dict[str, Any]) -> bool:
+    base = str(entry.get("mqtt_base_topic") or DEFAULT_MQTT_BASE_TOPIC).strip("/")
+    topic = str(entry.get("mqtt_topic") or "")
+    prefix = f"{base}/"
+    return (
+        bool(base) and not any(char in base for char in "+#\0")
+        and topic.startswith(prefix)
+        and valid_device_name(topic[len(prefix):])
+    )
 
 
 def subscriptions_for_entry(entry: dict[str, Any]) -> list[ZigbeeMqttSubscription]:
     topic = str(entry.get("mqtt_topic") or "").strip().rstrip("/")
     config_id = str(entry.get("config_id") or entry.get("id") or "").strip()
-    device_id = str(entry.get("device_id") or config_id).strip()
-    if not topic or not config_id:
+    device_id = str(entry.get("device_id") or "").strip()
+    if not topic or not config_id or not device_id or not valid_device_topic(entry):
         return []
     return [
         ZigbeeMqttSubscription(topic=topic, config_id=config_id, device_id=device_id, kind="state"),
         ZigbeeMqttSubscription(topic=f"{topic}/availability", config_id=config_id, device_id=device_id, kind="availability"),
     ]
+
+
+def availability_value(payload: Any) -> Any:
+    if isinstance(payload, dict):
+        return payload.get("state", payload.get("availability", payload.get("status")))
+    return payload
 
 
 def decode_zigbee2mqtt_message(payload: bytes, *, kind: str) -> dict[str, Any] | None:
@@ -295,11 +423,7 @@ def decode_zigbee2mqtt_message(payload: bytes, *, kind: str) -> dict[str, Any] |
             decoded = json.loads(text)
         except ValueError:
             decoded = text
-        if isinstance(decoded, dict):
-            value = decoded.get("state") or decoded.get("availability") or decoded.get("status")
-        else:
-            value = decoded
-        return {"availability": value}
+        return {"availability": availability_value(decoded)}
     try:
         decoded = json.loads(text)
     except ValueError:
@@ -371,9 +495,9 @@ def _state_payload_value(params: dict[str, Any]) -> str:
     if isinstance(raw_value, bool):
         return "ON" if raw_value else "OFF"
     token = str(raw_value or "").strip().upper()
-    if token in {"ON", "OFF", "TOGGLE"}:
+    if token in {"ON", "OFF"}:
         return token
-    raise ValueError("set_state requires state/value/on as ON, OFF, TOGGLE, or a boolean")
+    raise ValueError("set_state requires state/value/on as ON, OFF, or a boolean")
 
 
 def _brightness_payload_value(params: dict[str, Any], entry: dict[str, Any]) -> int:
@@ -395,7 +519,7 @@ def _color_temp_payload_value(params: dict[str, Any], entry: dict[str, Any]) -> 
 def _command_property(entry: dict[str, Any], capability: str, params: dict[str, Any]) -> str:
     endpoint = str(params.get("endpoint") or "").strip()
     exposes = entry.get("exposes") or []
-    if not exposes:
+    if not exposes and not endpoint:
         return STATE_FIELDS[capability]
     matches = [
         expose
@@ -408,7 +532,15 @@ def _command_property(entry: dict[str, Any], capability: str, params: dict[str, 
     ]
     if len(matches) != 1:
         raise ValueError(f"{capability} requires one explicit writable endpoint")
-    return str(matches[0].get("property") or STATE_FIELDS[capability])
+    prop = matches[0].get("property")
+    owner = str(matches[0].get("endpoint") or "").strip()
+    if (not isinstance(prop, str) or not prop.strip()
+            or sum(item.get("property") == prop for item in exposes) != 1
+            or any(other != owner and normalize_device_id(other) == normalize_device_id(owner)
+                   for other in (str(item.get("endpoint") or "").strip() for item in exposes)
+                   if owner and other)):
+        raise ValueError(f"{capability} has an ambiguous endpoint property")
+    return prop
 
 
 def _bounded_expose_value(
@@ -433,57 +565,49 @@ def _bounded_expose_value(
 
 
 def _normalize_state_value(capability: str, value: Any) -> Any:
+    if not isinstance(value, (str, int, float)) or not str(value).strip():
+        return None
+    if capability in NUMERIC_METRICS:
+        try:
+            if isinstance(value, bool) or not math.isfinite(float(value)):
+                return None
+            if capability == "brightness_percent":
+                return round(float(value) * 100 / 254)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return value
+    token = str(value).strip().lower()
     if capability == "contact_open":
         # Zigbee2MQTT's contact property means the magnetic contact is closed
         # when true. PiPhi exposes the inverse semantic: whether it is open.
-        if isinstance(value, bool):
-            return not value
-        token = str(value).strip().lower()
         if token in {"true", "1", "closed", "on"}:
             return False
         if token in {"false", "0", "open", "off"}:
             return True
-        return value
+        return None
+    if capability == "availability":
+        if token in {"online", "true", "1", "available"}:
+            return True
+        if token in {"offline", "false", "0", "unavailable"}:
+            return False
+        return None
+    if capability == "occupancy" and token in {"occupied", "unoccupied"}:
+        return token == "occupied"
     if capability in {
-        "availability",
         "battery_low",
         "carbon_monoxide",
         "gas",
         "occupancy",
         "smoke",
+        "state",
         "tamper",
         "water_leak",
     }:
-        if isinstance(value, bool):
-            return value
-        token = str(value).strip().lower()
-        if capability == "availability":
-            return token in {"online", "true", "1", "available"}
-        return token in {"true", "1", "open", "on", "occupied"}
-    if capability == "state":
-        if isinstance(value, bool):
-            return value
-        token = str(value).strip().upper()
-        if token in {"ON", "OFF"}:
-            return token == "ON"
-        return value
-    if capability == "brightness_percent":
-        return round(float(value) * 100 / 254)
-    if capability in {
-        "battery_percent",
-        "color_temperature_mired",
-        "current_a",
-        "energy_kwh",
-        "humidity_percent",
-        "illuminance_lux",
-        "linkquality",
-        "position_percent",
-        "power_w",
-        "pressure_hpa",
-        "temperature_c",
-        "voltage_v",
-    }:
-        return value
+        if token in {"true", "1", "on"}:
+            return True
+        if token in {"false", "0", "off"}:
+            return False
+        return None
     return value
 
 

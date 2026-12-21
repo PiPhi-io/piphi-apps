@@ -231,9 +231,6 @@ test("discovery alias route returns the same devices", async () => {
 test("command refresh returns 404 when no GPS device is available", async () => {
     const server = await startServer();
     try {
-        setGPSTestHooksForTests({
-            refreshGPSDevice: async () => ({ success: false, message: "No configured GPS device found" }),
-        });
         const response = await fetch(`${server.baseUrl}/command`, {
             method: "POST",
             headers: { "content-type": "application/json", ...buildRuntimeHeaders() },
@@ -247,22 +244,15 @@ test("command refresh returns 404 when no GPS device is available", async () => 
         await server.close();
     }
 });
-test("command refresh returns success when the refresh hook succeeds", async () => {
+test("command refresh rejects a legacy URI before looking up receivers", async () => {
     const server = await startServer();
     try {
-        setGPSTestHooksForTests({
-            refreshGPSDevice: async () => ({ success: true, path: "/dev/ttyUSB3", is_open: true }),
-        });
         const response = await fetch(`${server.baseUrl}/command`, {
             method: "POST",
             headers: { "content-type": "application/json", ...buildRuntimeHeaders() },
-            body: JSON.stringify({ command: "refresh", path: "/dev/ttyUSB3" }),
+            body: JSON.stringify({ command: "refresh", path: "simulation://receiver" }),
         });
-        const body = (await response.json());
-        assert.equal(response.status, 200);
-        assert.equal(body.success, true);
-        assert.equal(body.path, "/dev/ttyUSB3");
-        assert.equal(body.is_open, true);
+        assert.equal(response.status, 400);
     }
     finally {
         await server.close();

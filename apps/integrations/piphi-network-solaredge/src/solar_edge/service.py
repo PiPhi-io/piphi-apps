@@ -21,6 +21,8 @@ from .solaredge_client import (
     SolarEdgeReading,
     SolarEdgePermissionError,
     SolarEdgeRequestError,
+    power_is_current,
+    validate_power,
 )
 from .statistics import counter_delta
 
@@ -43,12 +45,16 @@ def stable_device_id(site_id: int, device_type: str, serial_number: str) -> str:
     return "solaredge-device-" + sha256(material).hexdigest()[:20]
 
 
+def _summary_fingerprint(reading: SolarEdgeReading) -> tuple[Any, ...] | None:
+    values = tuple(getattr(reading, name) for name in SUMMARY_METRICS)
+    return (reading.last_update, *values) if any(value is not None for value in values) else None
+
+
 @dataclass(slots=True)
 class ActiveSession:
     config: DeviceConfig
     client: SolarEdgeClient
     entry: dict[str, Any]
-    credentials_key: str
     last_summary_poll: float = 0.0
     last_summary_fingerprint: tuple[Any, ...] | None = None
     failure_count: int = 0
@@ -92,6 +98,7 @@ class SolarEdgeRuntimeService:
         entry: dict[str, Any],
         *,
         last_summary_fingerprint: tuple[Any, ...] | None = None,
+        before_activate: Callable[[DeviceConfig, tuple[Any, ...] | None], None] | None = None,
     ) -> None:
         config_id = str(entry["config_id"])
         async with self._lock:
@@ -103,22 +110,44 @@ class SolarEdgeRuntimeService:
                 raise HTTPException(status_code=409, detail={
                     "error": "duplicate_site", "message": "This SolarEdge site is already configured.",
                 })
-            key = sha256(f"{config.site_id}\0{config.secret_refresh_token()}".encode()).hexdigest()
             current = self._active.get(config_id)
-            if current and current.credentials_key == key:
-                current.config, current.entry = config, entry
+            if current and current.config.refresh_token == config.refresh_token:
+                if (current.config.site_id, current.config.container_id) != (config.site_id, config.container_id):
+                    raise SolarEdgeAuthenticationError("SolarEdge grant scope changed.")
+                # Retain the client-owned token pair and expiry, including any rotation.
+                if before_activate is not None:
+                    updated = current.config.model_copy(update={
+                        "alias": config.alias,
+                        "poll_interval_seconds": config.poll_interval_seconds,
+                        "summary_interval_seconds": config.summary_interval_seconds,
+                    })
+                    before_activate(updated, current.last_summary_fingerprint)
+                current.config.alias = config.alias
+                current.config.poll_interval_seconds = config.poll_interval_seconds
+                current.config.summary_interval_seconds = config.summary_interval_seconds
+                current.entry = entry
                 return
 
             # Validate and obtain the first snapshot before mutating the working session.
             candidate = self.client_factory()
+            config = config.model_copy(deep=True)
             try:
                 await candidate.authenticate(config)
                 reading = await candidate.read(include_summary=True)
-            except Exception:
+                validate_power(reading, self.clock.now())
+                # Keep the current poller, snapshot and credentials untouched until
+                # the candidate's actual (possibly rotated) pair is durable.
+                if before_activate is not None:
+                    before_activate(config, _summary_fingerprint(reading) or last_summary_fingerprint)
+            except Exception as exc:
                 await candidate.close()
+                if getattr(candidate, "uncommitted_rotation", False):
+                    raise SolarEdgeAuthenticationError(
+                        "SolarEdge could not retain the replacement grant; reauthorize."
+                    ) from exc
                 raise
 
-            replacement = ActiveSession(config=config, client=candidate, entry=entry, credentials_key=key)
+            replacement = ActiveSession(config=config, client=candidate, entry=entry)
             replacement.last_summary_poll = self.clock.monotonic()
             replacement.last_summary_fingerprint = last_summary_fingerprint
             await self._stop_session_locked(config_id)
@@ -150,12 +179,16 @@ class SolarEdgeRuntimeService:
 
     def freshness_summary(self) -> dict[str, Any]:
         statuses = list(self.poll_status.values())
+        now = self.clock.now()
         return {
             "last_polled_at": _latest(statuses, "last_polled_at"),
             "last_sample_recorded_at": _latest(statuses, "last_sample_recorded_at"),
             "last_core_heartbeat_at": _latest(statuses, "last_core_heartbeat_at"),
             "read_failure_count": sum(int(item.get("read_failure_count", 0)) for item in statuses),
-            "stale_config_count": sum(bool(item.get("stale")) for item in statuses),
+            "stale_config_count": sum(
+                bool(item.get("stale")) or not power_is_current(item.get("source_observed_at"), now)
+                for item in statuses
+            ),
         }
 
     async def _stop_session_locked(self, config_id: str) -> None:
@@ -190,6 +223,7 @@ class SolarEdgeRuntimeService:
         )
         try:
             reading = await active.client.read(include_summary=include_summary)
+            validate_power(reading, self.clock.now())
         except Exception as exc:
             active.failure_count += 1
             active.retry_after_seconds = exc.retry_after_seconds if isinstance(exc, SolarEdgeRateLimitError) else None
@@ -226,18 +260,19 @@ class SolarEdgeRuntimeService:
         self.registry.update_state(config_id, state, device_id=device_id)
         self._update_poll_status(
             config_id, last_polled_at=polled_at, last_error=None, stale=False,
+            source_observed_at=state["source_observed_at"],
             partial_failures=list(reading.partial_failures),
         )
         live = _present_metrics(state, LIVE_METRICS)
-        self._schedule_delivery(active, metrics={"connected": True, "read_failed": False, **live}, units=_units_for(live), timestamp=polled_at, heartbeat=True)
+        self._schedule_delivery(active, metrics={"connected": True, "read_failed": False, **live}, units=_units_for(live), timestamp=state["source_observed_at"], heartbeat=True)
         if include_summary:
             summary = _present_metrics(state, SUMMARY_METRICS)
-            fingerprint = (reading.last_update, *(summary.get(key) for key in SUMMARY_METRICS))
+            fingerprint = _summary_fingerprint(reading)
             if summary and fingerprint != active.last_summary_fingerprint:
                 active.last_summary_fingerprint = fingerprint
                 self._schedule_delivery(
                     active, metrics=summary, units=_units_for(summary),
-                    timestamp=_source_timestamp(reading.last_update) or polled_at, sample=True,
+                    timestamp=state["source_observed_at"], sample=True,
                 )
                 self._update_poll_status(config_id, last_sample_recorded_at=polled_at)
         return state

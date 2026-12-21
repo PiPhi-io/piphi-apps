@@ -5,9 +5,11 @@
   "type": "module",
   "workspaces": ["widgets/*"],
   "scripts": {
-    "build": "npm run build --workspace piphi-webrtc-camera-widget",
+    "build": "node scripts/build-installed.mjs",
+    "check:installed": "node scripts/build-installed.mjs --check",
+    "test:browser": "node --test scripts/browser.test.mjs",
     "check": "npm run check --workspace piphi-webrtc-camera-widget && node scripts/validate-registry-entry.mjs",
-    "test": "npm test --workspace piphi-webrtc-camera-widget",
+    "test": "node --test scripts/session.test.mjs scripts/freshness.test.mjs && npm test --workspace piphi-webrtc-camera-widget",
     "validate": "npm run validate --workspace piphi-webrtc-camera-widget",
     "conformance": "npm run conformance --workspace piphi-webrtc-camera-widget",
     "pack:widget": "npm run pack --workspace piphi-webrtc-camera-widget",

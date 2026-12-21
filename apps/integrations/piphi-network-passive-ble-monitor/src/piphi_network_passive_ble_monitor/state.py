@@ -25,15 +25,16 @@ from piphi_runtime_kit_python import (
 
 from .bthome import UnsupportedAdvertisement, decode_service_data
 from .contract import CAPABILITIES, COMMANDS
+from .destination import check_destinations
 from .gateway import ConsumerMissing, GatewayClient, GatewayError, Observation, ObservationPage, SequenceGap
-from .persistence import load_state, save_state
+from .persistence import STORAGE_ERROR, ledger_path, load_state, save_state, verify_managed_storage
 from .privacy import redact
 from .schemas import DeviceConfig
 from .settings import INTEGRATION_ID, INTEGRATION_NAME, INTEGRATION_VERSION
 
 starter = create_runtime_starter(integration_id=INTEGRATION_ID, integration_name=INTEGRATION_NAME, version=INTEGRATION_VERSION)
 runtime, registry, telemetry, config_sync = starter.runtime, starter.registry, starter.telemetry_client, starter.config_sync
-automations = AutomationRegistry(idempotency_store=SQLiteAutomationIdempotencyStore(os.getenv("PIPHI_AUTOMATION_LEDGER_PATH", "./data/automation-actions.sqlite3")))
+automations = AutomationRegistry(idempotency_store=SQLiteAutomationIdempotencyStore(ledger_path()))
 for _event_type, _label in {
     "runtime.config.applied": "BLE monitor configuration applied",
     "runtime.dependency.lost": "BLE gateway dependency lost",
@@ -123,6 +124,12 @@ def _reject_duplicate_target(entry: dict[str, Any]) -> None:
 
 
 async def apply_config(config: DeviceConfig) -> None:
+    async with _poll_lock:
+        check_destinations((*_configs.values(), config))
+        await _install_config(config)
+
+
+async def _install_config(config: DeviceConfig) -> None:
     entry = make_entry(config)
     config_id = entry["config_id"]
     async with _config_lock:
@@ -200,6 +207,11 @@ async def apply_config(config: DeviceConfig) -> None:
 
 
 async def remove_config(config_id: str) -> bool:
+    async with _poll_lock:
+        return await _remove_config_unlocked(config_id)
+
+
+async def _remove_config_unlocked(config_id: str) -> bool:
     client = _clients.pop(config_id, None)
     if client is not None:
         try:
@@ -229,15 +241,17 @@ async def apply_config_snapshot(snapshot: RuntimeConfigSnapshot, *, restored: bo
         }
         if len(incoming) != len(snapshot.configs):
             raise ValueError("configuration snapshot contains duplicate config IDs")
+        # Reject before the first probe or rollback can touch either gateway.
+        check_destinations((*_configs.values(), *incoming.values()))
         old_configs = dict(_configs)
         old_events = deepcopy(registry.recent_events)
         old_generation = config_sync.get_current_generation()
         try:
             for config in incoming.values():
-                await apply_config(config)
+                await _install_config(config)
             removed = [config_id for config_id in list(registry.ids()) if config_id not in incoming]
             for config_id in removed:
-                await remove_config(config_id)
+                await _remove_config_unlocked(config_id)
             generation = config_sync.mark_generation(snapshot.generation)
         except Exception:
             # Restore every previous registration using the Core-owned secrets
@@ -246,9 +260,9 @@ async def apply_config_snapshot(snapshot: RuntimeConfigSnapshot, *, restored: bo
             # no partial lifecycle transitions.
             for config_id in list(_configs):
                 if config_id not in old_configs:
-                    await remove_config(config_id)
+                    await _remove_config_unlocked(config_id)
             for config in old_configs.values():
-                await apply_config(config)
+                await _install_config(config)
             registry.recent_events.clear()
             registry.recent_events.extend(old_events)
             runtime.process_state.current_generation = old_generation
@@ -427,9 +441,12 @@ async def persist_runtime_state() -> None:
 
 
 async def restore_runtime_state() -> None:
+    await asyncio.to_thread(verify_managed_storage)
     try:
         records = await asyncio.to_thread(state_loader)
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError) as exc:
+        if os.getenv("PIPHI_RUNTIME_MODE") == "managed":
+            raise RuntimeError(STORAGE_ERROR) from exc
         logger.exception("passive_ble_state_restore_failed")
         records = {}
     _persisted_state.clear()

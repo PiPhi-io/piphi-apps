@@ -78,7 +78,6 @@ export function normalizeNode(node: MatterNodeSnapshot): MatterEndpoint[] {
       capabilities.add("switch_on");
       commands.add("turn_on");
       commands.add("turn_off");
-      commands.add("toggle");
     }
     if (hasCluster(node.attributes, endpointId, clusters.levelControl)) {
       const value = numberValue(node.attributes[key(endpointId, clusters.levelControl, 0)]);
@@ -147,7 +146,7 @@ function asNonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-export const supportedCommands = ["refresh", "toggle", "turn_off", "turn_on"] as const;
+export const supportedCommands = ["refresh", "turn_off", "turn_on"] as const;
 export type SupportedCommand = typeof supportedCommands[number];
 
 export function isSupportedCommand(value: string): value is SupportedCommand {

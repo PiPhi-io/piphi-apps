@@ -96,7 +96,11 @@ function endpointId(value) {
 }
 
 function unwrapState(input) {
-  let value = input?.primaryState ?? input?.state ?? input?.value ?? input ?? {};
+  const primary = input?.primaryState ?? input;
+  let value = primary?.state ?? primary?.value ?? primary ?? {};
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return {}; }
+  }
   if (value?.state && typeof value.state === "object") value = value.state;
   return value;
 }

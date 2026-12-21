@@ -1,20 +1,6 @@
-# Privacy notes
+# Dyson privacy
 
-## Data handled
-
-Dyson processes Dyson account identifiers, device credentials, environmental readings, operating state, and requested device commands.
-
-Credentials are used only for the configured upstream service or device. They
-must not be emitted through PiPhi state, telemetry, events, logs, or diagnostics.
-
-## Data flow and retention
-
-The runtime sends only the requests needed to discover devices, refresh state,
-or execute an explicitly requested command. PiPhi installations control their
-own configuration and retention. This integration does not introduce a separate
-PiPhi-operated analytics or advertising data flow.
-
-Refer to the configured upstream provider's privacy terms for data the provider
-already stores and processes. Remove the integration configuration to stop new
-requests and delete locally retained credentials according to the PiPhi host's
-configuration controls.
+This runtime has no appliance transport. It does not need Dyson credentials,
+contact Dyson, forward readings, or store rejected setup and command payloads.
+The private data volume may contain legacy action receipts. Removal clears
+runtime configuration; it does not delete that volume or Core's historical data.

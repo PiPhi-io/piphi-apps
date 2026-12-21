@@ -1,6 +1,8 @@
 # Piphi Network Dyson
 
-Generated PiPhi integration runtime.
+**Device support is blocked.** The HTTP process can report health and remove
+legacy configuration. It cannot discover, configure, monitor or control appliances.
+Do not supply Dyson credentials. See [the runtime contract](docs/contract.md).
 
 ## Run locally
 
@@ -11,10 +13,13 @@ pdm run pytest
 pdm run python scripts/validate.py
 ```
 
-The runtime listens on port `4216` by default and exposes the common PiPhi runtime route contract:
+The image and its health check use `PORT` (default `4216`). Managed host networking binds HTTP to `127.0.0.1`; manual and bridge launches bind to `0.0.0.0`.
+
+The runtime exposes the common PiPhi runtime route contract:
 
 - `GET /health`
 - `GET /diagnostics`
+- `GET /ui-config`
 - `POST /discover`
 - `POST /config`
 - `POST /config/sync`
@@ -24,9 +29,6 @@ The runtime listens on port `4216` by default and exposes the common PiPhi runti
 - `GET /contract`
 - `GET /entities`
 - `GET /events`
-- `POST /events/device/{config_id}/example`
-- `POST /telemetry/example`
-- `POST /telemetry/device/{config_id}/example`
 - `POST /command`
 
 ## Capability coverage
@@ -39,8 +41,7 @@ that only implemented entries are advertised.
 
 Appliance features remain planned until product-type discovery, local
 credential bootstrap, sanitized MQTT transport, model fixtures, and bounded
-command tests exist. The starter runtime currently exposes only connectivity
-and refresh.
+command tests exist. No device capabilities or automation templates are active.
 
 ## Manifest
 
@@ -56,5 +57,12 @@ and refresh.
 
 ```bash
 docker build -t docker.io/piphinetwork/piphi-network-dyson:0.1.0 .
-docker run --rm -p 4216:4216 docker.io/piphinetwork/piphi-network-dyson:0.1.0
+docker run --rm -p 4216:4216 -v piphi-network-dyson-data:/app/data docker.io/piphinetwork/piphi-network-dyson:0.1.0
 ```
+
+Core scopes the `piphi-network-dyson-data` volume to the installation and integration.
+It preserves any legacy `/app/data/automation-actions.sqlite3`. Rejected requests
+cannot replay earlier successes. The image runs as `10001:10001` with a private `0700`
+data directory. For an older installation without this mount, stop the runtime and
+preserve its entire data directory before migrating to the new volume with that
+ownership. Core blocks automatic replacement when the original mount is missing.

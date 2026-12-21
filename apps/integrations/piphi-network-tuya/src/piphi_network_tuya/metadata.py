@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
+from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 from .contract import (
     AIR_PURIFIER_FALLBACK_ENTITY,
-    CAPABILITIES,
     CLIMATE_FALLBACK_ENTITY,
     COMMANDS,
     COVER_FALLBACK_ENTITY,
@@ -14,15 +16,24 @@ from .contract import (
     LIGHT_FALLBACK_ENTITY,
     PLUG_FALLBACK_ENTITY,
     REQUIRED_ENDPOINTS,
+    capabilities_for_commands,
 )
-from .settings import (
-    DEFAULT_RUNTIME_PORT,
-    INTEGRATION_ID,
-    INTEGRATION_NAME,
-    INTEGRATION_VERSION,
-    PROJECT_DOMAIN,
-    PROJECT_PRESET,
-)
+
+
+def _load_static(filename: str) -> dict[str, Any]:
+    package = Path(__file__).resolve().parent
+    # Wheels bundle publisher files inside the package; source builds use src/.
+    bundled = package / filename
+    path = bundled if bundled.is_file() else package.parent / filename
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_manifest() -> dict[str, Any]:
+    return _load_static("manifest.json")
+
+
+def load_behaviors() -> dict[str, Any]:
+    return _load_static("behaviors.json")
 
 
 def _connected_condition(label_prefix: str) -> dict[str, Any]:
@@ -56,191 +67,16 @@ def _power_state_condition(label_prefix: str) -> dict[str, Any]:
 
 
 def build_manifest() -> dict[str, Any]:
-    return {
-        "$schema": "./schema/piphi-manifest.schema.json",
-        "manifest_version": "1.0",
-        "id": INTEGRATION_ID,
-        "name": INTEGRATION_NAME,
-        "version": INTEGRATION_VERSION,
-        "description": "PiPhi integration runtime for Tuya LAN devices using TinyTuya.",
-        "metadata": {
-            "generator": "zed-agent",
-            "preset": PROJECT_PRESET,
-            "domain": PROJECT_DOMAIN,
-            "vendor_library": "tinytuya",
-            "architecture": "lan_first",
-            "cloud_scope": "optional_discovery_and_local_key_assistance_only",
-            "hardware_certification": "none",
-            "consequential_writes": "default_deny_without_certified_mapping",
-        },
-        "maintainer": {
-            "name": "PiPhi Integrations Team",
-            "website": "https://github.com/PiPhi-io",
-        },
-        "license": "MIT",
-        "image": f"ghcr.io/piphi-io/piphi-network-tuya:{INTEGRATION_VERSION}",
-        "platforms": ["linux"],
-        "runtime": {
-            "linux": {
-                "type": "container",
-                "container": {
-                    "image": f"ghcr.io/piphi-io/piphi-network-tuya:{INTEGRATION_VERSION}",
-                    "ports": [
-                        {
-                            "container": DEFAULT_RUNTIME_PORT,
-                            "host": DEFAULT_RUNTIME_PORT,
-                        }
-                    ],
-                    "environment": {
-                        "PIPHI_RUNTIME_PORT": str(DEFAULT_RUNTIME_PORT),
-                        "PIPHI_LOG_LEVEL": "INFO",
-                        "PIPHI_TUYA_IO_TIMEOUT_SECONDS": "8",
-                        "PIPHI_TUYA_DISCOVERY_TIMEOUT_SECONDS": "20",
-                        "PIPHI_TUYA_STRICT_CONFIG_VALIDATION": "true",
-                        "PIPHI_TUYA_POLL_JITTER_SECONDS": "2",
-                        "PIPHI_TUYA_POLL_FAILURE_BACKOFF_SECONDS": "15",
-                    "PIPHI_TUYA_POLL_ERROR_EVENT_COOLDOWN_SECONDS": "300",
-                    "PIPHI_TUYA_STALE_AFTER_SECONDS": "900",
-                    "PIPHI_TUYA_MAX_CONCURRENT_IO": "8",
-                    },
-                    "restart_policy": {
-                        "name": "unless-stopped",
-                        "maximum_retry_count": 0,
-                    },
-                },
-                "discovery": {
-                    "method": "direct",
-                    "inputs": [
-                        {
-                            "name": "lan_scan",
-                            "label": "Scan Local Network",
-                            "type": "boolean",
-                            "required": False,
-                            "default": True,
-                            "description": "Use TinyTuya LAN scanning to look for Tuya devices on the local network.",
-                        },
-                        {
-                            "name": "scan_seconds",
-                            "label": "LAN Scan Seconds",
-                            "type": "number",
-                            "required": False,
-                            "default": 8,
-                            "description": "How long the TinyTuya LAN scan should listen for local devices.",
-                        },
-                        {
-                            "name": "force_scan",
-                            "label": "Force Network Scan",
-                            "type": "boolean",
-                            "required": False,
-                            "default": False,
-                            "description": "Ask TinyTuya to actively force-scan for devices instead of relying only on broadcasts.",
-                        },
-                        {
-                            "name": "host",
-                            "label": "Device IP / Host",
-                            "type": "text",
-                            "required": False,
-                            "placeholder": "192.168.1.50",
-                            "description": "Optional host used for manual configuration when discovery is targeted or the device is already known.",
-                        },
-                        {
-                            "name": "tuya_device_id",
-                            "label": "Tuya Device ID",
-                            "type": "text",
-                            "required": False,
-                            "placeholder": "bfxxxxxxxxxxxxxxxx",
-                            "description": "Optional Tuya device id for manual discovery fallback or targeted setup.",
-                        },
-                        {
-                            "name": "api_region",
-                            "label": "Tuya Cloud Region",
-                            "type": "text",
-                            "required": False,
-                            "placeholder": "us, eu, eu-w, in, cn",
-                            "description": "Optional TinyTuya cloud region for cloud-backed discovery fallback.",
-                        },
-                        {
-                            "name": "api_key",
-                            "label": "Tuya Cloud API Key",
-                            "type": "password",
-                            "secret": True,
-                            "required": False,
-                        },
-                        {
-                            "name": "api_secret",
-                            "label": "Tuya Cloud API Secret",
-                            "type": "password",
-                            "secret": True,
-                            "required": False,
-                        },
-                        {
-                            "name": "api_device_id",
-                            "label": "Tuya Cloud Seed Device ID",
-                            "type": "text",
-                            "required": False,
-                        },
-                    ],
-                },
-            }
-        },
-        "api": {
-            "required": REQUIRED_ENDPOINTS,
-            "base_url": f"http://127.0.0.1:{DEFAULT_RUNTIME_PORT}",
-            "endpoints": {
-                **ENDPOINTS,
-                "manifest": "/manifest.json",
-                "behaviors": "/behaviors.json",
-                "manifest_static": "/manifest.static.json",
-                "behaviors_static": "/behaviors.static.json",
-            },
-        },
-        "config": {
-            "source": "endpoint",
-            "endpoint": "/ui-config",
-            "required": True,
-            "editable_fields": [
-                "host",
-                "tuya_device_id",
-                "local_key",
-                "alias",
-                "device_type",
-                "version",
-                "switch",
-                "fan_speed_dp",
-                "fan_speed_max",
-                "fan_oscillate_dp",
-                "fan_mode_dp",
-                "cover_control_dp",
-                "cover_position_dp",
-                "climate_target_temp_dp",
-                "climate_current_temp_dp",
-                "climate_mode_dp",
-                "climate_temp_scale",
-                "humidifier_target_humidity_dp",
-                "humidifier_current_humidity_dp",
-                "humidifier_mode_dp",
-                "humidifier_humidity_scale",
-                "purifier_speed_dp",
-                "purifier_speed_max",
-                "purifier_mode_dp",
-                "purifier_aqi_dp",
-                "purifier_aqi_scale",
-                "poll_interval_seconds",
-                "sleepy_device",
-                "certified_mapping_id",
-                "api_region",
-                "api_key",
-                "api_secret",
-                "api_device_id",
-            ],
-            "runtime_fields": ["id", "config_id", "container_id", "device_id"],
-            "identity_fields": ["tuya_device_id"],
-        },
-        "identity": {
-            "fields": ["tuya_device_id"],
-        },
-        "capabilities": CAPABILITIES,
-        "commands": {"refresh": COMMANDS["refresh"]},
+    """Project the publisher manifest for runtime clients, never for release writes."""
+    manifest = load_manifest()
+    for key in ("deployment_review", "deployment_options"):
+        manifest.pop(key, None)
+    # Writes stay unpublished until a model has a certified command mapping.
+    commands = {"refresh": COMMANDS["refresh"]}
+    runtime_contract = {
+        "api": {"required": REQUIRED_ENDPOINTS, "endpoints": ENDPOINTS},
+        "capabilities": capabilities_for_commands(commands),
+        "commands": commands,
         "entities": [
             PLUG_FALLBACK_ENTITY,
             LIGHT_FALLBACK_ENTITY,
@@ -250,13 +86,9 @@ def build_manifest() -> dict[str, Any]:
             HUMIDIFIER_FALLBACK_ENTITY,
             AIR_PURIFIER_FALLBACK_ENTITY,
         ],
-        "support_status": {
-            "architecture": "local_lan",
-            "cloud_runtime_parity": False,
-            "certified_model_count": 0,
-            "consequential_writes": "disabled_until_model_certified",
-        },
     }
+    manifest.update(deepcopy(runtime_contract))
+    return manifest
 
 
 def build_behaviors() -> dict[str, Any]:

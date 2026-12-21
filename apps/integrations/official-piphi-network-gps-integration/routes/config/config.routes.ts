@@ -1,5 +1,4 @@
 import express, { type Request, type Response } from "express";
-import { body, validationResult } from "express-validator";
 import {
   buildConfigApplyResponse,
   ConfigSyncCoordinator,
@@ -11,21 +10,19 @@ import {
   syncRuntimeAuthFromExpressRequest,
 } from "piphi-runtime-kit-node/adapters/express";
 
-import { configureGPSDevice, deconfigureGPSDevice } from "../../lib/gps.js";
+import { configureGPSDevice, deconfigureGPSDevice, gpsIdentity, InvalidRemovalTarget } from "../../lib/gps.js";
 import { getActiveConfigs, getRuntimeContext } from "../../lib/runtime.js";
 import { logger } from "../../server.js";
 
 export const router = express.Router();
 const configSync = new ConfigSyncCoordinator(getRuntimeContext().processState);
 
-interface GPSRuntimeConfig extends RuntimeConfig {
+interface GPSRuntimeConfig extends RuntimeConfig, Record<string, unknown> {
   path: string;
   config_id?: string;
   container_id?: string | null;
   integration_id?: string | null;
 }
-
-const schema = [body("path").not().isEmpty().withMessage("Please select a device before continuing")];
 
 function syncRuntimeAuthFromRequest(req: Request, payload: Record<string, unknown>): void {
   const runtime = getRuntimeContext();
@@ -42,12 +39,7 @@ function syncRuntimeAuthFromRequest(req: Request, payload: Record<string, unknow
   );
 }
 
-router.post("/config", schema, async (req: Request, res: Response) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    return res.status(400).json({ errors: errors.array() });
-  }
-
+router.post("/config", async (req: Request, res: Response) => {
   const payload = (req.body ?? {}) as Record<string, unknown>;
   syncRuntimeAuthFromRequest(req, payload);
 
@@ -84,6 +76,16 @@ router.post("/config/sync", async (req: Request, res: Response) => {
     });
   }
 
+  // The coordinator reconciles by id, including when Core only supplied config_id.
+  const ids = new Set<string>();
+  const paths = new Set<string>();
+  snapshot.configs = snapshot.configs.map((config) => {
+    const { configId } = gpsIdentity(config);
+    if (ids.has(configId) || paths.has(config.path)) throw new InvalidRemovalTarget();
+    ids.add(configId);
+    paths.add(config.path);
+    return { ...config, id: configId };
+  });
   const activeConfigIds = getActiveConfigs().map((config) => config.configId);
   const result = await configSync.applySnapshot(snapshot, {
     activeConfigIds,
@@ -101,7 +103,7 @@ router.post("/config/sync", async (req: Request, res: Response) => {
         return false;
       }
       const removed = await deconfigureGPSDevice({
-        id: active.deviceId,
+        config_id: configId,
         ...(active.path ? { path: active.path } : {}),
       });
       return removed.removed > 0;
@@ -110,4 +112,9 @@ router.post("/config/sync", async (req: Request, res: Response) => {
   });
 
   return res.json(result);
+});
+
+router.use((error: unknown, _req: Request, res: Response, next: express.NextFunction) => {
+  if (!(error instanceof InvalidRemovalTarget)) return next(error);
+  res.status(400).json({ ok: false, error: "Invalid GPS configuration identity" });
 });

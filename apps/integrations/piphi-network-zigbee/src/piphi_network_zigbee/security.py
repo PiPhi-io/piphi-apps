@@ -30,7 +30,7 @@ def authorize_request(request: Request) -> None:
 
         expected = str(os.getenv("PIPHI_INTEGRATION_INTERNAL_TOKEN") or "").strip()
     if not expected:
-        if os.getenv("PIPHI_ENV", "").lower() != "production":
+        if os.getenv("PIPHI_RUNTIME_MODE") != "managed" and os.getenv("PIPHI_ENV", "").lower() != "production":
             return
         raise HTTPException(status_code=503, detail="Runtime authentication is not configured")
     authorization = request.headers.get("authorization", "")
@@ -58,7 +58,8 @@ class SecretScrubbingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = str(redact(str(record.msg)))
         if record.args:
-            record.args = redact(record.args)
+            # Uvicorn's positional format placeholders require a tuple.
+            record.args = tuple(redact(record.args)) if isinstance(record.args, tuple) else redact(record.args)
         return True
 
 

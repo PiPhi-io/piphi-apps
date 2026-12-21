@@ -16,7 +16,14 @@ from piphi_runtime_kit_python.fastapi import (
     sync_runtime_auth_from_fastapi_request,
 )
 
-from ..state import append_runtime_event, commands, registry, runtime, sidecar_store
+from ..state import (
+    append_runtime_event,
+    commands,
+    registry,
+    runtime,
+    serialized_binding,
+    sidecar_store,
+)
 from ..zigbee2mqtt_mqtt import Zigbee2MqttMqttClient, resolve_mqtt_settings
 
 router = APIRouter(tags=["commands"])
@@ -31,6 +38,7 @@ automation_registry = AutomationRegistry(
 )
 
 
+@serialized_binding
 async def _execute_registered_command(
     action_request: AutomationActionRequest,
 ) -> dict[str, Any]:
@@ -43,6 +51,8 @@ async def _execute_registered_command(
         "config_id": config_id,
     }
     if action_request.command == "refresh_network_map":
+        if sidecar_store.current_config is None or sidecar_store.active_config_id not in (None, config_id):
+            raise HTTPException(status_code=409, detail="No active bridge for this configuration")
         entry_config = entry.get("config") if isinstance(entry.get("config"), dict) else {}
         mqtt_settings = resolve_mqtt_settings(
             current=sidecar_store.current_config.mqtt if sidecar_store.current_config else None,

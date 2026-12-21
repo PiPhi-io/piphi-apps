@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createRequire } from "node:module";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
@@ -9,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const tsxImport = createRequire(import.meta.url).resolve("tsx");
+const tsxImport = import.meta.resolve("tsx");
 
 test("real parent and sidecar processes route commands, Core delivery, gaps, and stream restarts", { timeout: 45_000 }, async () => {
   const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -21,6 +20,8 @@ test("real parent and sidecar processes route commands, Core delivery, gaps, and
   const sidecarPort = await freePort();
   const parentPort = await freePort();
   const core = await startCoreCapture();
+  const containerId = "11111111-1111-4111-8111-111111111111";
+  const integrationId = "078ca391-4a8e-4c40-b547-76cf8fb25e27";
   let sidecar: ChildProcess | undefined;
   let parent: ChildProcess | undefined;
 
@@ -42,19 +43,32 @@ test("real parent and sidecar processes route commands, Core delivery, gaps, and
         PIPHI_MATTER_ALLOW_CONTROL: "true",
         PIPHI_TELEMETRY_ENDPOINT: core.url,
         PIPHI_EVENTS_ENDPOINT: core.eventUrl,
-        PIPHI_CONTAINER_ID: "matter-parent-process",
-        PIPHI_CONFIG_ID: "matter-process-config",
+        PIPHI_CONTAINER_ID: containerId,
+        PIPHI_INTEGRATION_ID: integrationId,
+        PIPHI_CORE_BASE_URL: new URL(core.url).origin,
       },
     });
     await waitForHttp(`http://127.0.0.1:${parentPort}/health`);
 
     const headers = {
       "x-piphi-integration-token": "parent-process-secret",
-      "x-container-id": "matter-parent-process",
+      "x-container-id": containerId,
       "content-type": "application/json",
     };
     const initial = await jsonRequest(`http://127.0.0.1:${parentPort}/entities`, { headers });
     const initialEntity = initial.entities[0] as Record<string, any>;
+    const formUrl = `http://127.0.0.1:${parentPort}/ui-config`;
+    assert.equal((await fetch(formUrl)).status, 401);
+    const form = await jsonRequest(formUrl, { headers });
+    assert.deepEqual(form.schema.required, ["controller_identity_hash", "node_id", "endpoint_id"]);
+    assert.equal(form.schema.properties.controller_identity_hash.default, initialEntity.metadata.controller_identity_hash);
+    const configId = "336334da-ca09-4f23-b5d6-f7e73d5b5b78";
+    const saved = { ...initialEntity.metadata, id: configId, config_id: configId, integration_id: integrationId,
+      container_id: containerId };
+    await jsonRequest(`http://127.0.0.1:${parentPort}/config`, {
+      method: "POST", headers, body: JSON.stringify(saved),
+    });
+    assert.doesNotMatch(JSON.stringify(form), /parent-process-secret|sidecar-process-secret|setup_payload/);
     assert.equal(initialEntity.state.switch_on, false);
     const stableEntityId = String(initialEntity.id);
     const initialHealth = await jsonRequest(`http://127.0.0.1:${parentPort}/health`);
@@ -71,13 +85,16 @@ test("real parent and sidecar processes route commands, Core delivery, gaps, and
     assert.equal(commanded.entities[0].state.switch_on, true);
     await waitFor(() => core.requests.filter((request) => request.path.endsWith("/telemetry")).length >= 2);
     const latestTelemetry = core.requests.filter((request) => request.path.endsWith("/telemetry")).at(-1)!;
-    assert.equal(latestTelemetry.headers["x-container-id"], "matter-parent-process");
+    assert.equal(latestTelemetry.headers["x-container-id"], containerId);
+    assert.equal(latestTelemetry.headers.authorization, undefined);
     assert.equal(latestTelemetry.headers["x-piphi-integration-token"], "parent-process-secret");
     assert.equal(latestTelemetry.body.metrics.switch_on, true);
     await waitFor(() => core.requests.some((request) => request.path.endsWith("/events/ingest")));
     const stateEvent = core.requests.find((request) => request.path.endsWith("/events/ingest"))!;
     assert.equal(stateEvent.body.type, "device.state_changed");
-    assert.equal(stateEvent.body.configId, "matter-process-config");
+    assert.equal(stateEvent.body.config_id, configId);
+    assert.equal(stateEvent.body.integration_id, integrationId);
+    assert.equal(stateEvent.body.container_id, containerId);
     assert.equal(stateEvent.body.data.current.switch_on, true);
 
     await jsonRequest(`http://127.0.0.1:${sidecarPort}/test/burst`, {
@@ -104,6 +121,18 @@ test("real parent and sidecar processes route commands, Core delivery, gaps, and
     const restarted = await jsonRequest(`http://127.0.0.1:${parentPort}/entities`, { headers });
     assert.equal(restarted.entities[0].id, stableEntityId);
     assert.equal(restarted.entities[0].state.switch_on, true);
+    const forgotten = await jsonRequest(`http://127.0.0.1:${parentPort}/deconfigure`, {
+      method: "POST", headers, body: JSON.stringify({ config: initialEntity.metadata }),
+    });
+    assert.equal(forgotten.sidecar_config_removed, true);
+    const invoke = () => fetch(`http://127.0.0.1:${parentPort}/command`, {
+      method: "POST", headers, body: JSON.stringify({ entity_id: stableEntityId, command: "turn_on" }),
+    });
+    assert.equal((await invoke()).status, 403);
+    await jsonRequest(`http://127.0.0.1:${parentPort}/config`, {
+      method: "POST", headers, body: JSON.stringify(saved),
+    });
+    assert.equal((await invoke()).status, 200);
   } finally {
     await Promise.allSettled([stopProcess(parent), stopProcess(sidecar), core.close()]);
     await rm(directory, { recursive: true, force: true });
